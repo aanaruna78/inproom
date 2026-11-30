@@ -207,3 +207,4 @@ main.explorer.compact { --x-pad: 10px; --x-gap: 10px; font-size: 13px; }
   .explorer figure.graph { overflow-x: auto; }
   .explorer figure.graph svg { width: 600px; }
 }
+main.explorer .alert a { color: inherit; text-decoration: underline; }

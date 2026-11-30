@@ -1,39 +1,40 @@
 import Link from "next/link";
 
+import { ProblemAlert } from "./ProblemAlert";
+
 import type { components } from "@/lib/api-schema";
 import { BROWSE_KINDS, encodeItem, explorerHref, formatTime, HEALTH_CHIP, type ExplorerState } from "@/lib/knowledge";
+import type { Read } from "@/lib/read";
 
-type SyncSource = components["schemas"]["SourceSyncStatus"];
-type Item = components["schemas"]["SourceObject"];
-type Snapshot = components["schemas"]["SnapshotInfo"];
+type Schemas = components["schemas"];
 
 /** Left pane (UX-04): sources with freshness, items by kind, saved memory snapshots. */
 export function Browse({
   projectId,
   state,
-  sources,
-  items,
-  next,
-  snapshots,
-  older,
-  total,
+  sync,
+  items: listed,
+  snapshots: saved,
 }: {
   projectId: string;
   state: ExplorerState;
-  sources: SyncSource[];
-  items: Item[] | null;
-  next: string | null;
-  snapshots: Snapshot[];
-  /** Continuation for older versions, and how many versions exist in all. */
-  older: number | null;
-  total: number;
+  sync: Read<Schemas["SyncStatus"]>;
+  items: Read<Schemas["SourceObjectPage"]>;
+  snapshots: Read<Schemas["SnapshotList"]>;
 }) {
+  const retry = explorerHref(projectId, state);
+  const sources = sync.data?.sources ?? [];
+  const items = listed.data?.items ?? [];
+  const next = listed.data?.next_cursor ?? null;
+  const { items: snapshots, next: older, total } = saved.data ?? { items: [], next: null, total: 0 };
   const kind = state.kind ?? "upload";
   return (
     <>
       <section aria-labelledby="browse-sources">
         <h2 id="browse-sources">Sources</h2>
-        {sources.length === 0 ? (
+        {sync.problem ? (
+          <ProblemAlert what="Could not read source health" problem={sync.problem} retry={retry} />
+        ) : sources.length === 0 ? (
           <p className="empty" data-testid="no-sources">
             No sources yet. <Link href={`/projects/${projectId}/sources`}>Connect Jira, Confluence or a repository</Link>,
             or upload documents.
@@ -65,7 +66,9 @@ export function Browse({
             </Link>
           ))}
         </nav>
-        {items === null ? null : items.length === 0 ? (
+        {listed.problem ? (
+          <ProblemAlert what="Could not list items" problem={listed.problem} retry={retry} />
+        ) : items.length === 0 ? (
           <p className="empty" data-testid="no-items">
             Nothing here yet{kind === "upload" ? ": upload documents from the project's sources page" : ""}.
           </p>
@@ -102,7 +105,9 @@ export function Browse({
       </section>
       <section aria-labelledby="browse-memory">
         <h2 id="browse-memory">Memory snapshots</h2>
-        {snapshots.length === 0 ? (
+        {saved.problem ? (
+          <ProblemAlert what="Could not list memory snapshots" problem={saved.problem} retry={retry} />
+        ) : snapshots.length === 0 ? (
           <p className="empty">{total > 0 ? "No older versions." : "No snapshots yet."}</p>
         ) : (
           <>

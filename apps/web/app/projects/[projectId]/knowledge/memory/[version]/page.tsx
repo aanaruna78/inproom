@@ -2,8 +2,9 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { ProblemAlert } from "@/components/knowledge/ProblemAlert";
-import { apiClient, asProblem } from "@/lib/api";
+import { apiClient } from "@/lib/api";
 import { formatTime } from "@/lib/knowledge";
+import { read } from "@/lib/read";
 
 export const dynamic = "force-dynamic";
 
@@ -13,11 +14,11 @@ export default async function MemorySnapshot({ params }: { params: Promise<{ pro
   const v = Number(version);
   if (!Number.isInteger(v) || v < 1) notFound();
   const api = await apiClient(`/projects/${projectId}/knowledge/memory/${version}`);
-  const { data: body, error, response } = await api.GET("/v1/projects/{project_id}/memory/snapshots/{version}", {
-    params: { path: { project_id: projectId, version: v } },
-  });
+  const { data: body, problem } = await read(
+    api.GET("/v1/projects/{project_id}/memory/snapshots/{version}", { params: { path: { project_id: projectId, version: v } } }),
+  );
+  if (problem?.status === 404 && problem.code !== "MEMORY_SNAPSHOT_NOT_FOUND") notFound();
   const data = body && typeof body !== "string" ? body : null; // JSON (the default format)
-  if (response.status === 404 && (!error || (error as { code?: string }).code !== "MEMORY_SNAPSHOT_NOT_FOUND")) notFound();
   return (
     <main className="explorer">
       <h1>Memory snapshot {version}</h1>
@@ -25,7 +26,7 @@ export default async function MemorySnapshot({ params }: { params: Promise<{ pro
         <Link href={`/projects/${projectId}/knowledge`}>Knowledge Explorer</Link> / memory v{version}
       </p>
       {!data ? (
-        <ProblemAlert what="Could not open this snapshot" problem={asProblem(error, response.status)} />
+        <ProblemAlert what="Could not open this snapshot" problem={problem ?? { status: 500, code: "UNEXPECTED_BODY", title: "Unexpected response" }} retry={`/projects/${projectId}/knowledge/memory/${version}`} />
       ) : (
         <section className="card" aria-labelledby="snapshot-meta">
           <h2 id="snapshot-meta">

@@ -171,7 +171,6 @@ test("QA36 saved snapshots remain discoverable beyond ten versions", async ({ br
 });
 
 test("QA36 partial API failures are reported with their trace IDs", async ({ browser, request }) => {
-  test.fail(true, "INPROOM-233: fixed in its own commit");
   test.setTimeout(120_000);
   const { projectId, alice } = await setUp(request);
   const saved = await request.post(`${API}/v1/projects/${projectId}/memory/snapshots`, { headers: alice, data: { reason: "QA outage baseline" } });

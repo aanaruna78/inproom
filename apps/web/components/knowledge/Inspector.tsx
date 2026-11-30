@@ -31,7 +31,8 @@ export function Inspector({
   children,
 }: {
   record: ProvenanceRecord;
-  indexedAt: string | null;
+  /** null: not indexed yet; undefined: could not be read. */
+  indexedAt?: string | null;
   children?: ReactNode;
 }) {
   const { source, revision, freshness, trust, modified } = record;
@@ -81,7 +82,7 @@ export function Inspector({
         <dt>Last retrieved</dt>
         <dd data-testid="retrieved-at">{formatTime(revision.retrieved_at)}</dd>
         <dt>Last indexed</dt>
-        <dd data-testid="indexed-at">{indexedAt ? formatTime(indexedAt) : "not indexed for search yet"}</dd>
+        <dd data-testid="indexed-at">{indexedAt ? formatTime(indexedAt) : indexedAt === null ? "not indexed for search yet" : "unknown"}</dd>
         <dt>Changed</dt>
         <dd>
           {formatTime(modified.at)}

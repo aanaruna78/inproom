@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { createServer, request as httpRequest } from "node:http";
 
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type APIRequestContext, type Browser, type Page } from "@playwright/test";
@@ -500,4 +501,89 @@ test("memory snapshots: every version is reachable exactly once, and the selecti
   await expect(page.getByTestId("snapshot-markdown")).toContainText("Project memory");
   await page.goto(`/projects/${projectId}/knowledge?before=abc`); // not a version: the newest page
   await expect(page.getByTestId("snapshot-range")).toHaveText("Versions 23 to 14 of 23");
+});
+
+test("every failed read says so with its trace id, the rest stays usable, and retrying recovers", async ({ browser, request }) => {
+  test.setTimeout(240_000);
+  const { projectId, alice } = await setUp(request);
+  await request.post(`${API}/v1/projects/${projectId}/memory/snapshots`, { headers: alice, data: { reason: "baseline" } });
+  // A proxy in front of the real API that fails one read at a time (Next.js reads the API on the server).
+  let fails: (path: string, body: string) => boolean = () => false;
+  let mode: "problem" | "empty" | "drop" = "problem";
+  let failed = 0;
+  const proxy = createServer(async (incoming, outgoing) => {
+    const chunks: Buffer[] = [];
+    for await (const c of incoming) chunks.push(c as Buffer);
+    const body = Buffer.concat(chunks);
+    if (fails(incoming.url!.split("?")[0], body.toString())) {
+      failed++;
+      if (mode === "drop") return void incoming.socket.destroy();
+      outgoing.writeHead(503, { "Content-Type": "application/problem+json", "X-Trace-Id": "trace-proof" });
+      return void outgoing.end(mode === "empty" ? "" : JSON.stringify({ status: 503, title: "Upstream unavailable", code: "DOWN", trace_id: "trace-proof" }));
+    }
+    const upstream = httpRequest(`${API}${incoming.url}`, { method: incoming.method, headers: incoming.headers }, (r) => {
+      outgoing.writeHead(r.statusCode!, r.headers);
+      r.pipe(outgoing);
+    });
+    upstream.on("error", () => outgoing.destroy());
+    upstream.end(body);
+  });
+  await new Promise<void>((resolve) => proxy.listen(8003, resolve));
+  extra.push(spawn("npx", ["next", "start", "--port", "3003"], { detached: true, stdio: "ignore", env: { ...process.env, INPROOM_API_URL: "http://localhost:8003" } }));
+  try {
+    await expect(async () => expect((await request.get("http://localhost:3003/")).ok()).toBe(true)).toPass({ timeout: 60_000 });
+    const page = await signedInPage(browser, `/projects/${projectId}/knowledge`, "dave");
+    const base = `http://localhost:3003/projects/${projectId}/knowledge?kind=confluence`;
+    const url = `${base}&node=confluence:101&q=architecture`;
+    const project = `/v1/projects/${projectId}`;
+    const ends = (suffix: string) => (path: string) => path === project + suffix;
+    // read, what the page says, and the false claim it must not make
+    const reads: [string, (p: string, b: string) => boolean, string, string | null, string][] = [
+      ["trace", ends("/graph/trace"), "Could not trace supporting documents", "No page or document is linked", url],
+      ["snapshots", ends("/memory/snapshots"), "Could not list memory snapshots", "No snapshots yet", url],
+      ["health", ends("/sources/sync-status"), "Could not read source health", "No sources yet", url],
+      ["items", ends("/content"), "Could not list items", "Nothing here yet", url],
+      ["node", (p) => decodeURIComponent(p) === `${project}/graph/nodes/confluence:101`, "Could not show relationships", "not extracted yet", url],
+      ["search", ends("/knowledge/retrieve"), "Search failed", "Not enough evidence", url],
+      ["indexed", (p) => p.endsWith("/derivatives"), "Could not read when this was indexed", "not indexed for search yet", url],
+      // the inspector resolves one citation; this node's table resolves several
+      ["evidence", (p, b) => p === `${project}/provenance/resolve` && JSON.parse(b).citations.length > 1, "Could not read the freshness of these links", null, `${base}&node=confluence:100`],
+      ["provenance", ends("/provenance/resolve"), "Could not inspect this item", null, url],
+      ["own node", ends("/graph/nodes"), "Could not show relationships", "not extracted yet", "item"],
+    ];
+    // An item reference, for the read that finds an item's own node
+    await page.goto(base);
+    const itemUrl = (await page.getByTestId("item-list").getByRole("link", { name: "Architecture" }).getAttribute("href"))!;
+    for (const how of ["problem", "empty", "drop"] as const) {
+      for (const [name, match, says, never, where] of reads) {
+        [fails, mode, failed] = [match, how, 0];
+        await page.goto(where === "item" ? `http://localhost:3003${itemUrl}` : where);
+        const label = `${name} (${how})`;
+        expect(failed, `${label}: the fault was injected`).toBeGreaterThan(0);
+        const alert = page.getByTestId("explorer-error").filter({ hasText: says });
+        await expect(alert, label).toBeVisible();
+        if (how !== "drop") await expect(alert, label).toContainText("trace trace-proof");
+        if (never) await expect(page.locator("main"), label).not.toContainText(never);
+        await expect(page.getByRole("search"), label).toBeVisible(); // the rest of the page stays usable
+        if (name !== "items") await expect(page.getByTestId("item-list"), label).toContainText("Runbooks");
+        if (how === "problem") await accessible(page, label);
+        fails = () => false;
+        await alert.getByRole("link", { name: "Try again" }).click();
+        await expect(page.getByTestId("explorer-error"), `${label}: recovered`).toHaveCount(0);
+      }
+      // An outage of the project read is an outage, not "404 Not found"
+      [fails, mode] = [(p) => p === project, how];
+      await page.goto(url);
+      await expect(page.getByTestId("explorer-error")).toContainText("Could not open the project");
+      await expect(page.locator("body")).not.toContainText("Not found");
+    }
+    [fails, mode] = [ends("/memory/snapshots/1"), "problem"];
+    await page.goto(`http://localhost:3003/projects/${projectId}/knowledge/memory/1`);
+    await expect(page.getByTestId("explorer-error")).toContainText("trace trace-proof");
+  } finally {
+    await new Promise<void>((resolve) => {
+      proxy.close(() => resolve());
+      proxy.closeAllConnections();
+    });
+  }
 });
