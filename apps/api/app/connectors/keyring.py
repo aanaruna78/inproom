@@ -6,6 +6,7 @@ AES-256-GCM with a fresh 96-bit nonce. The current key (INPROOM_SECRETS_KEY) enc
 
 import base64
 import hashlib
+import hmac
 import logging
 import os
 from dataclasses import dataclass, field
@@ -80,3 +81,11 @@ def decrypt(key_id: str, nonce: bytes, ciphertext: bytes, aad: bytes) -> Secret:
         return Secret(AESGCM(key).decrypt(nonce, ciphertext, aad).decode())
     except InvalidTag as exc:
         raise VaultError("secret failed integrity check") from exc
+
+
+def keyed_hash(secret: Secret, purpose: str) -> str:
+    """Identifies a secret without showing any part of it. Keyed, because it is stored: a plain hash would let
+    whoever reads the database test guesses. `purpose` keeps hashes of different uses and tenants apart."""
+    current, keys = keyring()
+    key = hashlib.sha256(b"inproom:keyed-hash:" + keys[current]).digest()
+    return hmac.new(key, f"{purpose}:{secret.reveal()}".encode(), hashlib.sha256).hexdigest()

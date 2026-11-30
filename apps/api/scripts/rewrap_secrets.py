@@ -16,7 +16,8 @@ from app.connectors import vault
 from app.connectors.keyring import VaultError
 from app.connectors.kms import SecretStoreUnavailable
 from app.db import get_engine, tenant_session
-from app.db_schema import APP_ROLE, connection_secrets
+from app.db_schema import APP_ROLE, connection_secrets, model_keys
+from app.modules.model_keys import renew as renew_model_key
 
 
 def tenants() -> list[uuid.UUID]:
@@ -31,15 +32,16 @@ def rewrap(ids: list[uuid.UUID]) -> Counter:
         c = connection_secrets.c
         with tenant_session(tenant) as conn:
             rows = conn.execute(select(c.connection_id, c.purpose).order_by(c.connection_id, c.purpose)).all()
-        for connection_id, purpose in rows:
+            keys = conn.execute(select(model_keys.c.id).order_by(model_keys.c.id)).scalars().all()
+        session = partial(tenant_session, tenant)
+        work = [(f"connection {i} {p}", partial(vault.renew, session, tenant, i, p)) for i, p in rows]
+        work += [(f"model key {i}", partial(renew_model_key, session, tenant, i)) for i in keys]
+        for what, renew in work:
             try:
-                counts[vault.renew(partial(tenant_session, tenant), tenant, connection_id, purpose)] += 1
+                counts[renew()] += 1
             except VaultError as exc:
                 counts["unreadable"] += 1
-                print(
-                    f"unreadable: tenant {tenant} connection {connection_id} {purpose}: {exc}",
-                    file=sys.stderr,
-                )
+                print(f"unreadable: tenant {tenant} {what}: {exc}", file=sys.stderr)
             except SecretStoreUnavailable as exc:
                 print(f"stopped, run it again: {exc}", file=sys.stderr)
                 counts["stopped"] += 1

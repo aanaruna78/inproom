@@ -1950,6 +1950,92 @@
         "title": "Explanation",
         "type": "object"
       },
+      "Grant": {
+        "properties": {
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "project_id": {
+            "format": "uuid",
+            "title": "Project Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "models"
+        ],
+        "title": "Grant",
+        "type": "object"
+      },
+      "GrantRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "models": {
+            "description": "Exactly the models this project may use with this key",
+            "items": {
+              "maxLength": 60,
+              "type": "string"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Models",
+            "type": "array"
+          },
+          "replace": {
+            "default": false,
+            "description": "Also take over models the project uses with another ACTIVE key. A revoked key's grants are always taken over, in one step, so the project never falls back to the deployment's key",
+            "title": "Replace",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "models"
+        ],
+        "title": "GrantRequest",
+        "type": "object"
+      },
+      "GrantResult": {
+        "properties": {
+          "key_id": {
+            "format": "uuid",
+            "title": "Key Id",
+            "type": "string"
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "project_id": {
+            "format": "uuid",
+            "title": "Project Id",
+            "type": "string"
+          },
+          "taken_over": {
+            "description": "Models the project used with another key until now",
+            "items": {
+              "type": "string"
+            },
+            "title": "Taken Over",
+            "type": "array"
+          }
+        },
+        "required": [
+          "key_id",
+          "project_id",
+          "models",
+          "taken_over"
+        ],
+        "title": "GrantResult",
+        "type": "object"
+      },
       "GraphStatus": {
         "properties": {
           "edge_kinds": {
@@ -3620,6 +3706,176 @@
           "allowed"
         ],
         "title": "ModelInfo",
+        "type": "object"
+      },
+      "ModelKey": {
+        "properties": {
+          "adapter": {
+            "title": "Adapter",
+            "type": "string"
+          },
+          "base_url": {
+            "title": "Base Url",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "grants": {
+            "items": {
+              "$ref": "#/components/schemas/Grant"
+            },
+            "title": "Grants",
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "key_hash": {
+            "description": "Identifies the key to compare two entries; holds no part of it",
+            "title": "Key Hash",
+            "type": "string"
+          },
+          "last_rejected_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Rejected At"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "origin": {
+            "description": "The only place this key is ever sent",
+            "title": "Origin",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ACTIVE",
+              "REVOKED"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "verified": {
+            "description": "False: the provider did not allow checking the key",
+            "title": "Verified",
+            "type": "boolean"
+          },
+          "version": {
+            "description": "Of the secret; the If-Match value for a rotation",
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "adapter",
+          "base_url",
+          "origin",
+          "version",
+          "status",
+          "verified",
+          "key_hash",
+          "grants",
+          "last_used_at",
+          "last_rejected_at",
+          "created_by",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ModelKey",
+        "type": "object"
+      },
+      "ModelKeyCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "adapter": {
+            "enum": [
+              "openai-compatible",
+              "anthropic"
+            ],
+            "title": "Adapter",
+            "type": "string"
+          },
+          "base_url": {
+            "description": "For example https://api.anthropic.com/v1",
+            "maxLength": 300,
+            "title": "Base Url",
+            "type": "string"
+          },
+          "key": {
+            "description": "The provider's API key; write-only, never returned",
+            "format": "password",
+            "title": "Key",
+            "type": "string",
+            "writeOnly": true
+          },
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "adapter",
+          "base_url"
+        ],
+        "title": "ModelKeyCreate",
+        "type": "object"
+      },
+      "ModelKeyRotate": {
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "description": "The provider's API key; write-only, never returned",
+            "format": "password",
+            "title": "Key",
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "title": "ModelKeyRotate",
         "type": "object"
       },
       "ModelList": {
@@ -9897,6 +10153,421 @@
         "summary": "The verified caller identity and tenant; registers the caller in the tenant user directory",
         "tags": [
           "identity"
+        ]
+      }
+    },
+    "/v1/model-keys": {
+      "get": {
+        "operationId": "list_model_keys_v1_model_keys_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ModelKey"
+                  },
+                  "title": "Response List Model Keys V1 Model Keys Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "The tenant's model keys (never the keys themselves)",
+        "tags": [
+          "model keys"
+        ]
+      },
+      "post": {
+        "operationId": "create_model_key_v1_model_keys_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelKeyCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelKey"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "problem+json"
+          },
+          "403": {
+            "description": "problem+json"
+          },
+          "409": {
+            "description": "problem+json"
+          },
+          "422": {
+            "description": "problem+json"
+          },
+          "503": {
+            "description": "problem+json"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Store a customer model key (verified with the provider first). Requires Idempotency-Key",
+        "tags": [
+          "model keys"
+        ]
+      }
+    },
+    "/v1/model-keys/{key_id}": {
+      "get": {
+        "operationId": "get_model_key_v1_model_keys__key_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Key Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelKey"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "problem+json"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "One model key",
+        "tags": [
+          "model keys"
+        ]
+      }
+    },
+    "/v1/model-keys/{key_id}/grants/{project_id}": {
+      "delete": {
+        "operationId": "delete_grant_v1_model_keys__key_id__grants__project_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Key Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "problem+json"
+          },
+          "404": {
+            "description": "problem+json"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Remove a project's grants of this key. With no grant left, the deployment's key is used again",
+        "tags": [
+          "model keys"
+        ]
+      },
+      "put": {
+        "operationId": "put_grant_v1_model_keys__key_id__grants__project_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Key Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrantRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GrantResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "problem+json"
+          },
+          "404": {
+            "description": "problem+json"
+          },
+          "409": {
+            "description": "problem+json"
+          },
+          "422": {
+            "description": "problem+json"
+          },
+          "503": {
+            "description": "problem+json"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set exactly which models a project may use with this key",
+        "tags": [
+          "model keys"
+        ]
+      }
+    },
+    "/v1/model-keys/{key_id}/revoke": {
+      "post": {
+        "operationId": "revoke_model_key_v1_model_keys__key_id__revoke_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Key Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelKey"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "problem+json"
+          },
+          "404": {
+            "description": "problem+json"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Destroy the stored key. Its grants stay, so calls fail rather than use the deployment's key",
+        "tags": [
+          "model keys"
+        ]
+      }
+    },
+    "/v1/model-keys/{key_id}/secret": {
+      "put": {
+        "operationId": "rotate_model_key_v1_model_keys__key_id__secret_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Key Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelKeyRotate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelKey"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "problem+json"
+          },
+          "404": {
+            "description": "problem+json"
+          },
+          "409": {
+            "description": "problem+json"
+          },
+          "412": {
+            "description": "problem+json"
+          },
+          "422": {
+            "description": "problem+json"
+          },
+          "428": {
+            "description": "problem+json"
+          },
+          "503": {
+            "description": "problem+json"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Rotate (If-Match = version). Verified first; the old key stays until the new one is stored",
+        "tags": [
+          "model keys"
         ]
       }
     },

@@ -20,6 +20,7 @@ from tests.auth_helpers import bearer
 from tests.fakes import confluence as fc
 from tests.fakes import jira as fj
 from tests.fakes.github import OTHER_TOKEN, VALID_TOKEN
+from tests.model_key_helpers import KEY_BODY, seed_key
 from tests.security.conftest import record_rbac
 from tests.security.test_tenant_isolation import app_routes
 from tests.test_authz_policy import EXPECTED
@@ -30,6 +31,7 @@ TENANT_EXPECTED = {
     "tenant.workspace.create": {"tenant_admin"},
     "workspace.project.create": {"tenant_admin"},
     "tenant.connection.manage": {"tenant_admin"},
+    "tenant.model_key.manage": {"tenant_admin"},
 }
 AUDITOR_CAP = {"project.read", "audit.read"}
 # Agreed project rules for tenant roles without membership.
@@ -211,6 +213,14 @@ ROUTE_RULES: dict[tuple[str, str], tuple[str, str | None]] = {
     ("DELETE", "/v1/projects/{project_id}/documents/{document_id}"): ("project", "project.content.upload"),
     # INPROOM-146
     ("GET", "/v1/connections/attention"): ("tenant", "tenant.connection.manage"),
+    # INPROOM-240
+    ("POST", "/v1/model-keys"): ("tenant", "tenant.model_key.manage"),
+    ("GET", "/v1/model-keys"): ("tenant", "tenant.model_key.manage"),
+    ("GET", "/v1/model-keys/{key_id}"): ("connection", "tenant.model_key.manage"),
+    ("PUT", "/v1/model-keys/{key_id}/secret"): ("connection", "tenant.model_key.manage"),
+    ("POST", "/v1/model-keys/{key_id}/revoke"): ("connection", "tenant.model_key.manage"),
+    ("PUT", "/v1/model-keys/{key_id}/grants/{project_id}"): ("connection", "tenant.model_key.manage"),
+    ("DELETE", "/v1/model-keys/{key_id}/grants/{project_id}"): ("connection", "tenant.model_key.manage"),
     ("GET", "/v1/connections/{connection_id}/sources"): ("connection", "tenant.connection.manage"),
     ("GET", "/v1/connections/{connection_id}/impact"): ("connection", "tenant.connection.manage"),
     ("POST", "/v1/connections/{connection_id}/adopt"): ("connection", "tenant.connection.manage"),
@@ -249,6 +259,8 @@ IDEMPOTENT_CREATE = {("POST", "/v1/projects/{project_id}/memory/snapshots")}
 BUSINESS_RULE = {
     ("POST", "/v1/connections/{connection_id}/adopt"): "409",
     # The shared world's project is a NEW project: authorized callers get 409 NOT_A_MIGRATION_PROJECT.
+    # No model is configured in the shared world: 422 MODEL_UNKNOWN (INPROOM-240).
+    ("PUT", "/v1/model-keys/{key_id}/grants/{project_id}"): "422",
     ("PUT", "/v1/projects/{project_id}/migration"): "409",
     ("POST", "/v1/projects/{project_id}/migration/scan"): "409",
     ("POST", "/v1/projects/{project_id}/migration/confirm"): "409",
@@ -324,6 +336,7 @@ class World:
     document: dict
     twin: str = ""  # INPROOM-218: a second copy of the document (an extracted `duplicates` edge)
     edge_id: int = 0  # that edge, to review
+    model_key: str = ""  # INPROOM-240
 
 
 WORLD_DOCUMENT = ("world.md", b"# World document")  # PUT re-sends these bytes: same seq, repeatable
@@ -344,6 +357,12 @@ def _mutates(request) -> bool:
     roles, member, same = ACTORS[actor]
     level, permission = ROUTE_RULES[(method, path)]
     return _expected(method, level, permission, roles, member, same) not in ("403", "404")
+
+
+@pytest.fixture(autouse=True)
+def provider_accepts_model_keys(monkeypatch):
+    """The matrix is about roles; what the provider says: test_model_keys_integration."""
+    monkeypatch.setattr("app.modules.model_keys._verify", lambda *a: True)
 
 
 @pytest.fixture
@@ -452,6 +471,7 @@ def _build_world(db_client, tokens) -> World:
         doc.json(),
         twin.json()["document_id"],
         edge_id,
+        str(seed_key(tenant)),
     )
 
 
@@ -525,6 +545,7 @@ def _call(client, method, path, world: World, headers):
         key=f"doc:{world.document['document_id']}",
         edge_id=world.edge_id,
         task="knowledge.answer@1",
+        key_id=world.model_key,
     )
     if path.startswith("/v1/connections/{connection_id}/") and path.endswith(
         ("/repositories", "/projects", "/spaces")
@@ -541,6 +562,14 @@ def _call(client, method, path, world: World, headers):
     kwargs: dict = {"headers": dict(headers)}
     if method == "POST" and path == "/v1/connections":
         kwargs["json"] = {"display_name": f"c-{uuid.uuid4().hex[:8]}", "token": VALID_TOKEN}
+    elif method == "POST" and path == "/v1/model-keys":
+        kwargs["json"] = KEY_BODY | {"name": f"k-{uuid.uuid4().hex[:8]}"}
+        kwargs["headers"]["Idempotency-Key"] = uuid.uuid4().hex
+    elif method == "PUT" and path.endswith("/secret"):
+        kwargs["json"] = {"key": KEY_BODY["key"]}
+        kwargs["headers"]["If-Match"] = '"1"'
+    elif method == "PUT" and "/grants/" in path:
+        kwargs["json"] = {"models": ["main"]}
     elif method == "PUT" and path.endswith("/credential"):
         kwargs["json"] = {"token": OTHER_TOKEN}
     elif method == "PUT" and "/sources/repositories/" in path:

@@ -34,6 +34,12 @@ class Transport:
         self._headers["Accept-Encoding"] = "identity"  # a small compressed reply cannot become a huge one
 
     def post(self, path: str, body: dict[str, Any], timeout: float) -> Reply:
+        return self._send("POST", path, body, timeout)
+
+    def get(self, path: str, timeout: float) -> Reply:
+        return self._send("GET", path, None, timeout)
+
+    def _send(self, method: str, path: str, body: dict[str, Any] | None, timeout: float) -> Reply:
         done: queue.SimpleQueue = queue.SimpleQueue()
         deadline = time.monotonic() + timeout
         client = httpx.Client(
@@ -47,7 +53,7 @@ class Transport:
 
         def work() -> None:
             try:
-                done.put(self._post(client, path, body, deadline))
+                done.put(self._exchange(client, method, path, body, deadline))
             except ModelError as exc:
                 done.put(exc)
             except httpx.TimeoutException:
@@ -70,8 +76,10 @@ class Transport:
         return result
 
     @staticmethod
-    def _post(client: httpx.Client, path: str, body: dict[str, Any], deadline: float) -> Reply:
-        with client.stream("POST", path, json=body) as response:
+    def _exchange(
+        client: httpx.Client, method: str, path: str, body: dict[str, Any] | None, deadline: float
+    ) -> Reply:
+        with client.stream(method, path, json=body) as response:
             if response.headers.get("content-encoding", "identity").lower() != "identity":
                 raise ModelUnavailable("The model sent an encoding that was not accepted")
             data = bytearray()

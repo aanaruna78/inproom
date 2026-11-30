@@ -76,6 +76,8 @@ TENANT_SCOPED_TABLES = (
     "memory_snapshots",
     "memory_snapshot_entries",
     "model_calls",
+    "model_keys",
+    "model_key_grants",
 )
 
 # Project roles allowed in project_members (mirrors app.authz.policy.PROJECT_ROLES; checked by a unit test).
@@ -1235,3 +1237,57 @@ Index(
     func.lower(code_symbols.c.name),
 )
 Index("ix_code_symbols_derivative", code_symbols.c.derivative_id)
+
+# ---------------------------------------------------------------- customer model keys (INPROOM-240)
+
+model_keys = Table(
+    "model_keys",
+    metadata,
+    _id(),
+    Column("tenant_id", UUID(as_uuid=True), ForeignKey("tenants.id"), nullable=False),
+    Column("name", Text, nullable=False),
+    Column("adapter", Text, nullable=False),
+    Column("base_url", Text, nullable=False),
+    Column("origin", Text, nullable=False),  # the only place the key may be sent; bound into its encryption
+    Column("version", Integer, nullable=False, server_default="1"),  # of the secret
+    Column("status", Text, nullable=False),
+    Column("verified", Boolean, nullable=False),
+    Column("key_hash", Text, nullable=False),
+    Column("kms_provider", Text),  # null, like the next four, once revoked
+    Column("key_id", Text),
+    Column("wrapped_key", Text),
+    Column("nonce", LargeBinary),
+    Column("ciphertext", LargeBinary),
+    Column("last_used_at", DateTime(timezone=True)),
+    Column("last_rejected_at", DateTime(timezone=True)),
+    Column("created_by", Text, nullable=False),
+    _created(),
+    Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    UniqueConstraint("tenant_id", "id", name="uq_model_keys_tenant_id"),
+    UniqueConstraint("tenant_id", "name", name="uq_model_keys_name"),
+    CheckConstraint("status IN ('ACTIVE','REVOKED')", name="ck_model_keys_status"),
+    CheckConstraint(
+        "num_nonnulls(kms_provider, key_id, wrapped_key, nonce, ciphertext) = "
+        "CASE status WHEN 'ACTIVE' THEN 5 ELSE 0 END",
+        name="ck_model_keys_secret",
+    ),
+)
+
+model_key_grants = Table(
+    "model_key_grants",
+    metadata,
+    Column("tenant_id", UUID(as_uuid=True), nullable=False),
+    Column("project_id", UUID(as_uuid=True), nullable=False),
+    Column("model_name", Text, nullable=False),
+    Column("key_id", UUID(as_uuid=True), nullable=False),
+    Column("granted_by", Text, nullable=False),
+    _created(),
+    PrimaryKeyConstraint("project_id", "model_name", name="pk_model_key_grants"),
+    ForeignKeyConstraint(
+        ["tenant_id", "project_id"], ["projects.tenant_id", "projects.id"], name="fk_model_key_grants_project"
+    ),
+    ForeignKeyConstraint(
+        ["tenant_id", "key_id"], ["model_keys.tenant_id", "model_keys.id"], name="fk_model_key_grants_key"
+    ),
+    Index("ix_model_key_grants_key", "key_id"),
+)

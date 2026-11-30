@@ -95,6 +95,15 @@ def _failed(reply: Reply, spend_capped: bool, too_long: bool) -> ModelError:
     return ModelRequestRejected(f"The model provider rejected the request (HTTP {s})")
 
 
+ANTHROPIC_VERSION = "2026-10-21"
+
+
+def auth_headers(adapter: str, key: str | None) -> dict[str, str]:
+    if adapter == "anthropic":
+        return {"anthropic-version": ANTHROPIC_VERSION} | ({"x-api-key": key} if key else {})
+    return {"Authorization": f"Bearer {key}"} if key else {}
+
+
 class OpenAICompatible:
     """Chat completions: OpenAI, vLLM, Ollama and others."""
 
@@ -102,7 +111,7 @@ class OpenAICompatible:
         self, ref: ModelRef, base_url: str, key: str | None, transport: httpx.BaseTransport | None = None
     ):
         self.ref = ref
-        self._http = Transport(base_url, {"Authorization": f"Bearer {key}"} if key else {}, transport)
+        self._http = Transport(base_url, auth_headers("openai-compatible", key), transport)
 
     def complete(self, request: Request, timeout: float) -> Completion:
         body: dict[str, Any] = {
@@ -160,14 +169,13 @@ class OpenAICompatible:
 class Anthropic:
     """The Messages API. Provider-side refusal fallbacks are not requested: a refusal is final here."""
 
-    VERSION = "2026-10-21"
+    VERSION = ANTHROPIC_VERSION
 
     def __init__(
         self, ref: ModelRef, base_url: str, key: str | None, transport: httpx.BaseTransport | None = None
     ):
         self.ref = ref
-        headers = {"anthropic-version": self.VERSION} | ({"x-api-key": key} if key else {})
-        self._http = Transport(base_url, headers, transport)
+        self._http = Transport(base_url, auth_headers("anthropic", key), transport)
 
     def complete(self, request: Request, timeout: float) -> Completion:
         system = "\n\n".join(m.text for m in request.messages if m.role == "system")

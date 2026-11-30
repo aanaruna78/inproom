@@ -13,6 +13,7 @@ class FakeModelServer:
 
     def __init__(self):
         self.script, self.requests, fake = [{}], [], self
+        self.models, self.accepts = None, None  # reply to GET /models; None: the server has no such list
 
         class Handler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
@@ -29,9 +30,18 @@ class FakeModelServer:
                 except OSError:
                     pass  # the client gave up
 
-            def do_GET(self):  # noqa: N802 - a followed redirect would arrive here
+            def do_GET(self):  # noqa: N802 - the model list (INPROOM-240), or a followed redirect
                 fake.requests.append((self.path, dict(self.headers), None))
-                self.send_error(404)
+                if fake.models is None or not self.path.endswith("/models"):
+                    self.send_error(404)
+                    return
+                try:
+                    scenario = dict(fake.models)
+                    if fake.accepts and not fake.accepts(dict(self.headers)):
+                        scenario = {"status": 401, "raw": b"bad key"}
+                    fake.reply(self, {"raw": b"{}"} | scenario, {"model": "m"})
+                except OSError:
+                    pass
 
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self._server.daemon_threads = True

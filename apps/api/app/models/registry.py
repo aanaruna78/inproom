@@ -36,8 +36,9 @@ class ModelConfig(BaseModel):
     max_output_tokens: int = Field(ge=100)
 
 
-def build(raw: str, env: dict[str, str], transport: httpx.BaseTransport | None = None) -> list[Adapter]:
-    """Raises ModelNotConfigured, naming the model and the field but never a value."""
+def parse(raw: str) -> list[tuple[ModelConfig, str]]:
+    """Each model with its validated base URL. Raises ModelNotConfigured, naming the model and the field but
+    never a value."""
     if not raw.strip():
         return []
     try:
@@ -46,9 +47,9 @@ def build(raw: str, env: dict[str, str], transport: httpx.BaseTransport | None =
         where = sorted({".".join(map(str, e["loc"])) or "JSON" for e in exc.errors(include_input=False)})
         raise ModelNotConfigured(f"INPROOM_MODELS is not valid: {', '.join(where)[:300]}") from None
     settings = get_settings()
-    out: list[Adapter] = []
+    out: list[tuple[ModelConfig, str]] = []
     for c in configs:
-        if any(a.ref.name == c.name for a in out):
+        if any(other.name == c.name for other, _ in out):
             raise ModelNotConfigured(f"Two models are called {c.name}")
         if c.adapter == "anthropic" and c.structured_output == "json":
             raise ModelNotConfigured(f"Model {c.name}: the anthropic adapter has no plain JSON mode")
@@ -59,6 +60,13 @@ def build(raw: str, env: dict[str, str], transport: httpx.BaseTransport | None =
             raise ModelNotConfigured(
                 f"Model {c.name}: base_url is not allowed for a {c.location} model"
             ) from None
+        out.append((c, base))
+    return out
+
+
+def build(raw: str, env: dict[str, str], transport: httpx.BaseTransport | None = None) -> list[Adapter]:
+    out: list[Adapter] = []
+    for c, base in parse(raw):
         key = env.get(c.api_key_env, "").strip() if c.api_key_env else None
         if c.api_key_env and not key:
             raise ModelNotConfigured(f"Model {c.name}: {c.api_key_env} is not set")

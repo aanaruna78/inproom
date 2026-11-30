@@ -21,6 +21,7 @@ from tests.auth_helpers import bearer
 from tests.fakes import confluence as fc
 from tests.fakes import jira as fj
 from tests.fakes.github import VALID_TOKEN
+from tests.model_key_helpers import KEY_BODY, seed_key
 from tests.security.conftest import record
 
 pytestmark = pytest.mark.integration
@@ -152,6 +153,14 @@ ROUTES: dict[tuple[str, str], str] = {
         "/v1/projects/{project_id}/content/{kind}/{source_id}/{external_id}/revisions/{seq}/derivatives",
     ): ("project_scoped"),
     ("POST", "/v1/projects/{project_id}/content/invalidate"): "project_scoped",
+    # INPROOM-240: customer model keys
+    ("POST", "/v1/model-keys"): "tenant_collection",
+    ("GET", "/v1/model-keys"): "tenant_collection",
+    ("GET", "/v1/model-keys/{key_id}"): "connection_scoped",
+    ("PUT", "/v1/model-keys/{key_id}/secret"): "connection_scoped",
+    ("POST", "/v1/model-keys/{key_id}/revoke"): "connection_scoped",
+    ("PUT", "/v1/model-keys/{key_id}/grants/{project_id}"): "connection_scoped",
+    ("DELETE", "/v1/model-keys/{key_id}/grants/{project_id}"): "connection_scoped",
     # INPROOM-146
     ("GET", "/v1/connections/attention"): "tenant_collection",
     ("GET", "/v1/connections/{connection_id}/sources"): "connection_scoped",
@@ -196,6 +205,7 @@ class Tenant:
     confluence: dict
     confluence_source: dict
     document: dict
+    model_key: str = ""
 
     def secrets(self) -> list[str]:
         """Identifiers and names that must never appear in another tenant's responses."""
@@ -306,7 +316,17 @@ def _build_world(db_client, tokens) -> tuple["Tenant", "Tenant"]:
 
         graph.run(tid, uuid.UUID(pj["id"]))
         return Tenant(
-            tid, h, ws, pj, conn, jira, source.json(), confluence, space.json()["source"], doc.json()
+            tid,
+            h,
+            ws,
+            pj,
+            conn,
+            jira,
+            source.json(),
+            confluence,
+            space.json()["source"],
+            doc.json(),
+            str(seed_key(tid)),
         )
 
     return make("a"), make("b")
@@ -347,6 +367,7 @@ def _request(client, method, path_template, tenant_ids: Tenant, headers):
         key=f"doc:{tenant_ids.document['document_id']}",
         edge_id=1,
         task="knowledge.answer@1",
+        key_id=tenant_ids.model_key,
     )
     if (
         path_template.endswith(("/repositories", "/jira/projects", "/confluence/spaces"))
@@ -364,6 +385,14 @@ def _request(client, method, path_template, tenant_ids: Tenant, headers):
     kwargs: dict = {"headers": dict(headers)}
     if path_template == "/v1/connections" and method == "POST":
         kwargs["json"] = {"display_name": f"x-{uuid.uuid4().hex[:6]}", "token": VALID_TOKEN}
+    elif path_template == "/v1/model-keys" and method == "POST":
+        kwargs["json"] = KEY_BODY | {"name": f"x-{uuid.uuid4().hex[:6]}"}
+        kwargs["headers"]["Idempotency-Key"] = uuid.uuid4().hex
+    elif method == "PUT" and path_template.endswith("/secret"):
+        kwargs["json"] = {"key": KEY_BODY["key"]}
+        kwargs["headers"]["If-Match"] = '"1"'
+    elif method == "PUT" and "/grants/" in path_template:
+        kwargs["json"] = {"models": ["main"]}
     elif method == "PUT" and path_template.endswith("/credential"):
         kwargs["json"] = {"token": VALID_TOKEN}
     elif method == "PUT" and "/sources/repositories/" in path_template:
@@ -449,6 +478,7 @@ def _ghost(tenant_id: uuid.UUID) -> Tenant:
         {"id": str(uuid.uuid4()), "display_name": "Ghost Confluence"},
         {"id": str(uuid.uuid4())},
         {"document_id": str(uuid.uuid4())},
+        str(uuid.uuid4()),
     )
 
 
@@ -576,7 +606,9 @@ def test_cross_tenant_access_is_masked_audited_and_leak_free(db_client, world, o
     - exactly the response a random, non-existent id gets, so existence cannot be probed;
     - one DENIED audit row in B's own tenant naming only what B sent; A's trail untouched (INPROOM-90)."""
     a, b = world
-    if "{project_id}" in path:
+    if "{key_id}" in path:
+        target = a.model_key
+    elif "{project_id}" in path:
         target = a.project["id"]
     elif "{connection_id}" in path:
         target = _pick(path, a)["id"]
