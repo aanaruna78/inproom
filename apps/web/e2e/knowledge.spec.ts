@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type APIRequestContext, type Browser, type Page } from "@playwright/test";
 
 /**
@@ -37,9 +38,27 @@ async function signedInPage(browser: Browser, path: string, username: string, op
 }
 
 let worker: ChildProcess | undefined;
-test.afterAll(() => {
-  worker?.kill("SIGTERM");
+const extra: ChildProcess[] = [];
+/** Own process groups: `uv run` and `next` spawn children that must stop too. */
+function stop(p?: ChildProcess) {
+  try {
+    if (p?.pid) process.kill(-p.pid, "SIGTERM");
+  } catch {
+    /* already gone */
+  }
+}
+test.afterAll(async ({ request }) => {
+  stop(worker);
+  extra.forEach(stop);
+  await request.post(`${FAKE}/_fake/reset`);
 });
+
+/** No serious or critical accessibility violation in the page's current state (WCAG 2.x A and AA). */
+async function accessible(page: Page, state: string) {
+  const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+  const bad = violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+  expect(bad.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(" | ")}`), state).toEqual([]);
+}
 
 type World = { projectId: string; doc: string; alice: Record<string, string> };
 let world: World | undefined;
@@ -84,6 +103,7 @@ async function setUp(request: APIRequestContext): Promise<World> {
     cwd: "../api",
     env: { ...process.env, INPROOM_CONFLUENCE_ALLOWED_HOSTS: "*.atlassian.net,http://localhost:18092" },
     stdio: "ignore",
+    detached: true,
   });
   // Ready when the derive and graph jobs have caught up: the document's node links to the Architecture page.
   await expect(async () => {
@@ -249,4 +269,202 @@ test("graph, equivalent table, and trace to supporting documents with freshness"
   await expect(page.getByTestId("graph-empty")).toBeVisible();
   await page.goto(`/projects/${projectId}/knowledge?node=jira:NOPE-1`);
   await expect(page.getByTestId("explorer-error")).toContainText("Graph node not found");
+});
+
+test("accessible, responsive and themed: every state, light and dark, wide and narrow", async ({ browser, request }) => {
+  test.setTimeout(240_000);
+  const { projectId } = await setUp(request);
+  const base = `/projects/${projectId}/knowledge`;
+  const item = `${base}?kind=confluence&node=confluence:101`;
+  const states: [string, string][] = [
+    ["start", base],
+    ["item, graph and trace", item],
+    ["table view", `${item}&view=table`],
+    ["results", `${base}?q=architecture`],
+    ["insufficient", `${base}?q=zebra+quantum+marmalade`],
+    ["error", `${base}?q=-cache`],
+    ["compact", `${item}&density=compact`],
+  ];
+  for (const colorScheme of ["light", "dark"] as const) {
+    const page = await signedInPage(browser, base, "dave", { colorScheme });
+    for (const width of [1440, 1280, 820, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const [name, url] of states) {
+        await page.goto(url);
+        await expect(page.getByRole("heading", { name: "Knowledge Explorer" })).toBeVisible();
+        const wide = await page.evaluate(() => {
+          const limit = document.documentElement.clientWidth;
+          if (document.documentElement.scrollWidth <= limit) return [];
+          return [...document.querySelectorAll("body *")]
+            .filter((el) => el.getBoundingClientRect().right > limit + 1 && !el.closest(".table-scroll, figure.graph"))
+            .map((el) => `${el.tagName}.${el.getAttribute("class") ?? ""}`)
+            .concat(`page is ${document.documentElement.scrollWidth}px wide`);
+        });
+        expect(wide, `${name} at ${width} (${colorScheme}): wider than the page`).toEqual([]);
+        await accessible(page, `${name} at ${width} (${colorScheme})`);
+      }
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(item);
+    await shot(page, `inproom-36-explorer-${colorScheme}`);
+    const canvas = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    expect(canvas).toBe(colorScheme === "dark" ? "rgb(15, 23, 34)" : "rgb(246, 248, 252)");
+  }
+
+  // Narrow: the side panes are drawers, operable by keyboard; the selection survives
+  const page = await signedInPage(browser, base, "dave", { viewport: { width: 390, height: 844 } });
+  await page.goto(item);
+  await shot(page, "inproom-36-explorer-narrow");
+  for (const [drawer, content] of [["Browse sources", "source-health"], ["Inspector", "inspector"]] as const) {
+    const summary = page.locator("summary", { hasText: drawer });
+    await expect(page.getByTestId(content)).toBeVisible();
+    await summary.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId(content)).toBeHidden();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId(content)).toBeVisible();
+  }
+  await page.getByTestId("view-toggle").click();
+  await expect(page.getByTestId("inspector").getByRole("heading", { name: "Architecture" })).toBeVisible();
+  // Density switches both ways and keeps the selection
+  await page.getByRole("link", { name: "Compact density" }).click();
+  await expect(page.locator("main.explorer.compact")).toBeVisible();
+  await page.getByRole("link", { name: "Comfortable density" }).click();
+  await expect(page.locator("main.explorer.compact")).toHaveCount(0);
+  await expect(page.getByTestId("inspector").getByRole("heading", { name: "Architecture" })).toBeVisible();
+});
+
+test("an empty project guides the next step", async ({ browser, request }) => {
+  const alice = await auth(request, "alice");
+  const run = Date.now().toString(36).slice(-5);
+  const ws = await (await request.post(`${API}/v1/workspaces`, { headers: alice, data: { slug: `ke-${run}`, name: `Empty ${run}` } })).json();
+  const project = await (
+    await request.post(`${API}/v1/workspaces/${ws.id}/projects`, {
+      headers: alice,
+      data: { key: `KE${run.toUpperCase().replace(/[^A-Z0-9]/g, "")}`.slice(0, 10), name: `Empty project ${run}` },
+    })
+  ).json();
+  const page = await signedInPage(browser, `/projects/${project.id}/knowledge`, "alice");
+  await expect(page.getByTestId("no-sources").getByRole("link")).toHaveAttribute("href", `/projects/${project.id}/sources`);
+  await expect(page.getByTestId("no-items")).toBeVisible();
+  await accessible(page, "empty project");
+  await page.goto(`/projects/${project.id}/knowledge?q=anything`);
+  await expect(page.getByTestId("insufficient-evidence")).toContainText("no searchable content");
+});
+
+test("large graph: the picture is capped, the table and the item list page through everything", async ({ browser, request }) => {
+  test.setTimeout(240_000);
+  const { projectId, alice } = await setUp(request);
+  for (let i = 1; i <= 30; i++) {
+    const r = await request.post(`${API}/v1/projects/${projectId}/documents`, {
+      headers: alice,
+      multipart: { file: { name: `note-${String(i).padStart(2, "0")}.md`, mimeType: "text/markdown", buffer: Buffer.from(`# Note ${i}\n\nSee /pages/102 for step ${i}.`) } },
+    });
+    expect(r.status()).toBe(201);
+  }
+  let links = 0;
+  await expect(async () => {
+    const node = await (await request.get(`${API}/v1/projects/${projectId}/graph/nodes/confluence:102`, { headers: alice })).json();
+    links = node.incoming.length + node.outgoing.length;
+    expect(node.incoming.filter((e: { kind: string }) => e.kind === "mentions").length).toBe(30);
+  }).toPass({ timeout: 120_000 });
+  const page = await signedInPage(browser, `/projects/${projectId}/knowledge?node=confluence:102`, "dave");
+  await expect(page.locator('[data-testid="graph-picture"] line')).toHaveCount(24);
+  await expect(page.getByTestId("graph-more")).toContainText("more are listed in the table");
+  await accessible(page, "large graph");
+  await shot(page, "inproom-36-explorer-large");
+  // Sorted by item; every link appears exactly once across the pages
+  await page.getByTestId("edge-table").getByRole("link", { name: "Item", exact: true }).click();
+  await expect(page.locator('th[aria-sort="ascending"]')).toHaveText("Item");
+  const seen: string[] = [];
+  for (;;) {
+    seen.push(...(await page.getByTestId("edge-row").evaluateAll((rows) => rows.map((r) => `${r.children[0].textContent} ${r.children[1].textContent}`))));
+    const next = page.getByTestId("edges-next");
+    if ((await next.count()) === 0) break;
+    const href = await next.getAttribute("href");
+    await next.click();
+    await page.waitForURL((u) => u.pathname + u.search === href);
+  }
+  expect(seen.length).toBe(links);
+  expect(new Set(seen).size).toBe(links);
+  // Browse pages through every document once
+  await page.goto(`/projects/${projectId}/knowledge`);
+  const names = new Set(await page.getByTestId("item-list").getByRole("link").allTextContents());
+  expect(names.size).toBe(25);
+  await page.getByTestId("items-next").click();
+  await page.waitForURL(/cursor=/);
+  const second = await page.getByTestId("item-list").getByRole("link").allTextContents();
+  expect(second.filter((n) => names.has(n))).toEqual([]);
+  for (let i = 1; i <= 30; i++) expect([...names, ...second]).toContain(`note-${String(i).padStart(2, "0")}.md`);
+});
+
+test("degraded search: a real embedding outage falls back to keyword and says so", async ({ browser, request }) => {
+  test.setTimeout(180_000);
+  const { projectId } = await setUp(request);
+  // A second API whose embedding provider is unreachable, and a second web server in front of it. Cookies
+  // are per host, not per port: signing in on :3000 signs in on :3001 too.
+  extra.push(
+    spawn("uv", ["run", "uvicorn", "app.main:app", "--port", "8001"], {
+      cwd: "../api",
+      detached: true,
+      stdio: "ignore",
+      env: {
+        ...process.env,
+        INPROOM_EMBEDDING_PROVIDER: "openai-compatible",
+        INPROOM_EMBEDDING_BASE_URL: "http://localhost:9",
+        INPROOM_EMBEDDING_ALLOWED_HOSTS: "http://localhost:9",
+      },
+    }),
+    spawn("npx", ["next", "start", "--port", "3001"], { detached: true, stdio: "ignore", env: { ...process.env, INPROOM_API_URL: "http://localhost:8001" } }),
+  );
+  for (const url of ["http://localhost:8001/healthz", "http://localhost:3001/"])
+    await expect(async () => expect((await request.get(url)).ok()).toBe(true)).toPass({ timeout: 60_000 });
+  const page = await signedInPage(browser, `/projects/${projectId}/knowledge`, "dave");
+  const url = `http://localhost:3001/projects/${projectId}/knowledge?q=architecture`;
+  await page.goto(url);
+  await expect(page.getByTestId("search-degraded")).toContainText("keyword matching only");
+  await expect(page.getByTestId("search-hit").first()).toContainText("Architecture");
+  await accessible(page, "degraded");
+  await shot(page, "inproom-36-explorer-degraded");
+  await page.goto(`${url}&mode=semantic`);
+  await expect(page.getByTestId("explorer-error")).toContainText("Embedding provider unavailable");
+});
+
+test("freshness filters: stale sources are shown as stale, and can be excluded", async ({ browser, request }) => {
+  test.setTimeout(180_000);
+  const { projectId, alice } = await setUp(request);
+  const page = await signedInPage(browser, `/projects/${projectId}/knowledge`, "dave");
+  const url = `/projects/${projectId}/knowledge?q=architecture&kinds=confluence`;
+  await page.goto(`${url}&days=1`); // retrieved moments ago
+  await expect(page.getByTestId("search-hit").first()).toContainText("current");
+
+  // Syncs start failing: this worker may not reach the provider
+  stop(worker);
+  const tenantId = (await (await request.get(`${API}/v1/me`, { headers: alice })).json()).tenant_id;
+  worker = spawn("uv", ["run", "python", "-m", "app.worker", "--poll", "1", "--tick", "1", "--tenant", tenantId], {
+    cwd: "../api",
+    env: { ...process.env, INPROOM_CONFLUENCE_ALLOWED_HOSTS: "*.atlassian.net" },
+    stdio: "ignore",
+    detached: true,
+  });
+  const sources = await (await request.get(`${API}/v1/projects/${projectId}/sources/sync-status`, { headers: alice })).json();
+  const reconcile = await request.post(`${API}/v1/projects/${projectId}/sources/confluence/${sources.sources[0].source_id}/reconcile`, { headers: alice });
+  expect(reconcile.status()).toBe(202);
+  const health = async () => {
+    const r = await request.get(`${API}/v1/projects/${projectId}/sources/sync-status`, { headers: alice });
+    return (await r.json()).sources[0].health as string;
+  };
+  await expect(async () => expect(await health()).toBe("failing")).toPass({ timeout: 90_000 });
+  await page.goto(url);
+  await expect(page.getByTestId("source-health")).toContainText("failing");
+  await expect(page.getByTestId("search-hit").first()).toContainText("stale");
+  await shot(page, "inproom-36-explorer-stale");
+  await page.getByTestId("search-hit").first().getByRole("link").click();
+  await expect(page.getByTestId("item-freshness")).toHaveText("stale");
+  await expect(page.getByTestId("freshness-reasons")).toContainText("SOURCE_SYNC_FAILING");
+  await accessible(page, "stale item");
+  await page.getByLabel("Exclude stale sources").check();
+  await page.getByRole("button", { name: "Search" }).click();
+  await expect(page.getByTestId("insufficient-evidence")).toContainText("freshness filters exclude all of it");
+  await expect(page.getByTestId("search-hit")).toHaveCount(0);
 });

@@ -57,7 +57,7 @@ function Picture({ projectId, state, detail, rows }: { projectId: string; state:
     <figure className="graph" data-testid="graph-picture">
       <svg viewBox={`0 0 ${w} ${h}`} role="group" aria-label={`Relationships of ${detail.node.label}. The table below lists every link.`}>
         {drawn.map((r, i) => (
-          <line key={r.other} x1={w / 2} y1={h / 2} x2={at(i).x} y2={at(i).y} className={`edge ${style(r.edge)}`} />
+          <line key={r.other} x1={w / 2 + (i % 2 ? 90 : -90)} y1={h / 2} x2={at(i).x + (i % 2 ? -95 : 95)} y2={at(i).y} className={`edge ${style(r.edge)}`} />
         ))}
         {drawn.map((r, i) => {
           const { x, y } = at(i);

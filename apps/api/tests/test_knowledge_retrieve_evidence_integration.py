@@ -78,3 +78,15 @@ def test_freshness_filters(docs):
     assert all(h["provenance"]["freshness"] == "current" for h in kept["items"])
     only_stale = retrieve(e, "restart the api", kinds=["confluence"], exclude_stale=True)
     assert only_stale["evidence"]["reason"] == "ALL_FILTERED"
+
+
+def test_max_age_days_excludes_older_content(docs):
+    """INPROOM-231: the age filter drops content retrieved before the window, and says that it did."""
+    e, errors, _ = docs
+    owner(e, "UPDATE source_revisions SET fetched_at = now() - interval '10 days' WHERE tenant_id=:t")
+    fresh = upload(e, "fresh.md", b"# Fresh\n\nThe ledger lock now has a watchdog.").json()["document_id"]
+    drain(e)
+    assert ids(retrieve(e, "ledger lock", max_age_days=7)) == [fresh]
+    assert set(ids(retrieve(e, "ledger lock", max_age_days=30))) >= {errors, fresh}
+    none = retrieve(e, "E1042", max_age_days=7)  # only the old document has it
+    assert none["items"] == [] and none["evidence"]["reason"] == "ALL_FILTERED"
