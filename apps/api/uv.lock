@@ -315,6 +315,7 @@ dependencies = [
     { name = "alembic" },
     { name = "boto3" },
     { name = "fastapi" },
+    { name = "httpx" },
     { name = "markdown-it-py" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pydantic-settings" },
@@ -328,7 +329,6 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "httpx" },
     { name = "pytest" },
     { name = "ruff" },
 ]
@@ -338,6 +338,7 @@ requires-dist = [
     { name = "alembic", specifier = "==1.14.0" },
     { name = "boto3", specifier = "==1.35.99" },
     { name = "fastapi", specifier = "==0.115.6" },
+    { name = "httpx", specifier = "==0.28.1" },
     { name = "markdown-it-py", specifier = "==3.0.0" },
     { name = "psycopg", extras = ["binary"], specifier = "==3.2.3" },
     { name = "pydantic-settings", specifier = "==2.7.1" },
@@ -351,7 +352,6 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "httpx", specifier = "==0.28.1" },
     { name = "pytest", specifier = "==8.3.4" },
     { name = "ruff", specifier = "==0.8.4" },
 ]

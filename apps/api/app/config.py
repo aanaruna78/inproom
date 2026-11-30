@@ -56,6 +56,10 @@ class Settings(BaseSettings):
     # A hit without a keyword match is evidence only from this cosine similarity on (model-dependent; see
     # docs/operations/retrieval.md). Tuned for local-hash-v1 on the golden retrieval set.
     retrieval_min_similarity: float = 0.35
+    # Model gateway (INPROOM-37; app/models/registry.py). Nothing is sent unless models are configured.
+    models: str = ""
+    model_allowed_hosts: str = "api.openai.com,api.anthropic.com"  # for models declared `cloud`
+    model_local_allowed_hosts: str = ""  # for models declared `local`, e.g. http://localhost:11434
     # Source sync worker (INPROOM-141): incremental reconcile interval, full reconcile interval, job lease.
     sync_interval_seconds: int = 900
     sync_full_interval_seconds: int = 86400

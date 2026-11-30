@@ -1,0 +1,158 @@
+"""Fake model servers on real sockets (INPROOM-235): the same scenarios in two wire formats. Test-only."""
+
+import json
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+
+class FakeModelServer:
+    """`script` is a list of scenarios, played in order; the last one repeats."""
+
+    KEY = "sk-canary-" + "k" * 30
+
+    def __init__(self):
+        self.script, self.requests, fake = [{}], [], self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):  # noqa: N802
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                fake.requests.append((self.path, dict(self.headers), body))
+                scenario = fake.script[0] if len(fake.script) == 1 else fake.script.pop(0)
+                try:
+                    fake.reply(self, scenario, body)
+                except OSError:
+                    pass  # the client gave up
+
+            def do_GET(self):  # noqa: N802 - a followed redirect would arrive here
+                fake.requests.append((self.path, dict(self.headers), None))
+                self.send_error(404)
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._server.daemon_threads = True
+        self.origin = f"http://127.0.0.1:{self._server.server_port}"
+        threading.Thread(target=self._server.serve_forever, args=(0.02,), daemon=True).start()
+
+    def close(self):
+        self._server.shutdown()
+        self._server.server_close()
+
+    def reply(self, h, s, body):
+        if s.get("drop"):
+            h.close_connection = True
+            h.connection.close()
+            return
+        time.sleep(s.get("sleep", 0))
+        status, headers = s.get("status", 200), dict(s.get("headers", {}))
+        if "raw" in s:
+            data = s["raw"]
+        elif status == 200:
+            data = json.dumps(self.success(s, body)).encode()
+            headers.setdefault(self.REQUEST_ID, "req-fake-1")
+        else:
+            data = json.dumps(self.error(s)).encode()
+        if s.get("drip_headers"):
+            for c in b"HTTP/1.1 200 OK\r\nX-Slow: " + b"x" * 10_000:
+                h.wfile.write(bytes([c]))
+                h.wfile.flush()
+                time.sleep(s["drip_headers"])
+        h.send_response(status)
+        for k, v in headers.items():
+            h.send_header(k, v)
+        h.send_header("Content-Type", "application/json")
+        h.send_header("Content-Length", str(len(data)))
+        h.end_headers()
+        if s.get("drip"):
+            for i in range(len(data)):
+                h.wfile.write(data[i : i + 1])
+                h.wfile.flush()
+                time.sleep(s["drip"])
+        else:
+            h.wfile.write(data)
+
+
+class FakeOpenAI(FakeModelServer):
+    ADAPTER, PATH, REQUEST_ID = "openai-compatible", "/v1/chat/completions", "x-request-id"
+    UNFINISHED = {"finish_reason": "tool_calls"}
+
+    def success(self, s, body):
+        finish = {"stop": "stop", "length": "length", "refusal": "stop"}[s.get("finish", "stop")]
+        refused = s.get("finish") == "refusal"
+        message = {"role": "assistant", "content": None if refused else s.get("text", "{}")}
+        message["refusal"] = "I cannot help with that" if refused else None
+        data = {
+            "id": "chatcmpl-1",
+            "model": body["model"] + "-2026",
+            "choices": [{"index": 0, "message": message, "finish_reason": finish}],
+        }
+        if s.get("usage", True):
+            data["usage"] = {
+                "prompt_tokens": 120,
+                "completion_tokens": 30,
+                "prompt_tokens_details": {"cached_tokens": 100},
+                "completion_tokens_details": {"reasoning_tokens": 10},
+            }
+        data["choices"][0] |= s.get("choice", {})
+        return data | s.get("top", {})
+
+    def error(self, s):
+        code = {"spend": "insufficient_quota", "context": "context_length_exceeded"}.get(s.get("error"))
+        return {"error": {"message": f"echo of the prompt and {self.KEY}", "code": code, "type": "x"}}
+
+    def sent_system(self, body):
+        return "\n\n".join(m["content"] for m in body["messages"] if m["role"] == "system")
+
+    def sent_schema(self, body):
+        return body.get("response_format", {}).get("json_schema", {}).get("schema")
+
+    def authorized(self, headers):
+        return headers.get("Authorization") == f"Bearer {self.KEY}"
+
+
+class FakeAnthropic(FakeModelServer):
+    ADAPTER, PATH, REQUEST_ID = "anthropic", "/v1/messages", "request-id"
+    UNFINISHED = {"stop_reason": "tool_use"}
+
+    def success(self, s, body):
+        data = {
+            "id": "msg_1",
+            "type": "message",
+            "role": "assistant",
+            "model": body["model"] + "-2026",
+            "content": [
+                {"type": "thinking", "thinking": "", "signature": "x"},
+                {"type": "text", "text": s.get("text", "{}")},
+            ],
+            "stop_reason": {"stop": "end_turn", "length": "max_tokens", "refusal": "refusal"}[
+                s.get("finish", "stop")
+            ],
+        }
+        if s.get("usage", True):
+            data["usage"] = {
+                "input_tokens": 15,
+                "cache_read_input_tokens": 100,
+                "cache_creation_input_tokens": 5,
+                "output_tokens": 30,
+            }
+        return data | s.get("choice", {}) | s.get("top", {})
+
+    def error(self, s):
+        details = {"error_code": "enforced_spend_limit_reached"} if s.get("error") == "spend" else None
+        kind = "request_too_large" if s.get("error") == "context" else "invalid_request_error"
+        message = f"echo of the prompt and {self.KEY}"
+        return {"type": "error", "error": {"type": kind, "message": message, "details": details}}
+
+    def sent_system(self, body):
+        assert not any(m["role"] == "system" for m in body["messages"])
+        return body.get("system", "")
+
+    def sent_schema(self, body):
+        return body.get("output_config", {}).get("format", {}).get("schema")
+
+    def authorized(self, headers):
+        return headers.get("x-api-key") == self.KEY and headers.get("anthropic-version") == "2026-10-21"

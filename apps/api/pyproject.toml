@@ -12,6 +12,7 @@ dependencies = [
     "alembic==1.14.0",
     "pyjwt[crypto]==2.10.1",
     "boto3==1.35.99",
+    "httpx==0.28.1",
     "pypdf==5.1.0",
     "python-docx==1.1.2",
     "markdown-it-py==3.0.0",
@@ -21,7 +22,6 @@ dependencies = [
 [dependency-groups]
 dev = [
     "pytest==8.3.4",
-    "httpx==0.28.1",
     "ruff==0.8.4",
 ]
 

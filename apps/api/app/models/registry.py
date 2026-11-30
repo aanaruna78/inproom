@@ -1,0 +1,74 @@
+"""The deployment's configured models (INPROOM-235). Customer keys and per-project providers: INPROOM-38, 39.
+
+INPROOM_MODELS is a JSON list, in fallback order:
+  [{"name": "main", "adapter": "anthropic", "model": "...", "location": "cloud",
+    "base_url": "https://api.anthropic.com/v1", "api_key_env": "INPROOM_MODEL_KEY_MAIN",
+    "structured_output": "schema", "context_tokens": 200000, "max_output_tokens": 16000}]
+Keys are named, never written there. `location` decides what `local_only` projects may reach, so it is not
+just a label: cloud and local models have separate egress allowlists, and the local one is empty by default.
+"""
+
+import os
+from functools import lru_cache
+from typing import Literal
+
+import httpx
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+
+from app.config import get_settings
+from app.connectors.egress import EgressDenied, validate_base_url
+from app.models.adapters import Anthropic, OpenAICompatible
+from app.models.contract import Adapter, Capabilities, ModelNotConfigured, ModelRef
+
+ADAPTERS = {"openai-compatible": OpenAICompatible, "anthropic": Anthropic}
+
+
+class ModelConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid", protected_namespaces=())
+    name: str = Field(pattern=r"^[a-z0-9][a-z0-9._-]{0,59}$")
+    adapter: Literal["openai-compatible", "anthropic"]
+    model: str = Field(min_length=1, max_length=200)
+    location: Literal["cloud", "local"]
+    base_url: str
+    api_key_env: str | None = Field(default=None, pattern=r"^INPROOM_MODEL_KEY_[A-Z0-9_]+$")
+    structured_output: Literal["schema", "json", "none"] = "schema"
+    context_tokens: int = Field(ge=1000)
+    max_output_tokens: int = Field(ge=100)
+
+
+def build(raw: str, env: dict[str, str], transport: httpx.BaseTransport | None = None) -> list[Adapter]:
+    """Raises ModelNotConfigured, naming the model and the field but never a value."""
+    if not raw.strip():
+        return []
+    try:
+        configs = TypeAdapter(list[ModelConfig]).validate_json(raw)
+    except ValidationError as exc:
+        where = sorted({".".join(map(str, e["loc"])) or "JSON" for e in exc.errors(include_input=False)})
+        raise ModelNotConfigured(f"INPROOM_MODELS is not valid: {', '.join(where)[:300]}") from None
+    settings = get_settings()
+    out: list[Adapter] = []
+    for c in configs:
+        if any(a.ref.name == c.name for a in out):
+            raise ModelNotConfigured(f"Two models are called {c.name}")
+        if c.adapter == "anthropic" and c.structured_output == "json":
+            raise ModelNotConfigured(f"Model {c.name}: the anthropic adapter has no plain JSON mode")
+        hosts = settings.model_allowed_hosts if c.location == "cloud" else settings.model_local_allowed_hosts
+        try:
+            base = validate_base_url(c.base_url, hosts, f"{c.location} model")
+        except EgressDenied:
+            raise ModelNotConfigured(
+                f"Model {c.name}: base_url is not allowed for a {c.location} model"
+            ) from None
+        key = env.get(c.api_key_env, "").strip() if c.api_key_env else None
+        if c.api_key_env and not key:
+            raise ModelNotConfigured(f"Model {c.name}: {c.api_key_env} is not set")
+        caps = Capabilities(c.structured_output, c.context_tokens, c.max_output_tokens)
+        out.append(
+            ADAPTERS[c.adapter](ModelRef(c.name, c.adapter, c.model, c.location, caps), base, key, transport)
+        )
+    return out
+
+
+@lru_cache
+def get_models() -> list[Adapter]:
+    return build(get_settings().models, dict(os.environ))
