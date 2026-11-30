@@ -1067,6 +1067,62 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{project_id}/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tasks, and the configured models with what they can do and whether policy allows them */
+        get: operations["list_models_v1_projects__project_id__models_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/models/calls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The project's model calls, one row per attempt, newest first: metadata, never text */
+        get: operations["list_calls_v1_projects__project_id__models_calls_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/models/tasks/{task}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run a model task on the project's visible knowledge. Requires Idempotency-Key
+         * @description `knowledge.answer@1`. A retry with the same key and input returns the stored answer, unless something
+         *     it was based on is no longer visible (409 MODEL_EVIDENCE_CHANGED). With insufficient evidence no model is
+         *     called.
+         */
+        post: operations["run_task_v1_projects__project_id__models_tasks__task__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects/{project_id}/permissions/me": {
         parameters: {
             query?: never;
@@ -1609,6 +1665,13 @@ export interface components {
             /** Still Blocked */
             still_blocked: components["schemas"]["ConnectionSource"][];
         };
+        /** AnswerInput */
+        AnswerInput: {
+            /** Kinds */
+            kinds?: ("confluence" | "jira" | "git" | "upload")[] | null;
+            /** Question */
+            question: string;
+        };
         /** Approvals */
         Approvals: {
             /**
@@ -1633,6 +1696,17 @@ export interface components {
              * @constant
              */
             self_approval: false;
+        };
+        /** AttemptOut */
+        AttemptOut: {
+            /** Attempt */
+            attempt: number;
+            /** Latency Ms */
+            latency_ms: number;
+            /** Model */
+            model: string;
+            /** Outcome */
+            outcome: string;
         };
         /** AttentionItem */
         AttentionItem: {
@@ -1715,6 +1789,72 @@ export interface components {
             /** Truncated */
             truncated: boolean;
         };
+        /** CallInfo */
+        CallInfo: {
+            /** Actor */
+            actor: string;
+            /** Adapter */
+            adapter: string;
+            /** Attempt */
+            attempt: number;
+            /** Cached Input Tokens */
+            cached_input_tokens: number | null;
+            /**
+             * Call Id
+             * Format: uuid
+             */
+            call_id: string;
+            /** Citations */
+            citations: components["schemas"]["app__modules__knowledge__Citation"][];
+            /** Citations Withheld */
+            citations_withheld: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Finish Reason */
+            finish_reason: string | null;
+            /** Id */
+            id: number;
+            /** Input Sha256 */
+            input_sha256: string;
+            /** Input Tokens */
+            input_tokens: number | null;
+            /** Latency Ms */
+            latency_ms: number;
+            /** Location */
+            location: string;
+            /** Model Name */
+            model_name: string;
+            /** Model Reported */
+            model_reported: string | null;
+            /** Model Requested */
+            model_requested: string;
+            /** Outcome */
+            outcome: string;
+            /** Output Sha256 */
+            output_sha256: string | null;
+            /** Output Tokens */
+            output_tokens: number | null;
+            /** Prompt Version */
+            prompt_version: string;
+            /** Provider Request Id */
+            provider_request_id: string | null;
+            /** Reasoning Tokens */
+            reasoning_tokens: number | null;
+            /** Task */
+            task: string;
+            /** Trace Id */
+            trace_id: string | null;
+        };
+        /** CallList */
+        CallList: {
+            /** Items */
+            items: components["schemas"]["CallInfo"][];
+            /** Next */
+            next: number | null;
+        };
         /** Change */
         Change: {
             /**
@@ -1761,6 +1901,24 @@ export interface components {
             detail: string;
             /** Reason */
             reason?: string | null;
+        };
+        /** CitedItem */
+        CitedItem: {
+            /** Anchor */
+            anchor: string | null;
+            /** External Id */
+            external_id: string;
+            /** Kind */
+            kind: string;
+            /** Seq */
+            seq: number;
+            /**
+             * Source Id
+             * Format: uuid
+             */
+            source_id: string;
+            /** Title */
+            title: string;
         };
         /** CodeFile */
         CodeFile: {
@@ -2797,6 +2955,53 @@ export interface components {
             write_readiness?: {
                 [key: string]: unknown;
             };
+        };
+        /** ModelInfo */
+        ModelInfo: {
+            /** Adapter */
+            adapter: string;
+            /** Allowed */
+            allowed: boolean;
+            /** Context Tokens */
+            context_tokens: number;
+            /**
+             * Location
+             * @enum {string}
+             */
+            location: "cloud" | "local";
+            /** Max Output Tokens */
+            max_output_tokens: number;
+            /** Model */
+            model: string;
+            /** Name */
+            name: string;
+            /** Structured Output */
+            structured_output: string;
+        };
+        /** ModelList */
+        ModelList: {
+            /** Model Policy */
+            model_policy: string;
+            /** Models */
+            models: components["schemas"]["ModelInfo"][];
+            /** Tasks */
+            tasks: components["schemas"]["TaskInfo"][];
+        };
+        /** ModelUsed */
+        ModelUsed: {
+            /** Adapter */
+            adapter: string;
+            /**
+             * Location
+             * @enum {string}
+             */
+            location: "cloud" | "local";
+            /** Name */
+            name: string;
+            /** Reported */
+            reported: string | null;
+            /** Requested */
+            requested: string;
         };
         /** ModelVectors */
         ModelVectors: {
@@ -4418,6 +4623,59 @@ export interface components {
             /** Sources */
             sources: components["schemas"]["SourceSyncStatus"][];
         };
+        /** TaskInfo */
+        TaskInfo: {
+            /** Description */
+            description: string;
+            /** Max Output Tokens */
+            max_output_tokens: number;
+            /** Name */
+            name: string;
+            /** Prompt Version */
+            prompt_version: string;
+            /** Requires */
+            requires: string[];
+            /** Timeout Seconds */
+            timeout_seconds: number;
+        };
+        /** TaskResult */
+        TaskResult: {
+            /** Answer */
+            answer: string | null;
+            /** Attempts */
+            attempts: components["schemas"]["AttemptOut"][];
+            /**
+             * Call Id
+             * Format: uuid
+             */
+            call_id: string;
+            /** Citations */
+            citations: components["schemas"]["CitedItem"][];
+            /** Degraded */
+            degraded: string[];
+            evidence: components["schemas"]["Evidence"];
+            /** Finish Reason */
+            finish_reason: string | null;
+            /** Given */
+            given: components["schemas"]["app__modules__knowledge__Citation"][];
+            /** Latency Ms */
+            latency_ms: number;
+            model: components["schemas"]["ModelUsed"] | null;
+            /** Prompt Version */
+            prompt_version: string;
+            /** Redactions */
+            redactions: {
+                [key: string]: number;
+            };
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "answered" | "insufficient_evidence";
+            /** Task */
+            task: string;
+            usage: components["schemas"]["UsageOut"] | null;
+        };
         /** Trace */
         Trace: {
             /** Depth */
@@ -4474,6 +4732,20 @@ export interface components {
             status: string;
             /** Title */
             title: string;
+        };
+        /**
+         * UsageOut
+         * @description Tokens as the provider reported them. Null: not reported, which is not zero.
+         */
+        UsageOut: {
+            /** Cached Input Tokens */
+            cached_input_tokens: number | null;
+            /** Input Tokens */
+            input_tokens: number | null;
+            /** Output Tokens */
+            output_tokens: number | null;
+            /** Reasoning Tokens */
+            reasoning_tokens: number | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -7785,6 +8057,177 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    list_models_v1_projects__project_id__models_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelList"];
+                };
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description problem+json */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_calls_v1_projects__project_id__models_calls_get: {
+        parameters: {
+            query?: {
+                before?: number | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CallList"];
+                };
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_task_v1_projects__project_id__models_tasks__task__post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "idempotency-key"?: string | null;
+            };
+            path: {
+                project_id: string;
+                task: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnswerInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskResult"];
+                };
+            };
+            /** @description problem+json */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

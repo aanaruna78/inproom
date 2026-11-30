@@ -116,6 +116,9 @@ ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/v1/projects/{project_id}/graph/trace"): "project_scoped",
     ("POST", "/v1/projects/{project_id}/graph/edges"): "project_scoped",
     ("POST", "/v1/projects/{project_id}/graph/edges/{edge_id}/review"): "project_scoped",
+    ("POST", "/v1/projects/{project_id}/models/tasks/{task}"): "project_scoped",
+    ("GET", "/v1/projects/{project_id}/models"): "project_scoped",
+    ("GET", "/v1/projects/{project_id}/models/calls"): "project_scoped",
     ("POST", "/v1/projects/{project_id}/memory/snapshots"): "project_scoped",
     ("GET", "/v1/projects/{project_id}/memory/snapshots"): "project_scoped",
     ("GET", "/v1/projects/{project_id}/memory/snapshots/{version}"): "project_scoped",
@@ -343,6 +346,7 @@ def _request(client, method, path_template, tenant_ids: Tenant, headers):
         document_id=tenant_ids.document["document_id"],
         key=f"doc:{tenant_ids.document['document_id']}",
         edge_id=1,
+        task="knowledge.answer@1",
     )
     if (
         path_template.endswith(("/repositories", "/jira/projects", "/confluence/spaces"))
@@ -406,6 +410,9 @@ def _request(client, method, path_template, tenant_ids: Tenant, headers):
         kwargs["json"] = {"from_key": doc, "kind": "x_link", "to_key": "doc:other", "reason": "cross-tenant"}
     elif method == "POST" and path_template.endswith("/review"):
         kwargs["json"] = {"action": "reject", "reason": "cross-tenant"}
+    elif method == "POST" and path_template.endswith("/tasks/{task}"):
+        kwargs["json"] = {"question": "secret"}
+        kwargs["headers"]["Idempotency-Key"] = uuid.uuid4().hex
     elif method == "POST" and path_template.endswith("/memory/snapshots"):
         kwargs["json"] = {"reason": "cross-tenant"}
     elif method == "POST" and path_template.endswith("/knowledge/refresh"):

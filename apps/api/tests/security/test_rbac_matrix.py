@@ -179,6 +179,9 @@ ROUTE_RULES: dict[tuple[str, str], tuple[str, str | None]] = {
     ("GET", "/v1/projects/{project_id}/graph/trace"): ("project", "project.read"),
     ("POST", "/v1/projects/{project_id}/graph/edges"): ("project", "project.graph.curate"),
     ("POST", "/v1/projects/{project_id}/graph/edges/{edge_id}/review"): ("project", "project.graph.curate"),
+    ("POST", "/v1/projects/{project_id}/models/tasks/{task}"): ("project", "artifact.propose"),
+    ("GET", "/v1/projects/{project_id}/models"): ("project", "project.read"),
+    ("GET", "/v1/projects/{project_id}/models/calls"): ("project", "audit.read"),
     ("POST", "/v1/projects/{project_id}/memory/snapshots"): ("project", "project.memory.publish"),
     ("GET", "/v1/projects/{project_id}/memory/snapshots"): ("project", "project.read"),
     ("GET", "/v1/projects/{project_id}/memory/snapshots/{version}"): ("project", "project.read"),
@@ -249,6 +252,7 @@ BUSINESS_RULE = {
     ("PUT", "/v1/projects/{project_id}/migration"): "409",
     ("POST", "/v1/projects/{project_id}/migration/scan"): "409",
     ("POST", "/v1/projects/{project_id}/migration/confirm"): "409",
+    ("POST", "/v1/projects/{project_id}/models/tasks/{task}"): "503",  # no model is configured (INPROOM-236)
     ("GET", "/v1/projects/{project_id}/migration/drift"): "409",  # no baseline in the shared world
     # The shared world indexes no code: an authorized file lookup is 404 CODE_NOT_FOUND (INPROOM-175).
     ("GET", "/v1/projects/{project_id}/code/files"): "404",
@@ -520,6 +524,7 @@ def _call(client, method, path, world: World, headers):
         document_id=world.document["document_id"],
         key=f"doc:{world.document['document_id']}",
         edge_id=world.edge_id,
+        task="knowledge.answer@1",
     )
     if path.startswith("/v1/connections/{connection_id}/") and path.endswith(
         ("/repositories", "/projects", "/spaces")
@@ -594,6 +599,9 @@ def _call(client, method, path, world: World, headers):
         }
     elif method == "POST" and path.endswith("/review"):
         kwargs["json"] = {"action": "confirm", "reason": "matrix"}
+    elif method == "POST" and path.endswith("/tasks/{task}"):
+        kwargs["json"] = {"question": "matrix"}
+        kwargs["headers"]["Idempotency-Key"] = uuid.uuid4().hex
     elif method == "POST" and path.endswith("/memory/snapshots"):
         kwargs["json"] = {"reason": "matrix"}
     elif method == "POST" and path.endswith("/knowledge/refresh"):

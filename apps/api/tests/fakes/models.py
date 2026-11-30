@@ -48,6 +48,8 @@ class FakeModelServer:
             h.connection.close()
             return
         time.sleep(s.get("sleep", 0))
+        if callable(s.get("text")):
+            s = s | {"text": s["text"](body)}
         status, headers = s.get("status", 200), dict(s.get("headers", {}))
         if "raw" in s:
             data = s["raw"]

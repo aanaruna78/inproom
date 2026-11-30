@@ -75,6 +75,7 @@ TENANT_SCOPED_TABLES = (
     "graph_reviews",
     "memory_snapshots",
     "memory_snapshot_entries",
+    "model_calls",
 )
 
 # Project roles allowed in project_members (mirrors app.authz.policy.PROJECT_ROLES; checked by a unit test).
@@ -1122,6 +1123,43 @@ memory_snapshot_entries = Table(
 )
 Index("ix_memory_snapshot_entries_object", memory_snapshot_entries.c.object_id)
 Index("ix_memory_snapshot_entries_depends_on", memory_snapshot_entries.c.depends_on, postgresql_using="gin")
+
+# One row per attempt of a model call (INPROOM-236): metadata and hashes, never text. Append-only.
+model_calls = Table(
+    "model_calls",
+    metadata,
+    Column("id", BigInteger, Identity(), primary_key=True),
+    Column("tenant_id", UUID(as_uuid=True), nullable=False),
+    Column("project_id", UUID(as_uuid=True), nullable=False),
+    Column("call_id", UUID(as_uuid=True), nullable=False),
+    Column("attempt", Integer, nullable=False),
+    Column("task", Text, nullable=False),
+    Column("prompt_version", Text, nullable=False),
+    Column("model_name", Text, nullable=False),
+    Column("adapter", Text, nullable=False),
+    Column("location", Text, nullable=False),
+    Column("model_requested", Text, nullable=False),
+    Column("model_reported", Text),
+    Column("provider_request_id", Text),
+    Column("outcome", Text, nullable=False),
+    Column("finish_reason", Text),
+    Column("input_tokens", Integer),
+    Column("cached_input_tokens", Integer),
+    Column("output_tokens", Integer),
+    Column("reasoning_tokens", Integer),
+    Column("latency_ms", Integer, nullable=False),
+    Column("input_sha256", Text, nullable=False),
+    Column("output_sha256", Text),
+    Column("citations", JSONB, nullable=False, server_default=text("'[]'::jsonb")),
+    Column("actor", Text, nullable=False),
+    Column("trace_id", Text),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    UniqueConstraint("call_id", "attempt", name="uq_model_calls_attempt"),
+    ForeignKeyConstraint(
+        ["tenant_id", "project_id"], ["projects.tenant_id", "projects.id"], name="fk_model_calls_project"
+    ),
+)
+Index("ix_model_calls_project", model_calls.c.project_id, model_calls.c.id)
 
 Index("ix_audit_events_tenant_time", audit_events.c.tenant_id, audit_events.c.occurred_at)
 Index("ix_outbox_unpublished", outbox_events.c.created_at, postgresql_where=text("published_at IS NULL"))

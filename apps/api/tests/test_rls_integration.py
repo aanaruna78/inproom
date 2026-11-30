@@ -213,6 +213,9 @@ SEED_SQL = [
     "created_by) VALUES (:t, :p, 1, 0, 'seed', 'x', 'seed', 'seed')",
     "INSERT INTO memory_snapshot_entries (tenant_id, project_id, snapshot_id, section, ordinal, line) "
     "SELECT :t, :p, id, 'header', 0, '# seed' FROM memory_snapshots WHERE tenant_id = :t",
+    "INSERT INTO model_calls (tenant_id, project_id, call_id, attempt, task, prompt_version, model_name, "
+    "adapter, location, model_requested, outcome, latency_ms, input_sha256, actor) "
+    "VALUES (:t, :p, gen_random_uuid(), 1, 'seed', '1', 'm', 'a', 'local', 'm', 'SUCCEEDED', 1, 'x', 'seed')",
 ]
 
 
@@ -283,7 +286,13 @@ def test_cannot_move_a_row_to_another_tenant(owner_engine, make_tenant):
 
 
 @pytest.mark.parametrize(
-    "statement", ["UPDATE audit_events SET action = 'tampered'", "DELETE FROM audit_events"]
+    "statement",
+    [
+        "UPDATE audit_events SET action = 'tampered'",
+        "DELETE FROM audit_events",
+        "UPDATE model_calls SET outcome = 'tampered'",
+        "DELETE FROM model_calls",
+    ],
 )
 def test_audit_events_are_append_only_for_app_role(owner_engine, make_tenant, statement):
     tid = make_tenant()

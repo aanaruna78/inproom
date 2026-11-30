@@ -11,7 +11,8 @@ import hashlib
 import json
 import logging
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import timedelta
 from typing import Any
 
@@ -118,6 +119,37 @@ def _release(tenant_id: uuid.UUID, key: str) -> None:
 
 
 Handler = Callable[[Connection], tuple[int, dict[str, Any]]]
+
+
+Store = Callable[[Connection, int, dict[str, Any]], None]
+replay_or_claim = _claim
+
+
+@contextmanager
+def complete(tenant_id: uuid.UUID, key: str) -> Iterator[Store]:
+    """For work that must not run inside a database transaction (a model call): claim the key with
+    `replay_or_claim`, do the work in this block, then call the yielded `store(conn, status, body)` in the
+    transaction that makes the result final. Leaving with an exception releases the claim. The work must end
+    well within IN_PROGRESS_LEASE, after which the claim may belong to a retry."""
+
+    def store(conn: Connection, status: int, body: dict[str, Any]) -> None:
+        done = conn.execute(
+            update(idempotency_keys)
+            .where(
+                idempotency_keys.c.tenant_id == tenant_id,
+                idempotency_keys.c.key == key,
+                idempotency_keys.c.status == "IN_PROGRESS",
+            )
+            .values(status="COMPLETED", response_status=status, response_body=body)
+        )
+        if done.rowcount != 1:
+            raise IdempotencyError(409, "IDEMPOTENCY_IN_PROGRESS", "The claim on this key was lost")
+
+    try:
+        yield store
+    except BaseException:
+        _release(tenant_id, key)
+        raise
 
 
 def run_idempotent(tenant_id: uuid.UUID, key: str | None, fingerprint: str, handler: Handler) -> JSONResponse:

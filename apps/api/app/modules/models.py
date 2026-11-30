@@ -1,0 +1,482 @@
+"""The model API (INPROOM-236 / story INPROOM-37): run a task; list tasks, models and the project's calls.
+
+A run checks access, policy and evidence before anything is sent, and calls the model OUTSIDE any database
+transaction. Every attempt is recorded in `model_calls`, whether the run succeeds or not: metadata and hashes,
+never prompt or answer text. The exception is the Idempotency-Key store, which keeps the response for 24 hours
+so that a retry does not call, and bill, the model twice. Before an answer is served, the first time or again,
+everything the model was given must still be visible to the project.
+"""
+
+import hashlib
+import json
+import logging
+import uuid
+from datetime import datetime
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, Body, Header, Query, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+from sqlalchemy import Connection, and_, insert, select, tuple_
+
+from app import audit
+from app.api_errors import ApiError, conflict
+from app.auth import CurrentPrincipal, Principal
+from app.authz import authorize
+from app.config import get_settings
+from app.db import tenant_session
+from app.db_schema import model_calls, source_objects, source_revisions
+from app.idempotency import (
+    complete,
+    replay_or_claim,
+    request_fingerprint,
+    validate_key,
+)
+from app.models import gateway, tasks
+from app.models.contract import Attempt, ModelError, ModelNotConfigured, ModelPolicyDenied
+from app.models.contract import Request as ModelRequest
+from app.models.registry import get_models
+from app.modules.knowledge import Citation, Evidence, RetrieveRequest, retrieve
+from app.modules.settings import current_settings
+
+router = APIRouter(tags=["models"])
+log = logging.getLogger(__name__)
+PROBLEM = {"description": "problem+json"}
+BASE = "/v1/projects/{project_id}/models"
+
+
+class CitedItem(Citation):
+    title: str
+
+
+class UsageOut(BaseModel):
+    """Tokens as the provider reported them. Null: not reported, which is not zero."""
+
+    input_tokens: int | None
+    cached_input_tokens: int | None
+    output_tokens: int | None
+    reasoning_tokens: int | None
+
+
+class AttemptOut(BaseModel):
+    attempt: int
+    model: str
+    outcome: str  # SUCCEEDED or an error code
+    latency_ms: int
+
+
+class ModelUsed(BaseModel):
+    name: str
+    adapter: str
+    location: Literal["cloud", "local"]
+    requested: str
+    reported: str | None  # as the provider reported it
+
+
+class TaskResult(BaseModel):
+    call_id: uuid.UUID
+    task: str
+    prompt_version: str
+    status: Literal["answered", "insufficient_evidence"]
+    answer: str | None
+    citations: list[CitedItem]  # what the answer relies on; each resolves through POST /provenance/resolve
+    evidence: Evidence  # the retrieval's verdict: when insufficient, no model was called
+    given: list[Citation]  # everything the model was given
+    degraded: list[str]
+    redactions: dict[str, int]  # secrets removed before sending, by type
+    finish_reason: str | None
+    model: ModelUsed | None
+    usage: UsageOut | None  # of the answering attempt
+    latency_ms: int  # of all attempts
+    attempts: list[AttemptOut]
+
+
+class TaskInfo(BaseModel):
+    name: str
+    prompt_version: str
+    description: str
+    requires: list[str]
+    max_output_tokens: int
+    timeout_seconds: float
+
+
+class ModelInfo(BaseModel):
+    name: str
+    adapter: str
+    model: str
+    location: Literal["cloud", "local"]
+    structured_output: str
+    context_tokens: int
+    max_output_tokens: int
+    allowed: bool  # by this project's model policy
+
+
+class ModelList(BaseModel):
+    model_policy: str
+    tasks: list[TaskInfo]
+    models: list[ModelInfo]  # in fallback order
+
+
+class CallInfo(BaseModel):
+    id: int
+    call_id: uuid.UUID
+    attempt: int
+    task: str
+    prompt_version: str
+    model_name: str
+    adapter: str
+    location: str
+    model_requested: str
+    model_reported: str | None
+    provider_request_id: str | None
+    outcome: str
+    finish_reason: str | None
+    input_tokens: int | None
+    cached_input_tokens: int | None
+    output_tokens: int | None
+    reasoning_tokens: int | None
+    latency_ms: int
+    input_sha256: str
+    output_sha256: str | None
+    citations: list[Citation]  # without items that are no longer visible
+    citations_withheld: int
+    actor: str
+    trace_id: str | None
+    created_at: datetime
+
+
+class CallList(BaseModel):
+    items: list[CallInfo]
+    next: int | None  # pass as ?before= for older calls
+
+
+def _api_error(exc: ModelError, call_id: uuid.UUID | None = None) -> ApiError:
+    headers = {"Retry-After": str(exc.retry_after or 30)} if exc.status == 503 and exc.retryable else {}
+    extra: dict[str, Any] = {"retryable": exc.retryable, "attempts": len(exc.attempts)}
+    if call_id:
+        extra["call_id"] = str(call_id)
+    return ApiError(exc.status, exc.code, "Model call failed", exc.detail, headers=headers, **extra)
+
+
+def _ref(c: Any) -> dict[str, Any]:
+    return {k: c[k] for k in ("kind", "source_id", "external_id", "seq", "anchor")}
+
+
+def _shown(conn: Connection, project_id: uuid.UUID, refs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The references whose item is visible now and whose revision still exists."""
+    from app.content.visibility import visible
+
+    if not refs:
+        return []
+    o, r = source_objects, source_revisions
+    wanted = {(x["kind"], uuid.UUID(str(x["source_id"])), x["external_id"], x["seq"]) for x in refs}
+    key = (o.c.source_kind, o.c.source_id, o.c.external_id, r.c.seq)
+    found = conn.execute(
+        select(*key)
+        .join(r, r.c.object_id == o.c.id)
+        .where(visible(conn, project_id), tuple_(*key).in_(list(wanted)))
+    ).all()
+    ok = {(k, str(s), e, n) for k, s, e, n in found}
+    return [x for x in refs if (x["kind"], str(x["source_id"]), x["external_id"], x["seq"]) in ok]
+
+
+def _still_visible(conn: Connection, project_id: uuid.UUID, given: list[dict[str, Any]]) -> None:
+    if len(_shown(conn, project_id, given)) != len(given):
+        raise conflict(
+            "MODEL_EVIDENCE_CHANGED",
+            "Something this answer was based on is no longer visible to the project. Ask again with a new "
+            "Idempotency-Key",
+        )
+
+
+def _sha(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _record(
+    request: Request,
+    principal: Principal,
+    project_id: uuid.UUID,
+    call_id: uuid.UUID,
+    task: tasks.Task,
+    sent: ModelRequest,
+    attempts: list[Attempt] | tuple[Attempt, ...],
+    citations: list[dict[str, Any]],
+) -> None:
+    """One row per attempt, in a transaction of its own: kept even when the run fails afterwards."""
+    if not attempts:
+        return
+    input_sha = _sha(json.dumps([[m.role, m.text] for m in sent.messages]))
+    rows = []
+    for a in attempts:
+        done = a.completion
+        usage = done.usage if done else None
+        rows.append(
+            {
+                "tenant_id": principal.tenant_id,
+                "project_id": project_id,
+                "call_id": call_id,
+                "attempt": a.number,
+                "task": task.name,
+                "prompt_version": task.prompt_version,
+                "model_name": a.ref.name,
+                "adapter": a.ref.adapter,
+                "location": a.ref.location,
+                "model_requested": a.ref.model,
+                "model_reported": done.model if done else None,
+                "provider_request_id": done.request_id if done else None,
+                "outcome": a.outcome,
+                "finish_reason": done.finish if done else None,
+                "input_tokens": usage.input_tokens if usage else None,
+                "cached_input_tokens": usage.cached_input_tokens if usage else None,
+                "output_tokens": usage.output_tokens if usage else None,
+                "reasoning_tokens": usage.reasoning_tokens if usage else None,
+                "latency_ms": a.latency_ms,
+                "input_sha256": input_sha,
+                "output_sha256": _sha(done.text) if done and done.finish == "stop" else None,
+                "citations": citations if a.outcome == "SUCCEEDED" else [],
+                "actor": principal.user_id,
+                "trace_id": getattr(request.state, "trace_id", None),
+            }
+        )
+    with tenant_session(principal.tenant_id) as conn:
+        conn.execute(insert(model_calls), rows)
+
+
+@router.post(
+    BASE + "/tasks/{task}",
+    response_model=TaskResult,
+    summary="Run a model task on the project's visible knowledge. Requires Idempotency-Key",
+    responses={s: PROBLEM for s in (400, 403, 404, 409, 422, 502, 503, 504)},
+)
+def run_task(
+    request: Request,
+    principal: CurrentPrincipal,
+    project_id: uuid.UUID,
+    task: str,
+    payload: Annotated[tasks.AnswerInput, Body()],
+    idempotency_key: Annotated[str | None, Header()] = None,
+) -> JSONResponse:
+    """`knowledge.answer@1`. A retry with the same key and input returns the stored answer, unless something
+    it was based on is no longer visible (409 MODEL_EVIDENCE_CHANGED). With insufficient evidence no model is
+    called."""
+    with tenant_session(principal.tenant_id) as conn:
+        access = authorize(conn, principal, request, "artifact.propose", project_id)
+        if access.project["status"] == "ARCHIVED":
+            raise conflict("PROJECT_ARCHIVED", "Archived projects are read-only; restore the project first")
+        policy = current_settings(conn, principal.tenant_id, access.project).settings.model_policy
+    spec = tasks.TASKS.get(task)
+    if spec is None:
+        raise ApiError(404, "MODEL_TASK_NOT_FOUND", "Task not found", "No such task; see GET …/models")
+    if not idempotency_key:
+        raise ApiError(
+            400,
+            "IDEMPOTENCY_KEY_REQUIRED",
+            "Idempotency-Key required",
+            "A retry must not call twice",
+        )
+    validate_key(idempotency_key)
+    # the actor is part of the fingerprint: nobody is served another person's stored answer
+    fingerprint = request_fingerprint(
+        "POST", request.url.path, [payload.model_dump(mode="json"), principal.user_id]
+    )
+    stored = replay_or_claim(principal.tenant_id, idempotency_key, fingerprint)
+    if stored is not None:
+        with tenant_session(principal.tenant_id) as conn:
+            _still_visible(conn, project_id, json.loads(stored.body)["given"])
+        return stored
+    with complete(principal.tenant_id, idempotency_key) as store:
+        body = _answer(request, principal, project_id, spec, payload, policy)
+        with tenant_session(principal.tenant_id) as conn:
+            _still_visible(conn, project_id, body["given"])
+            audit.record(
+                conn,
+                principal,
+                "model.task.run",
+                "project",
+                str(project_id),
+                trace_id=getattr(request.state, "trace_id", None),
+                payload={k: body[k] for k in ("call_id", "task", "status")},
+                project_id=project_id,
+            )
+            store(conn, 200, body)
+    return JSONResponse(body)
+
+
+def _answer(
+    request: Request,
+    principal: Principal,
+    project_id: uuid.UUID,
+    task: tasks.Task,
+    payload: tasks.AnswerInput,
+    policy: str,
+) -> dict[str, Any]:
+    call_id = uuid.uuid4()
+    try:
+        models = get_models()
+        if not models:
+            raise ModelNotConfigured("No model is configured for this deployment")
+        if not any(gateway.allowed(policy, m.ref) for m in models):
+            raise ModelPolicyDenied("The project's model policy allows none of the configured models")
+    except ModelError as exc:
+        raise _denied(request, principal, project_id, exc, call_id) from None
+    question, _ = tasks.scrub(payload.question)  # the embedding provider does not get secrets either
+    # local_only also covers the embedding of the question: a remote embedder is a model too
+    local = policy != "local_only" or get_settings().embedding_provider == "local"
+    found = retrieve(
+        request,
+        principal,
+        project_id,
+        RetrieveRequest(
+            query=question[:2000],
+            mode="hybrid" if local else "keyword",
+            top_k=tasks.EVIDENCE_ITEMS,
+            kinds=payload.kinds,
+        ),
+    )
+    given = [h.citation.model_dump(mode="json") for h in found.items]
+    body: dict[str, Any] = {
+        "call_id": call_id,
+        "task": task.name,
+        "prompt_version": task.prompt_version,
+        "status": "insufficient_evidence",
+        "answer": None,
+        "citations": [],
+        "evidence": found.evidence,
+        "given": given,
+        "degraded": found.degraded if local else ["semantic"],
+        "redactions": {},
+        "finish_reason": None,
+        "model": None,
+        "usage": None,
+        "latency_ms": 0,
+        "attempts": [],
+    }
+    if found.evidence.status == "sufficient":
+        sent, redactions = tasks.answer_request(
+            payload.question, [{"title": h.title, "context": h.context, "text": h.text} for h in found.items]
+        )
+        try:
+            result = gateway.run(
+                models,
+                policy,
+                sent,
+                tasks.AnswerOutput,
+                timeout=task.timeout_seconds,
+                check=tasks.answer_check(len(given)),
+            )
+        except ModelError as exc:
+            _record(request, principal, project_id, call_id, task, sent, exc.attempts, [])
+            raise _denied(request, principal, project_id, exc, call_id) from None
+        used = [found.items[n - 1] for n in sorted(set(result.output.citations))]
+        cited = [h.citation.model_dump(mode="json") for h in used]
+        _record(request, principal, project_id, call_id, task, sent, result.attempts, cited)
+        body |= {
+            "status": result.output.status,
+            "answer": result.output.answer or None,
+            "citations": [c | {"title": h.title} for c, h in zip(cited, used, strict=True)],
+            "redactions": redactions,
+            "finish_reason": result.completion.finish,
+            "model": ModelUsed(
+                name=result.ref.name,
+                adapter=result.ref.adapter,
+                location=result.ref.location,
+                requested=result.ref.model,
+                reported=result.completion.model,
+            ),
+            "usage": UsageOut(**vars(result.completion.usage)),
+            "latency_ms": sum(a.latency_ms for a in result.attempts),
+            "attempts": [
+                AttemptOut(attempt=a.number, model=a.ref.name, outcome=a.outcome, latency_ms=a.latency_ms)
+                for a in result.attempts
+            ],
+        }
+    return TaskResult(**body).model_dump(mode="json")
+
+
+def _denied(
+    request: Request, principal: Principal, project_id: uuid.UUID, exc: ModelError, call_id: uuid.UUID
+) -> ApiError:
+    if isinstance(exc, ModelPolicyDenied):
+        audit.record_denied(
+            principal,
+            "model.task.run",
+            "project",
+            str(project_id),
+            trace_id=getattr(request.state, "trace_id", None),
+            reason=exc.detail,
+            project_id=project_id,
+        )
+    return _api_error(exc, call_id)
+
+
+@router.get(
+    BASE,
+    response_model=ModelList,
+    summary="The tasks, and the configured models with what they can do and whether policy allows them",
+    responses={404: PROBLEM, 503: PROBLEM},
+)
+def list_models(request: Request, principal: CurrentPrincipal, project_id: uuid.UUID) -> ModelList:
+    with tenant_session(principal.tenant_id) as conn:
+        access = authorize(conn, principal, request, "project.read", project_id)
+        policy = current_settings(conn, principal.tenant_id, access.project).settings.model_policy
+    try:
+        refs = [m.ref for m in get_models()]
+    except ModelError as exc:
+        raise _api_error(exc) from None
+    return ModelList(
+        model_policy=policy,
+        tasks=[
+            TaskInfo(
+                name=t.name,
+                prompt_version=t.prompt_version,
+                description=t.description,
+                requires=list(t.requires),
+                max_output_tokens=t.max_output_tokens,
+                timeout_seconds=t.timeout_seconds,
+            )
+            for t in tasks.TASKS.values()
+        ],
+        models=[
+            ModelInfo(
+                name=r.name,
+                adapter=r.adapter,
+                model=r.model,
+                location=r.location,
+                structured_output=r.capabilities.structured_output,
+                context_tokens=r.capabilities.context_tokens,
+                max_output_tokens=r.capabilities.max_output_tokens,
+                allowed=gateway.allowed(policy, r),
+            )
+            for r in refs
+        ],
+    )
+
+
+@router.get(
+    BASE + "/calls",
+    response_model=CallList,
+    summary="The project's model calls, one row per attempt, newest first: metadata, never text",
+    responses={404: PROBLEM},
+)
+def list_calls(
+    request: Request,
+    principal: CurrentPrincipal,
+    project_id: uuid.UUID,
+    before: Annotated[int | None, Query(ge=1, le=2**63 - 1)] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> CallList:
+    m = model_calls
+    with tenant_session(principal.tenant_id) as conn:
+        authorize(conn, principal, request, "audit.read", project_id)
+        stmt = select(m).where(and_(m.c.project_id == project_id, *([m.c.id < before] if before else [])))
+        rows = [dict(r) for r in conn.execute(stmt.order_by(m.c.id.desc()).limit(limit + 1)).mappings()]
+        more, rows = len(rows) > limit, rows[:limit]
+        shown = _shown(conn, project_id, [c for r in rows for c in r["citations"]])
+    visible = {json.dumps(_ref(c), sort_keys=True) for c in shown}
+    items = []
+    for r in rows:
+        cited = [c for c in r["citations"] if json.dumps(_ref(c), sort_keys=True) in visible]
+        withheld = len(r["citations"]) - len(cited)
+        items.append(CallInfo(**r | {"citations": cited, "citations_withheld": withheld}))
+    return CallList(items=items, next=rows[-1]["id"] if more else None)
