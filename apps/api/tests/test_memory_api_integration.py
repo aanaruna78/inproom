@@ -115,3 +115,26 @@ def test_telemetry_counts_without_content(selected, caplog):
     assert logged["version"] == 1 and logged["created"] is True and logged["bytes"] > 0 and logged["ms"] >= 0
     assert logged["counts"]["facts"] >= 1 and logged["redactions"] == {}
     assert "Architecture" not in line and "Runbooks" not in line
+
+
+def test_every_version_is_listed_exactly_once_across_pages(selected):
+    """INPROOM-232: the list pages to the first version, whatever the limit, and says how many exist."""
+    e = selected
+    for i in range(1, 8):
+        upload(e, f"ADR-{i}.md", f"# ADR-{i}\n\nChoice {i}.".encode())
+        assert create(e, f"v{i}", 201)["version"] == i
+    url = f"/v1/projects/{e.pid}/memory/snapshots"
+    for limit in (1, 3, 7, 200):
+        seen, before = [], None
+        while True:
+            r = e.client.get(
+                url, params={"limit": limit} | ({"before": before} if before else {}), headers=e.h()
+            )
+            page = r.json()
+            assert r.status_code == 200 and page["total"] == 7 and len(page["items"]) <= limit
+            seen += [x["version"] for x in page["items"]]
+            if (before := page["next"]) is None:
+                break
+        assert seen == [7, 6, 5, 4, 3, 2, 1], limit
+    assert e.client.get(url, params={"before": 1}, headers=e.h()).json()["items"] == []
+    assert e.client.get(url, params={"before": 0}, headers=e.h()).status_code == 422

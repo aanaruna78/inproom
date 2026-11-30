@@ -147,7 +147,6 @@ test("QA36 Jira requirement to supporting document works without JavaScript", as
 });
 
 test("QA36 saved snapshots remain discoverable beyond ten versions", async ({ browser, request }) => {
-  test.fail(true, "INPROOM-232: fixed in its own commit");
   test.setTimeout(180_000);
   const { projectId, alice } = await setUp(request);
   for (let i = 1; i <= 11; i++) {

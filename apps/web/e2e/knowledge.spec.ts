@@ -468,3 +468,36 @@ test("freshness filters: stale sources are shown as stale, and can be excluded",
   await expect(page.getByTestId("insufficient-evidence")).toContainText("freshness filters exclude all of it");
   await expect(page.getByTestId("search-hit")).toHaveCount(0);
 });
+
+test("memory snapshots: every version is reachable exactly once, and the selection survives paging", async ({ browser, request }) => {
+  test.setTimeout(240_000);
+  const { projectId, alice } = await setUp(request);
+  let version = 0;
+  for (let i = 1; version < 23; i++) {
+    // A decision in the project's memory changes with each upload, so each snapshot is a new version.
+    const doc = await (
+      await request.post(`${API}/v1/projects/${projectId}/documents`, {
+        headers: alice,
+        multipart: { file: { name: `ADR-${i} choice.md`, mimeType: "text/markdown", buffer: Buffer.from(`# ADR-${i}\n\nChoice ${i}.`) } },
+      })
+    ).json();
+    expect(doc.document_id).toBeTruthy();
+    const r = await request.post(`${API}/v1/projects/${projectId}/memory/snapshots`, { headers: alice, data: { reason: `version ${i}` } });
+    expect([200, 201]).toContain(r.status());
+    version = (await r.json()).version;
+  }
+  const page = await signedInPage(browser, `/projects/${projectId}/knowledge?kind=confluence&node=confluence:101`, "dave");
+  const seen: string[] = [];
+  for (const range of ["Versions 23 to 14 of 23", "Versions 13 to 4 of 23", "Versions 3 to 1 of 23"]) {
+    await expect(page.getByTestId("snapshot-range")).toHaveText(range);
+    await expect(page.getByTestId("inspector").getByRole("heading", { name: "Architecture" })).toBeVisible();
+    seen.push(...(await page.getByTestId("snapshot-list").getByRole("link").allTextContents()));
+    if (seen.length < 23) await page.getByTestId("snapshots-older").click();
+  }
+  expect(seen).toEqual(Array.from({ length: 23 }, (_, i) => `Version ${23 - i}`));
+  await expect(page.getByTestId("snapshots-older")).toHaveCount(0);
+  await page.getByRole("link", { name: "Version 1", exact: true }).click();
+  await expect(page.getByTestId("snapshot-markdown")).toContainText("Project memory");
+  await page.goto(`/projects/${projectId}/knowledge?before=abc`); // not a version: the newest page
+  await expect(page.getByTestId("snapshot-range")).toHaveText("Versions 23 to 14 of 23");
+});

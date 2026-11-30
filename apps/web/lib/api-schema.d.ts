@@ -907,7 +907,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Memory snapshot versions, newest first */
+        /**
+         * Memory snapshot versions, newest first
+         * @description `before` pages towards older versions (INPROOM-232). Versions never change, so a page is stable while
+         *     new ones are created.
+         */
         get: operations["list_snapshots_v1_projects__project_id__memory_snapshots_get"];
         put?: never;
         /** Generate a Markdown memory snapshot; identical bytes return the latest version (no duplicate) */
@@ -4028,6 +4032,10 @@ export interface components {
         SnapshotList: {
             /** Items */
             items: components["schemas"]["SnapshotInfo"][];
+            /** Next */
+            next: number | null;
+            /** Total */
+            total: number;
         };
         /** SourceConnection */
         SourceConnection: {
@@ -7258,6 +7266,7 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                before?: number | null;
             };
             header?: never;
             path: {

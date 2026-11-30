@@ -18,7 +18,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Body, Query, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import Connection, insert, select
+from sqlalchemy import Connection, func, insert, select
 
 from app import audit
 from app.api_errors import ApiError, conflict
@@ -70,6 +70,8 @@ class SnapshotDetail(SnapshotInfo):
 
 class SnapshotList(BaseModel):
     items: list[SnapshotInfo]
+    next: int | None  # pass as ?before= for older versions; null at the first version
+    total: int
 
 
 def _info(row: dict[str, Any]) -> dict[str, Any]:
@@ -240,14 +242,25 @@ def list_snapshots(
     principal: CurrentPrincipal,
     project_id: uuid.UUID,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    before: Annotated[int | None, Query(ge=1)] = None,
 ) -> SnapshotList:
+    """`before` pages towards older versions (INPROOM-232). Versions never change, so a page is stable while
+    new ones are created."""
     s = memory_snapshots
     with tenant_session(principal.tenant_id) as conn:
         authorize(conn, principal, request, "project.read", project_id)
-        rows = conn.execute(
-            select(s).where(s.c.project_id == project_id).order_by(s.c.version.desc()).limit(limit)
-        ).mappings()
-        return SnapshotList(items=[SnapshotInfo(**_info(dict(r))) for r in rows])
+        mine = s.c.project_id == project_id
+        total = conn.execute(select(func.count()).select_from(s).where(mine)).scalar_one()
+        stmt = select(s).where(mine).order_by(s.c.version.desc()).limit(limit + 1)
+        if before is not None:
+            stmt = stmt.where(s.c.version < before)
+        rows = [dict(r) for r in conn.execute(stmt).mappings()]
+    page = rows[:limit]
+    return SnapshotList(
+        items=[SnapshotInfo(**_info(r)) for r in page],
+        next=page[-1]["version"] if len(rows) > limit else None,
+        total=total,
+    )
 
 
 @router.get(

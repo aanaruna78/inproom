@@ -37,6 +37,8 @@ export type ExplorerState = {
   view?: string;
   edges?: string;
   sort?: string;
+  /** Memory snapshots older than this version. */
+  before?: string;
   density?: string;
 };
 

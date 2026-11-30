@@ -6477,10 +6477,27 @@
             },
             "title": "Items",
             "type": "array"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
           }
         },
         "required": [
-          "items"
+          "items",
+          "next",
+          "total"
         ],
         "title": "SnapshotList",
         "type": "object"
@@ -12048,6 +12065,7 @@
     },
     "/v1/projects/{project_id}/memory/snapshots": {
       "get": {
+        "description": "`before` pages towards older versions (INPROOM-232). Versions never change, so a page is stable while\nnew ones are created.",
         "operationId": "list_snapshots_v1_projects__project_id__memory_snapshots_get",
         "parameters": [
           {
@@ -12070,6 +12088,23 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
             }
           }
         ],

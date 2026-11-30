@@ -12,6 +12,10 @@ import { BROWSE_KINDS, decodeItem, explorerHref, parseState, type ExplorerState,
 
 export const dynamic = "force-dynamic";
 
+const SNAPSHOTS = 10; // per page
+
+const positive = (v?: string) => (/^[1-9]\d{0,8}$/.test(v ?? "") ? Number(v) : undefined);
+
 type Selected = { record: ProvenanceRecord; indexedAt: string | null } | { problem: Problem } | null;
 
 /** Knowledge Explorer (UX-04 / INPROOM-36): browse, search and inspect the project's knowledge. Every
@@ -38,7 +42,7 @@ export default async function KnowledgeExplorer({
       },
     }),
     api.GET("/v1/projects/{project_id}/memory/snapshots", {
-      params: { path: { project_id: projectId }, query: { limit: 10 } },
+      params: { path: { project_id: projectId }, query: { limit: SNAPSHOTS, before: positive(state.before) } },
     }),
   ]);
   if (!project.data || project.response.status === 404 || project.response.status === 422) notFound();
@@ -81,6 +85,8 @@ export default async function KnowledgeExplorer({
               items={items.data?.items ?? null}
               next={items.data?.next_cursor ?? null}
               snapshots={snapshots.data?.items ?? []}
+              older={snapshots.data?.next ?? null}
+              total={snapshots.data?.total ?? 0}
             />
           </nav>
         </details>

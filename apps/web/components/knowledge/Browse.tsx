@@ -15,6 +15,8 @@ export function Browse({
   items,
   next,
   snapshots,
+  older,
+  total,
 }: {
   projectId: string;
   state: ExplorerState;
@@ -22,6 +24,9 @@ export function Browse({
   items: Item[] | null;
   next: string | null;
   snapshots: Snapshot[];
+  /** Continuation for older versions, and how many versions exist in all. */
+  older: number | null;
+  total: number;
 }) {
   const kind = state.kind ?? "upload";
   return (
@@ -98,8 +103,12 @@ export function Browse({
       <section aria-labelledby="browse-memory">
         <h2 id="browse-memory">Memory snapshots</h2>
         {snapshots.length === 0 ? (
-          <p className="empty">No snapshots yet.</p>
+          <p className="empty">{total > 0 ? "No older versions." : "No snapshots yet."}</p>
         ) : (
+          <>
+          <p className="hint" data-testid="snapshot-range">
+            Versions {snapshots[0].version} to {snapshots[snapshots.length - 1].version} of {total}
+          </p>
           <ul className="plain" data-testid="snapshot-list">
             {snapshots.map((s) => (
               <li key={s.version}>
@@ -108,6 +117,18 @@ export function Browse({
               </li>
             ))}
           </ul>
+          </>
+        )}
+        {(state.before || older) && (
+          <p className="pager">
+            {state.before && <Link href={explorerHref(projectId, state, { before: undefined })}>Newest versions</Link>}
+            {state.before && older && " · "}
+            {older && (
+              <Link href={explorerHref(projectId, state, { before: String(older) })} data-testid="snapshots-older">
+                Older versions
+              </Link>
+            )}
+          </p>
         )}
       </section>
     </>
