@@ -26,6 +26,8 @@ export type ExplorerState = {
   kind?: string;
   cursor?: string;
   item?: string;
+  /** The cited revision, when the selection came from a citation; otherwise the current one is inspected. */
+  seq?: string;
   q?: string;
   mode?: string;
   kinds?: string;
@@ -36,6 +38,11 @@ export type ExplorerState = {
   edges?: string;
   density?: string;
 };
+
+/** Query parameters as single strings: a repeated parameter (?q=a&q=b) arrives as an array, the first wins. */
+export function parseState(raw: Record<string, string | string[] | undefined>): ExplorerState {
+  return Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, Array.isArray(v) ? v[0] : v]));
+}
 
 /** A URL to the explorer with `changes` applied (undefined removes a key). */
 export function explorerHref(projectId: string, state: ExplorerState, changes: ExplorerState = {}): string {

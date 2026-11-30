@@ -129,7 +129,70 @@ test("another tenant and non-members see not found", async ({ browser, request }
   const { projectId } = await setUp(request);
   for (const user of ["erin", "bob"]) {
     const page = await signedInPage(browser, `/projects/${projectId}/knowledge`, user);
+    await expect(page.getByRole("heading", { name: "404 - Not found" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Knowledge Explorer" })).toHaveCount(0);
     await expect(page.locator("body")).not.toContainText("Architecture");
   }
+});
+
+test("search: cited, explained results; insufficient evidence stated plainly", async ({ browser, request }) => {
+  test.setTimeout(180_000);
+  const { projectId } = await setUp(request);
+  const page = await signedInPage(browser, `/projects/${projectId}/knowledge`, "dave");
+  const form = page.getByRole("search", { name: "Search knowledge" });
+  await form.getByLabel("Search knowledge").fill("invoice PDF design");
+  await form.getByRole("button", { name: "Search" }).click();
+  await expect(page.getByTestId("result-count")).toContainText("for “invoice PDF design” (hybrid");
+  const hit = page.getByTestId("search-hit").filter({ hasText: "invoicing-notes.md" });
+  await expect(hit.getByTestId("hit-citation")).toContainText("upload:");
+  await expect(hit).toContainText("keyword #");
+  await hit.getByRole("link", { name: "invoicing-notes.md" }).click();
+  await expect(page.getByTestId("inspector")).toContainText("invoicing-notes.md");
+  await expect(page.getByTestId("result-count")).toBeVisible(); // the search stays while inspecting
+  await shot(page, "inproom-36-explorer-search");
+
+  // Filters: kind and keyword mode
+  await form.getByLabel("Search knowledge").fill("architecture");
+  await form.getByLabel("Mode").selectOption("keyword");
+  await form.getByLabel("Kind").selectOption("confluence");
+  await form.getByRole("button", { name: "Search" }).click();
+  await expect(page.getByTestId("result-count")).toContainText("(keyword");
+  await expect(page.getByTestId("search-hit").first()).toContainText("Architecture");
+  for (const citation of await page.getByTestId("hit-citation").allTextContents()) expect(citation).toMatch(/^confluence:/);
+
+  // Nothing relevant: an explicit verdict, not padding
+  await form.getByLabel("Search knowledge").fill("zebra quantum marmalade");
+  await form.getByLabel("Mode").selectOption("hybrid");
+  await form.getByLabel("Kind").selectOption("");
+  await form.getByRole("button", { name: "Search" }).click();
+  await expect(page.getByTestId("insufficient-evidence")).toContainText("Not enough evidence");
+  await expect(page.getByTestId("search-hit")).toHaveCount(0);
+
+  // A query with nothing to search for is an actionable error with a trace id; the page stays usable
+  await form.getByLabel("Search knowledge").fill("-cache");
+  await form.getByRole("button", { name: "Search" }).click();
+  await expect(page.getByTestId("explorer-error")).toContainText("no searchable terms");
+  await expect(page.getByTestId("explorer-error")).toContainText("trace ");
+  await expect(page.getByTestId("source-health")).toContainText("ENG");
+
+  // Repeated parameters are tolerated: the first wins
+  await page.goto(`/projects/${projectId}/knowledge?q=architecture&q=zebra`);
+  await expect(page.getByTestId("result-count")).toContainText("for “architecture”");
+});
+
+test("a result opens the revision it cites, even after the item changes", async ({ browser, request }) => {
+  test.setTimeout(180_000);
+  const { projectId, doc, alice } = await setUp(request);
+  const page = await signedInPage(browser, `/projects/${projectId}/knowledge?q=invoice`, "dave");
+  const replaced = await request.put(`${API}/v1/projects/${projectId}/documents/${doc}`, {
+    headers: { ...alice, "If-Match": '"1"' },
+    multipart: { file: { name: "invoicing-notes.md", mimeType: "text/markdown", buffer: Buffer.from("# Invoicing notes\n\nRewritten.") } },
+  });
+  expect(replaced.status()).toBe(200);
+  await page.getByTestId("search-hit").getByRole("link", { name: "invoicing-notes.md" }).click();
+  await expect(page.getByTestId("revision-facts")).toContainText("1 (current: 2)");
+  await expect(page.getByTestId("item-freshness")).toHaveText("superseded");
+  // Browsing to the item shows the current revision
+  await page.getByTestId("item-list").getByRole("link", { name: "invoicing-notes.md" }).click();
+  await expect(page.getByTestId("item-freshness")).toHaveText("current");
 });

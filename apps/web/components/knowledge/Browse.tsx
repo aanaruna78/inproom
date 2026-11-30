@@ -72,7 +72,7 @@ export function Browse({
               return (
                 <li key={it.id}>
                   <Link
-                    href={explorerHref(projectId, state, { item: ref, node: undefined, edges: undefined })}
+                    href={explorerHref(projectId, state, { item: ref, seq: undefined, node: undefined, edges: undefined })}
                     aria-current={selected ? "true" : undefined}
                   >
                     {it.title || it.external_id}

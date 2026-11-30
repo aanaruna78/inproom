@@ -164,3 +164,19 @@ main.explorer.compact { --x-pad: 10px; --x-gap: 10px; font-size: 13px; }
   .explorer details.pane > summary { display: list-item; cursor: pointer; font-weight: 700; padding: 4px 0; }
   .explorer .work { order: -1; }
 }
+/* INPROOM-229: cited search */
+.explorer form.search { display: grid; gap: 10px; margin-bottom: 12px; }
+.explorer form.search .filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+.explorer form.search .filters label { font-weight: 500; }
+.explorer form.search button { justify-self: start; }
+.explorer ol.results { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+.explorer li.result { border: 1px solid var(--x-border); border-radius: 8px; padding: 10px; }
+.explorer .result-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.explorer .excerpt { margin: 6px 0; white-space: pre-line; overflow-wrap: anywhere; }
+.explorer .badges { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; }
+.explorer .badge { border: 1px solid var(--x-border); border-radius: 999px; padding: 1px 8px; }
+.explorer .badge.weak { border-style: dashed; color: var(--x-muted); }
+.explorer cite.citation { font-style: normal; font-family: ui-monospace, monospace; font-size: 12px; }
+@media (prefers-color-scheme: dark) {
+  main.explorer input, main.explorer select { background: #0f1722; color: #e3e9f2; border-color: #2a3a50; }
+}

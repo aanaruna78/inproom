@@ -4,8 +4,9 @@ import { notFound } from "next/navigation";
 import { Browse } from "@/components/knowledge/Browse";
 import { Inspector, type ProvenanceRecord } from "@/components/knowledge/Inspector";
 import { ProblemAlert } from "@/components/knowledge/ProblemAlert";
+import { SearchForm, SearchResults } from "@/components/knowledge/Search";
 import { apiClient, asProblem, type Problem } from "@/lib/api";
-import { BROWSE_KINDS, decodeItem, explorerHref, type ExplorerState } from "@/lib/knowledge";
+import { BROWSE_KINDS, decodeItem, explorerHref, parseState, type ExplorerState, type ItemRef } from "@/lib/knowledge";
 
 export const dynamic = "force-dynamic";
 
@@ -18,10 +19,10 @@ export default async function KnowledgeExplorer({
   searchParams,
 }: {
   params: Promise<{ projectId: string }>;
-  searchParams: Promise<ExplorerState>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { projectId } = await params;
-  const state = await searchParams;
+  const state = parseState(await searchParams);
   const kind = BROWSE_KINDS.some((k) => k.kind === state.kind) ? state.kind! : "upload";
   const api = await apiClient(`/projects/${projectId}/knowledge`);
   const path = { params: { path: { project_id: projectId } } };
@@ -41,9 +42,10 @@ export default async function KnowledgeExplorer({
   if (!project.data || project.response.status === 404 || project.response.status === 422) notFound();
   const p = project.data;
 
+  const search = state.q?.trim() ? await runSearch(api, projectId, state) : null;
   const ref = decodeItem(state.item);
   let selected: Selected = null;
-  if (ref) selected = await inspect(api, projectId, ref);
+  if (ref) selected = await inspect(api, projectId, ref, Number(state.seq));
 
   const problems: [string, Problem][] = [];
   if (items.error) problems.push(["Could not list items", asProblem(items.error, items.response.status)]);
@@ -79,8 +81,15 @@ export default async function KnowledgeExplorer({
           </nav>
         </details>
         <section className="pane work" aria-labelledby="work-title" data-testid="work-area">
-          <h2 id="work-title">Knowledge</h2>
-          <p className="empty">Choose an item in Browse to inspect its source evidence.</p>
+          <h2 id="work-title">Search</h2>
+          <SearchForm projectId={projectId} state={state} />
+          {search === null ? (
+            <p className="empty">Search with words, “phrases” and -exclusions, or choose an item in Browse.</p>
+          ) : search.problem ? (
+            <ProblemAlert what="Search failed" problem={search.problem} />
+          ) : (
+            search.result && <SearchResults projectId={projectId} state={state} result={search.result} />
+          )}
         </section>
         <details className="pane inspector" open>
           <summary>Inspector</summary>
@@ -109,14 +118,35 @@ export default async function KnowledgeExplorer({
 
 type Api = Awaited<ReturnType<typeof apiClient>>;
 
-/** Provenance of the item's current revision, and when it was indexed for search (chunks built). */
-async function inspect(api: Api, projectId: string, ref: { kind: string; source_id: string; external_id: string }) {
+/** Hybrid retrieval (INPROOM-33) with the form's filters. */
+async function runSearch(api: Api, projectId: string, state: ExplorerState) {
+  const kinds = BROWSE_KINDS.some((k) => k.kind === state.kinds) ? [state.kinds as "upload"] : undefined;
+  const days = Number(state.days);
+  const { data, error, response } = await api.POST("/v1/projects/{project_id}/knowledge/retrieve", {
+    params: { path: { project_id: projectId } },
+    body: {
+      query: state.q!.trim().slice(0, 2000),
+      mode: (["hybrid", "keyword", "semantic"].includes(state.mode ?? "") ? state.mode : "hybrid") as "hybrid",
+      top_k: 20,
+      kinds,
+      max_age_days: Number.isInteger(days) && days > 0 ? days : undefined,
+      exclude_stale: state.fresh === "1",
+      include_unsupported: false,
+      max_per_document: 3,
+    },
+  });
+  if (!data) return { problem: asProblem(error, response.status), result: undefined };
+  return { result: data, problem: undefined };
+}
+
+/** Provenance of the cited revision (else the current one), and when it was indexed for search (chunks built). */
+async function inspect(api: Api, projectId: string, ref: ItemRef, cited: number) {
   const item = { project_id: projectId, kind: ref.kind as "upload", source_id: ref.source_id, external_id: ref.external_id };
   const detail = await api.GET("/v1/projects/{project_id}/content/{kind}/{source_id}/{external_id}", {
     params: { path: item },
   });
   if (!detail.data) return { problem: asProblem(detail.error, detail.response.status) };
-  const seq = detail.data.current?.seq;
+  const seq = Number.isInteger(cited) && cited > 0 ? cited : detail.data.current?.seq;
   if (!seq) return { problem: { status: 409, code: "NO_CURRENT_REVISION", title: "No current revision" } as Problem };
   const [resolved, derived] = await Promise.all([
     api.POST("/v1/projects/{project_id}/provenance/resolve", {
