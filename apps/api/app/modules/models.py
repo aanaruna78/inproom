@@ -199,14 +199,26 @@ def _record(
     project_id: uuid.UUID,
     call_id: uuid.UUID,
     task: tasks.Task,
-    sent: ModelRequest,
+    sent: ModelRequest | None,
     attempts: list[Attempt] | tuple[Attempt, ...],
     citations: list[dict[str, Any]],
+    outcome: str,
 ) -> None:
     """One row per attempt, in a transaction of its own: kept even when the run fails afterwards."""
+    usage = attempts[-1].completion.usage if attempts and attempts[-1].completion else None
+    summary = {  # telemetry (INPROOM-237): never the question, the evidence or the answer
+        "call_id": str(call_id),
+        "task": task.name,
+        "outcome": outcome,
+        "attempts": [f"{a.ref.name}:{a.outcome}" for a in attempts],
+        "input_tokens": usage.input_tokens if usage else None,
+        "output_tokens": usage.output_tokens if usage else None,
+        "ms": sum(a.latency_ms for a in attempts),
+    }
+    log.info("model task project=%s %s", project_id, json.dumps(summary))
     if not attempts:
         return
-    input_sha = _sha(json.dumps([[m.role, m.text] for m in sent.messages]))
+    input_sha = _sha(json.dumps([[m.role, m.text] for m in (sent.messages if sent else ())]))
     rows = []
     for a in attempts:
         done = a.completion
@@ -366,11 +378,13 @@ def _answer(
                 check=tasks.answer_check(len(given)),
             )
         except ModelError as exc:
-            _record(request, principal, project_id, call_id, task, sent, exc.attempts, [])
+            _record(request, principal, project_id, call_id, task, sent, exc.attempts, [], exc.code)
             raise _denied(request, principal, project_id, exc, call_id) from None
         used = [found.items[n - 1] for n in sorted(set(result.output.citations))]
         cited = [h.citation.model_dump(mode="json") for h in used]
-        _record(request, principal, project_id, call_id, task, sent, result.attempts, cited)
+        _record(
+            request, principal, project_id, call_id, task, sent, result.attempts, cited, result.output.status
+        )
         body |= {
             "status": result.output.status,
             "answer": result.output.answer or None,
@@ -391,6 +405,8 @@ def _answer(
                 for a in result.attempts
             ],
         }
+    else:
+        _record(request, principal, project_id, call_id, task, None, (), [], body["status"])
     return TaskResult(**body).model_dump(mode="json")
 
 
