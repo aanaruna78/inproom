@@ -2,9 +2,11 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { Browse } from "@/components/knowledge/Browse";
+import { Graph, PAGE_ROWS, pageOf, rowsOf, SupportingDocuments } from "@/components/knowledge/Graph";
 import { Inspector, type ProvenanceRecord } from "@/components/knowledge/Inspector";
 import { ProblemAlert } from "@/components/knowledge/ProblemAlert";
 import { SearchForm, SearchResults } from "@/components/knowledge/Search";
+import type { components } from "@/lib/api-schema";
 import { apiClient, asProblem, type Problem } from "@/lib/api";
 import { BROWSE_KINDS, decodeItem, explorerHref, parseState, type ExplorerState, type ItemRef } from "@/lib/knowledge";
 
@@ -43,7 +45,9 @@ export default async function KnowledgeExplorer({
   const p = project.data;
 
   const search = state.q?.trim() ? await runSearch(api, projectId, state) : null;
-  const ref = decodeItem(state.item);
+  const graph = state.node || state.item ? await relate(api, projectId, state) : null;
+  // A node without an item of its own (a component, an owner) has no source evidence to inspect.
+  const ref = decodeItem(state.item) ?? graph?.detail?.node.items[0] ?? null;
   let selected: Selected = null;
   if (ref) selected = await inspect(api, projectId, ref, Number(state.seq));
 
@@ -90,6 +94,15 @@ export default async function KnowledgeExplorer({
           ) : (
             search.result && <SearchResults projectId={projectId} state={state} result={search.result} />
           )}
+          {graph?.problem && <ProblemAlert what="Could not show relationships" problem={graph.problem} />}
+          {graph?.detail && (
+            <Graph projectId={projectId} state={{ ...state, node: graph.detail.node.key }} detail={graph.detail} freshness={graph.freshness} />
+          )}
+          {graph && !graph.detail && !graph.problem && (
+            <p className="empty" data-testid="graph-pending">
+              Relationships for this item are not extracted yet. They appear after the next background run.
+            </p>
+          )}
         </section>
         <details className="pane inspector" open>
           <summary>Inspector</summary>
@@ -107,7 +120,9 @@ export default async function KnowledgeExplorer({
                 <ProblemAlert what="Could not inspect this item" problem={selected.problem} />
               </>
             ) : (
-              <Inspector record={selected.record} indexedAt={selected.indexedAt} />
+              <Inspector record={selected.record} indexedAt={selected.indexedAt}>
+                {graph?.trace && <SupportingDocuments projectId={projectId} state={state} trace={graph.trace} />}
+              </Inspector>
             )}
           </aside>
         </details>
@@ -117,6 +132,52 @@ export default async function KnowledgeExplorer({
 }
 
 type Api = Awaited<ReturnType<typeof apiClient>>;
+
+type Related = {
+  detail?: components["schemas"]["NodeDetail"];
+  trace?: components["schemas"]["Trace"];
+  freshness: Record<number, string>;
+  problem?: Problem;
+};
+
+/** The selected node (or the selected item's own node): its links, and the documents that support it. */
+async function relate(api: Api, projectId: string, state: ExplorerState): Promise<Related> {
+  const path = { project_id: projectId };
+  let key = state.node;
+  const ref = decodeItem(state.item);
+  if (!key && ref) {
+    const own = await api.GET("/v1/projects/{project_id}/graph/nodes", {
+      params: { path, query: { source_id: ref.source_id, external_id: ref.external_id, limit: 1 } },
+    });
+    if (!own.data) return { freshness: {}, problem: asProblem(own.error, own.response.status) };
+    key = own.data.items[0]?.key;
+  }
+  if (!key) return { freshness: {} };
+  const [node, trace] = await Promise.all([
+    api.GET("/v1/projects/{project_id}/graph/nodes/{key}", { params: { path: { ...path, key } } }),
+    api.GET("/v1/projects/{project_id}/graph/trace", { params: { path, query: { key } } }),
+  ]);
+  if (!node.data) return { freshness: {}, problem: asProblem(node.error, node.response.status) };
+  // Freshness of the item stating each link, for the rows on this page only.
+  const rows = rowsOf(node.data, state.sort);
+  const start = (pageOf(state, rows.length) - 1) * PAGE_ROWS;
+  const cited = rows.slice(start, start + PAGE_ROWS).flatMap((r) => {
+    const c = r.edge.evidence.find((ev) => ev.citation)?.citation as Record<string, unknown> | undefined;
+    return c ? [{ id: r.edge.id, c: { kind: c.kind, source_id: c.source_id, external_id: c.external_id, seq: c.seq } }] : [];
+  });
+  const freshness: Record<number, string> = {};
+  if (cited.length > 0) {
+    const resolved = await api.POST("/v1/projects/{project_id}/provenance/resolve", {
+      params: { path },
+      body: { citations: cited.map((x) => x.c) },
+    });
+    resolved.data?.results.forEach((r, i) => {
+      const record = r.record as unknown as ProvenanceRecord | null;
+      if (record) freshness[cited[i].id] = record.freshness.status;
+    });
+  }
+  return { detail: node.data, trace: trace.data, freshness };
+}
 
 /** Hybrid retrieval (INPROOM-33) with the form's filters. */
 async function runSearch(api: Api, projectId: string, state: ExplorerState) {

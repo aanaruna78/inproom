@@ -176,6 +176,7 @@ ROUTE_RULES: dict[tuple[str, str], tuple[str, str | None]] = {
     ("GET", "/v1/projects/{project_id}/graph/nodes/{key}"): ("project", "project.read"),
     ("GET", "/v1/projects/{project_id}/graph/edges"): ("project", "project.read"),
     ("GET", "/v1/projects/{project_id}/graph/status"): ("project", "project.read"),
+    ("GET", "/v1/projects/{project_id}/graph/trace"): ("project", "project.read"),
     ("POST", "/v1/projects/{project_id}/graph/edges"): ("project", "project.graph.curate"),
     ("POST", "/v1/projects/{project_id}/graph/edges/{edge_id}/review"): ("project", "project.graph.curate"),
     ("POST", "/v1/projects/{project_id}/memory/snapshots"): ("project", "project.memory.publish"),
@@ -524,6 +525,8 @@ def _call(client, method, path, world: World, headers):
         ("/repositories", "/projects", "/spaces")
     ):
         url += f"?project_id={world.project['id']}"
+    if path.endswith("/graph/trace"):
+        url += f"?key=doc:{world.document['document_id']}"
     if path.endswith("/code/search"):
         url += "?q=handler"
     if path.endswith("/memory/snapshots/{version}/diff"):

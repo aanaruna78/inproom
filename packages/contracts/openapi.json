@@ -1727,6 +1727,35 @@
         "title": "Health",
         "type": "object"
       },
+      "Hop": {
+        "properties": {
+          "edge": {
+            "$ref": "#/components/schemas/Edge"
+          },
+          "freshness": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Freshness"
+          },
+          "to": {
+            "title": "To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "to",
+          "edge",
+          "freshness"
+        ],
+        "title": "Hop",
+        "type": "object"
+      },
       "Impact": {
         "properties": {
           "connection_id": {
@@ -3275,6 +3304,24 @@
         "title": "MyPermissions",
         "type": "object"
       },
+      "Neighbour": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "label"
+        ],
+        "title": "Neighbour",
+        "type": "object"
+      },
       "Node": {
         "properties": {
           "asserted_by": {
@@ -3331,6 +3378,13 @@
             "title": "Incoming",
             "type": "array"
           },
+          "neighbours": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Neighbour"
+            },
+            "title": "Neighbours",
+            "type": "object"
+          },
           "node": {
             "$ref": "#/components/schemas/Node"
           },
@@ -3345,7 +3399,8 @@
         "required": [
           "node",
           "outgoing",
-          "incoming"
+          "incoming",
+          "neighbours"
         ],
         "title": "NodeDetail",
         "type": "object"
@@ -7482,6 +7537,82 @@
         "title": "SyncStatus",
         "type": "object"
       },
+      "Trace": {
+        "properties": {
+          "depth": {
+            "title": "Depth",
+            "type": "integer"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "paths": {
+            "items": {
+              "$ref": "#/components/schemas/TracePath"
+            },
+            "title": "Paths",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "depth",
+          "paths",
+          "total",
+          "truncated"
+        ],
+        "title": "Trace",
+        "type": "object"
+      },
+      "TracePath": {
+        "properties": {
+          "freshness": {
+            "title": "Freshness",
+            "type": "string"
+          },
+          "hops": {
+            "items": {
+              "$ref": "#/components/schemas/Hop"
+            },
+            "title": "Hops",
+            "type": "array"
+          },
+          "item": {
+            "$ref": "#/components/schemas/Item"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "type",
+          "label",
+          "item",
+          "freshness",
+          "hops"
+        ],
+        "title": "TracePath",
+        "type": "object"
+      },
       "Unresolved": {
         "properties": {
           "key": {
@@ -10844,6 +10975,7 @@
     },
     "/v1/projects/{project_id}/graph/nodes": {
       "get": {
+        "description": "`source_id` and `external_id` (together) find an item's own node.",
         "operationId": "list_nodes_v1_projects__project_id__graph_nodes_get",
         "parameters": [
           {
@@ -10918,6 +11050,41 @@
                 }
               ],
               "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "external_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 2000,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "External Id"
             }
           }
         ],
@@ -11073,6 +11240,93 @@
           }
         ],
         "summary": "Graph health: counts, orphan nodes, unresolved references and items pending extraction",
+        "tags": [
+          "graph"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/graph/trace": {
+      "get": {
+        "description": "Breadth first over visible, unrejected links in either direction. Grouping links (owner, commit,\ncomponent, version, page tree) are not followed.",
+        "operationId": "trace_v1_projects__project_id__graph_trace_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "maxLength": 2000,
+              "minLength": 1,
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "depth",
+            "required": false,
+            "schema": {
+              "default": 2,
+              "maximum": 3,
+              "minimum": 1,
+              "title": "Depth",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Trace"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "problem+json"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Trace a node to the pages and documents that support it: shortest paths, with evidence",
         "tags": [
           "graph"
         ]

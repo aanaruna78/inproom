@@ -36,6 +36,7 @@ export type ExplorerState = {
   node?: string;
   view?: string;
   edges?: string;
+  sort?: string;
   density?: string;
 };
 

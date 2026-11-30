@@ -180,3 +180,19 @@ main.explorer.compact { --x-pad: 10px; --x-gap: 10px; font-size: 13px; }
 @media (prefers-color-scheme: dark) {
   main.explorer input, main.explorer select { background: #0f1722; color: #e3e9f2; border-color: #2a3a50; }
 }
+/* INPROOM-230: relationship graph. Origin is told by the line's dash pattern, never by colour alone. */
+.explorer figure.graph { margin: 0 0 12px; }
+.explorer figure.graph svg { width: 100%; height: auto; }
+.explorer .graph .edge { stroke: var(--x-muted); stroke-width: 1.5; }
+.explorer .graph .edge.confirmed { stroke-width: 3; }
+.explorer .graph .edge.inferred { stroke-dasharray: 7 5; }
+.explorer .graph .edge.manual { stroke-dasharray: 2 4; stroke-width: 2.5; }
+.explorer .graph .node rect { fill: var(--x-surface); stroke: var(--x-muted); }
+.explorer .graph .node text { fill: var(--x-text); font-size: 14px; }
+.explorer .graph .node.centre rect { stroke: var(--x-accent); stroke-width: 2.5; }
+.explorer .graph .node.unresolved rect { stroke-dasharray: 3 3; }
+.explorer .graph a.node:focus-visible rect { stroke: var(--x-accent); stroke-width: 3; }
+.explorer .table-scroll { overflow-x: auto; }
+.explorer .table-scroll table { min-width: 640px; }
+.explorer td { overflow-wrap: break-word; }
+.explorer ol.hops { margin: 4px 0 0; padding-left: 18px; }

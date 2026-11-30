@@ -113,6 +113,7 @@ ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/v1/projects/{project_id}/graph/nodes/{key}"): "project_scoped",
     ("GET", "/v1/projects/{project_id}/graph/edges"): "project_scoped",
     ("GET", "/v1/projects/{project_id}/graph/status"): "project_scoped",
+    ("GET", "/v1/projects/{project_id}/graph/trace"): "project_scoped",
     ("POST", "/v1/projects/{project_id}/graph/edges"): "project_scoped",
     ("POST", "/v1/projects/{project_id}/graph/edges/{edge_id}/review"): "project_scoped",
     ("POST", "/v1/projects/{project_id}/memory/snapshots"): "project_scoped",
@@ -348,6 +349,8 @@ def _request(client, method, path_template, tenant_ids: Tenant, headers):
         and "{connection_id}" in path_template
     ):
         path += f"?project_id={tenant_ids.project['id']}"
+    if path_template.endswith("/graph/trace"):
+        path += f"?key=doc:{tenant_ids.document['document_id']}"
     if path_template.endswith("/code/search"):
         path += "?q=handler"
     if path_template.endswith("/memory/snapshots/{version}/diff"):

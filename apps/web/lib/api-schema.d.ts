@@ -640,7 +640,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Graph nodes of visible content, by key; filter by type or text */
+        /**
+         * Graph nodes of visible content, by key; filter by type or text
+         * @description `source_id` and `external_id` (together) find an item's own node.
+         */
         get: operations["list_nodes_v1_projects__project_id__graph_nodes_get"];
         put?: never;
         post?: never;
@@ -676,6 +679,27 @@ export interface paths {
         };
         /** Graph health: counts, orphan nodes, unresolved references and items pending extraction */
         get: operations["graph_status_v1_projects__project_id__graph_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/graph/trace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Trace a node to the pages and documents that support it: shortest paths, with evidence
+         * @description Breadth first over visible, unrejected links in either direction. Grouping links (owner, commit,
+         *     component, version, page tree) are not followed.
+         */
+        get: operations["trace_v1_projects__project_id__graph_trace_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2212,6 +2236,14 @@ export interface components {
             /** Version */
             version: string;
         };
+        /** Hop */
+        Hop: {
+            edge: components["schemas"]["Edge"];
+            /** Freshness */
+            freshness: string | null;
+            /** To */
+            to: string;
+        };
         /** Impact */
         Impact: {
             /**
@@ -2790,6 +2822,13 @@ export interface components {
             /** Tenant Roles */
             tenant_roles: string[];
         };
+        /** Neighbour */
+        Neighbour: {
+            /** Label */
+            label: string;
+            /** Type */
+            type: string;
+        };
         /** Node */
         Node: {
             /** Asserted By */
@@ -2813,6 +2852,10 @@ export interface components {
         NodeDetail: {
             /** Incoming */
             incoming: components["schemas"]["Edge"][];
+            /** Neighbours */
+            neighbours: {
+                [key: string]: components["schemas"]["Neighbour"];
+            };
             node: components["schemas"]["Node"];
             /** Outgoing */
             outgoing: components["schemas"]["Edge"][];
@@ -4363,6 +4406,33 @@ export interface components {
             project_id: string;
             /** Sources */
             sources: components["schemas"]["SourceSyncStatus"][];
+        };
+        /** Trace */
+        Trace: {
+            /** Depth */
+            depth: number;
+            /** Key */
+            key: string;
+            /** Paths */
+            paths: components["schemas"]["TracePath"][];
+            /** Total */
+            total: number;
+            /** Truncated */
+            truncated: boolean;
+        };
+        /** TracePath */
+        TracePath: {
+            /** Freshness */
+            freshness: string;
+            /** Hops */
+            hops: components["schemas"]["Hop"][];
+            item: components["schemas"]["Item"];
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Type */
+            type: string;
         };
         /** Unresolved */
         Unresolved: {
@@ -6505,6 +6575,8 @@ export interface operations {
                 q?: string | null;
                 limit?: number;
                 cursor?: string | null;
+                source_id?: string | null;
+                external_id?: string | null;
             };
             header?: never;
             path: {
@@ -6600,6 +6672,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GraphStatus"];
+                };
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    trace_v1_projects__project_id__graph_trace_get: {
+        parameters: {
+            query: {
+                key: string;
+                depth?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Trace"];
                 };
             };
             /** @description problem+json */

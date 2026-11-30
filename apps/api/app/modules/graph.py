@@ -67,10 +67,16 @@ class Edge(BaseModel):
     reviewed: dict | None  # {action, reason, actor, at} when a curator reviewed it
 
 
+class Neighbour(BaseModel):
+    type: str
+    label: str
+
+
 class NodeDetail(BaseModel):
     node: Node
     outgoing: list[Edge]
     incoming: list[Edge]
+    neighbours: dict[str, Neighbour]  # the visible nodes at the other ends, by key (INPROOM-230)
 
 
 class EdgePage(BaseModel):
@@ -320,7 +326,10 @@ def list_nodes(
     q: Annotated[str | None, Query(min_length=1, max_length=200)] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     cursor: Annotated[str | None, Query(max_length=1000)] = None,
+    source_id: uuid.UUID | None = None,
+    external_id: Annotated[str | None, Query(min_length=1, max_length=2000)] = None,
 ) -> NodePage:
+    """`source_id` and `external_id` (together) find an item's own node."""
     n = graph_nodes
     with tenant_session(principal.tenant_id) as conn:
         authorize(conn, principal, request, "project.read", project_id)
@@ -331,6 +340,12 @@ def list_nodes(
         )
         if type:
             stmt = stmt.where(n.c.type == type)
+        if source_id or external_id:
+            o = source_objects
+            item = select(o.c.id).where(o.c.project_id == project_id)
+            item = item.where(o.c.source_id == source_id) if source_id else item
+            item = item.where(o.c.external_id == external_id) if external_id else item
+            stmt = stmt.where(n.c.role == "item", n.c.object_id.in_(item))
         if q:
             like = f"%{q.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')}%"
             stmt = stmt.where(or_(n.c.key.ilike(like), n.c.label.ilike(like)))
@@ -367,8 +382,11 @@ def get_node(
             )
         all_edges = edges(conn, project_id, keys=[key], include_rejected=include_rejected)
         [node] = _with_degree(conn, project_id, found)
+        near = sorted({k for m in all_edges for k in (m["from_key"], m["to_key"])} - {key})
+        labels = {x["key"]: Neighbour(**x) for x in _nodes(conn, project_id, near)}
     return NodeDetail(
         node=node,
+        neighbours=labels,
         outgoing=[_edge(m) for m in all_edges if m["from_key"] == key],
         incoming=[_edge(m) for m in all_edges if m["to_key"] == key and m["from_key"] != key],
     )
@@ -406,6 +424,145 @@ def list_edges(
     return EdgePage(
         items=[_edge(m) for m in page], next=start + limit if start + limit < len(found) else None
     )
+
+
+# ---------------------------------------------------------------- trace (INPROOM-230)
+
+DOCUMENT_TYPES = ("confluence_page", "document", "attachment")
+# Links that group items rather than relate them: following them would connect almost everything to
+# everything (all files share a commit, all pages share the space's home page).
+GROUPING_KINDS = frozenset({"owned_by", "at_commit", "in_component", "fix_version", "affects_version"})
+MAX_TRACE_NODES = 500
+
+
+class Hop(BaseModel):
+    to: str  # the node this hop reaches (the first hop starts at the traced node)
+    edge: Edge
+    freshness: str | None  # of the item stating the edge; null for a manual edge
+
+
+class TracePath(BaseModel):
+    key: str
+    type: str
+    label: str
+    item: Item
+    freshness: str  # of the supporting document's current revision
+    hops: list[Hop]
+
+
+class Trace(BaseModel):
+    key: str
+    depth: int
+    paths: list[TracePath]  # shortest first
+    total: int  # documents found; more than len(paths) when limited
+    truncated: bool  # the search stopped early: more documents may exist
+
+
+def _groups(m: dict[str, Any]) -> bool:
+    page_tree = m["kind"] == "child_of" and m["from_key"].startswith("confluence:")
+    return m["kind"] in GROUPING_KINDS or page_tree
+
+
+def _freshness_of(conn: Connection, project_id: uuid.UUID, item: dict[str, Any]) -> str | None:
+    """Freshness of a visible item's current revision (the provenance rule, INPROOM-184)."""
+    from app.content import provenance
+    from app.content.visibility import visible
+    from app.db_schema import source_revisions
+
+    o, r = source_objects, source_revisions
+    obj = (
+        conn.execute(
+            select(o).where(
+                visible(conn, project_id),
+                o.c.source_kind == item["kind"],
+                o.c.source_id == item["source_id"],
+                o.c.external_id == item["external_id"],
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if obj is None:
+        return None
+    rev = conn.execute(select(r).where(r.c.id == obj["current_revision_id"])).mappings().first()
+    if rev is None:
+        return None
+    return provenance.build(conn, dict(obj), dict(rev), None)["freshness"]["status"]
+
+
+# Not under /nodes/{key:path}: a file key may itself end in "/trace".
+@router.get(
+    "/v1/projects/{project_id}/graph/trace",
+    response_model=Trace,
+    summary="Trace a node to the pages and documents that support it: shortest paths, with evidence",
+    responses={404: PROBLEM},
+)
+def trace(
+    request: Request,
+    principal: CurrentPrincipal,
+    project_id: uuid.UUID,
+    key: Annotated[str, Query(min_length=1, max_length=2000)],
+    depth: Annotated[int, Query(ge=1, le=3)] = 2,
+    limit: Annotated[int, Query(ge=1, le=50)] = 20,
+) -> Trace:
+    """Breadth first over visible, unrejected links in either direction. Grouping links (owner, commit,
+    component, version, page tree) are not followed."""
+    with tenant_session(principal.tenant_id) as conn:
+        authorize(conn, principal, request, "project.read", project_id)
+        if not _nodes(conn, project_id, [key]):
+            raise ApiError(
+                404,
+                "GRAPH_NODE_NOT_FOUND",
+                "Graph node not found",
+                "No visible content of this project carries this key",
+            )
+        reached: dict[str, tuple[str, dict[str, Any]] | None] = {key: None}
+        frontier, truncated = [key], False
+        for _ in range(depth):
+            if not frontier or truncated:
+                break
+            inside, following = set(frontier), []
+            for m in edges(conn, project_id, keys=frontier):
+                if _groups(m) or m["unresolved"]:
+                    continue
+                for a, b in ((m["from_key"], m["to_key"]), (m["to_key"], m["from_key"])):
+                    if a in inside and b not in reached:
+                        if len(reached) >= MAX_TRACE_NODES:
+                            truncated = True
+                            break
+                        reached[b] = (a, m)
+                        following.append(b)
+            frontier = following
+        order = list(reached)  # breadth first: shortest paths come first
+        found = [x for x in _nodes(conn, project_id, order[1:]) if x["type"] in DOCUMENT_TYPES and x["items"]]
+        cache: dict[tuple, str | None] = {}
+
+        def fresh(item: dict[str, Any]) -> str | None:
+            k = (item["kind"], str(item["source_id"]), item["external_id"])
+            if k not in cache:
+                cache[k] = _freshness_of(conn, project_id, item)
+            return cache[k]
+
+        paths = []
+        for x in found[:limit]:
+            hops, at = [], x["key"]
+            while (step := reached[at]) is not None:
+                before, m = step
+                stated = next((ev["citation"] for ev in m["evidence"] if ev.get("citation")), None)
+                hops.append(Hop(to=at, edge=_edge(m), freshness=fresh(stated) if stated else None))
+                at = before
+            item = x["items"][0]
+            paths.append(
+                TracePath(
+                    key=x["key"],
+                    type=x["type"],
+                    label=x["label"],
+                    item=item,
+                    freshness=fresh(item.model_dump()) or "unknown",
+                    hops=hops[::-1],
+                )
+            )
+    return Trace(key=key, depth=depth, paths=paths, total=len(found), truncated=truncated)
 
 
 @router.get(

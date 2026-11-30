@@ -196,3 +196,57 @@ test("a result opens the revision it cites, even after the item changes", async 
   await page.getByTestId("item-list").getByRole("link", { name: "invoicing-notes.md" }).click();
   await expect(page.getByTestId("item-freshness")).toHaveText("current");
 });
+
+test("graph, equivalent table, and trace to supporting documents with freshness", async ({ browser, request }) => {
+  test.setTimeout(180_000);
+  const { projectId, alice } = await setUp(request);
+  // The notes were replaced by an earlier test: upload another document that mentions the page.
+  const upload = async (name: string, text: string) =>
+    (await (
+      await request.post(`${API}/v1/projects/${projectId}/documents`, {
+        headers: alice,
+        multipart: { file: { name, mimeType: "text/markdown", buffer: Buffer.from(text) } },
+      })
+    ).json()).document_id as string;
+  const spec = await upload("invoice-spec.md", "# Spec\n\nThe invoice layout follows /pages/101 and ticket OLD-9.");
+  const alone = await upload("alone.md", "# Alone\n\nNo references.");
+  for (const id of [spec, alone])
+    await expect(async () => {
+      expect((await request.get(`${API}/v1/projects/${projectId}/graph/nodes/doc:${id}`, { headers: alice })).status()).toBe(200);
+      const r = await request.get(`${API}/v1/projects/${projectId}/graph/status`, { headers: alice });
+      expect((await r.json()).pending).toBe(0);
+    }).toPass({ timeout: 60_000 });
+
+  const page = await signedInPage(browser, `/projects/${projectId}/knowledge`, "dave");
+  await page.getByTestId("item-list").getByRole("link", { name: "invoice-spec.md" }).click();
+  const table = page.getByTestId("edge-table");
+  await expect(table).toContainText("Architecture");
+  await expect(table.getByTestId("edge-row").filter({ hasText: "Architecture" })).toContainText("inferred");
+  await expect(table.getByTestId("edge-row").filter({ hasText: "Architecture" })).toContainText("current");
+  await expect(table.getByRole("row", { name: "mentions → jira:OLD-9" })).toContainText("not in this project");
+  // The picture links exactly the resolvable rows of the table
+  await expect(page.getByTestId("graph-node")).toHaveCount(await table.getByTestId("edge-row").getByRole("link").count());
+  const support = page.getByTestId("supporting-document").filter({ hasText: "Architecture" });
+  await expect(support).toContainText("mentions (inferred, current)");
+  await expect(support).toContainText("The invoice layout follows");
+  await shot(page, "inproom-36-explorer-graph");
+
+  // Table view hides the picture, keeps every row
+  await page.getByTestId("view-toggle").click();
+  await expect(page.getByTestId("graph-picture")).toHaveCount(0);
+  await expect(table).toContainText("Architecture");
+  await page.getByTestId("view-toggle").click();
+
+  // Follow the trace with the keyboard, then check freshness and the original
+  await support.getByRole("link", { name: "Architecture" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("inspector").getByRole("heading", { name: "Architecture" })).toBeVisible();
+  await expect(page.getByTestId("item-freshness")).toHaveText("current");
+  await expect(page.getByTestId("open-original")).toBeVisible();
+  await expect(page.getByTestId("edge-table")).toContainText("invoice-spec.md");
+
+  await page.goto(`/projects/${projectId}/knowledge?node=doc:${alone}`);
+  await expect(page.getByTestId("graph-empty")).toBeVisible();
+  await page.goto(`/projects/${projectId}/knowledge?node=jira:NOPE-1`);
+  await expect(page.getByTestId("explorer-error")).toContainText("Graph node not found");
+});
