@@ -26,6 +26,15 @@ class Settings(BaseSettings):
     secrets_key: str | None = None
     secrets_key_id: str = "k1"
     secrets_old_keys: str = ""
+    # KMS that wraps each secret's data key (INPROOM-239; app/connectors/kms.py): env or vault-transit. The
+    # secrets key above stays required: it reads rows not moved yet and signs page tokens.
+    kms_provider: str = "env"
+    kms_url: str | None = None  # e.g. https://vault.example.com; must pass kms_allowed_hosts
+    kms_allowed_hosts: str = ""
+    kms_key: str | None = None  # the Transit key's name
+    kms_token_file: str | None = None  # read on each use, so an agent can renew it; wins over kms_token
+    kms_token: str | None = None  # deployment secret; never logged or returned
+    kms_timeout_seconds: float = 3.0
 
     # Outbound Git provider calls (SSRF allowlist). Entries are hostnames (HTTPS only) or explicit origins
     # such as http://localhost:18090 for the local fake provider.

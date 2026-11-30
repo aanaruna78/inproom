@@ -17,6 +17,8 @@ from app.api_errors import ApiError, conflict
 from app.auth import CurrentPrincipal, Principal
 from app.authz import authorize
 from app.connectors.base import ProviderError
+from app.connectors.keyring import VaultError
+from app.connectors.kms import SecretStoreUnavailable
 from app.connectors.registry import GitTransport, provider_errors, provider_for
 from app.db import tenant_session
 from app.db_schema import (
@@ -452,7 +454,10 @@ def _remove_hook_if_unused(
             )
         ).first()
         row = load_connection(conn, principal, request, connection_id, "project.source.manage")
-        token = None if in_use or row["status"] == "REVOKED" else credential_of(conn, principal, row)
+        try:
+            token = None if in_use or row["status"] == "REVOKED" else credential_of(conn, principal, row)
+        except (SecretStoreUnavailable, VaultError):
+            token = None  # the repository is already deselected; see below
     if token is not None:
         try:
             provider_for(row["provider"], row["base_url"], token, transport).delete_hook(repo_id, hook_id)

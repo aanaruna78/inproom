@@ -63,6 +63,16 @@ CATALOG: dict[str, tuple[str, str, str]] = {
         "INPROOM could not reach its object store to save or read source content; nothing partial was kept.",
         "Syncs retry automatically. If it persists, check the object store's health and credentials.",
     ),
+    "SECRET_STORE_UNAVAILABLE": (
+        "Secret store unavailable",
+        "INPROOM could not reach the secret store that protects this connection's token; nothing was synced.",
+        "Syncs resume automatically when it recovers. If it persists, ask the operator to check the KMS.",
+    ),
+    "SECRET_INTEGRITY": (
+        "Stored token unreadable",
+        "INPROOM cannot decrypt the token stored for this connection, so it cannot sync.",
+        "Reauthorize the connection with a new token, or ask the operator to check the encryption keys.",
+    ),
     "BLOB_MISSING": (
         "Stored content missing",
         "A stored original is no longer in the object store (retention purge, or removed outside INPROOM).",

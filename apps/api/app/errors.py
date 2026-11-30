@@ -1,5 +1,6 @@
 """RFC 7807 problem+json responses used by every INPROOM endpoint."""
 
+import logging
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -7,6 +8,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+log = logging.getLogger(__name__)
 PROBLEM_JSON = "application/problem+json"
 
 
@@ -38,6 +40,8 @@ def install_error_handlers(app: FastAPI) -> None:
         return response
 
     from app.authz import Forbidden, NotFound
+    from app.connectors.keyring import VaultError
+    from app.connectors.kms import SecretStoreUnavailable
     from app.content.store import ObjectStoreUnavailable
     from app.idempotency import IdempotencyError
 
@@ -54,6 +58,32 @@ def install_error_handlers(app: FastAPI) -> None:
         )
         response.headers["Retry-After"] = "30"
         return response
+
+    @app.exception_handler(SecretStoreUnavailable)
+    async def secret_store_unavailable(request: Request, exc: SecretStoreUnavailable) -> JSONResponse:
+        # INPROOM-239: which setting or call failed is for the operator's log, not for the caller.
+        log.error("secret store unavailable: %s", exc)
+        response = problem(
+            request,
+            503,
+            "Secret store unavailable",
+            exc.code,
+            detail="The secret store cannot be used now. Retry shortly",
+            retryable=True,
+        )
+        response.headers["Retry-After"] = "30"
+        return response
+
+    @app.exception_handler(VaultError)
+    async def secret_integrity(request: Request, exc: VaultError) -> JSONResponse:
+        return problem(
+            request,
+            500,
+            "Stored secret unreadable",
+            "SECRET_INTEGRITY",
+            detail="A stored secret cannot be decrypted. Store it again, or have the keys checked",
+            retryable=False,
+        )
 
     @app.exception_handler(AuthError)
     async def auth_error(request: Request, exc: AuthError) -> JSONResponse:

@@ -17,6 +17,8 @@ from sqlalchemy import text
 
 from app.config import get_settings
 from app.connectors.base import CredentialInvalid, NotFoundOrNoAccess, ProviderError, RateLimited
+from app.connectors.keyring import VaultError
+from app.connectors.kms import SecretStoreUnavailable
 from app.db import get_engine, tenant_session
 from app.db_schema import APP_ROLE
 from app.sync import queue
@@ -112,6 +114,9 @@ def claim(worker_id: str, tenant: uuid.UUID | None = None) -> tuple[uuid.UUID, u
     return (rows[0].job_id, rows[0].job_tenant) if rows else None
 
 
+SECRET_STORE_RETRY_S = 60
+
+
 def _error(code: str, exc: Exception) -> dict[str, str]:
     # Provider error messages never carry credentials (see app.connectors.http); keep them short anyway.
     return {"code": code, "message": str(exc)[:300] or type(exc).__name__}
@@ -139,6 +144,15 @@ def run_job(job_id: uuid.UUID, tenant: uuid.UUID, transports: dict[str, Any] | N
         with tenant_session(tenant) as conn:
             status = queue.retry(conn, job, error, after_s=exc.retry_after, count_attempt=False)
         outcome = {"status": status, "error": error["code"], "retry_after": exc.retry_after}
+    except SecretStoreUnavailable as exc:  # a KMS outage is not the job's fault: it never uses up attempts
+        error = _error(exc.code, exc)
+        with tenant_session(tenant) as conn:
+            status = queue.retry(conn, job, error, after_s=SECRET_STORE_RETRY_S, count_attempt=False)
+        outcome = {"status": status, "error": exc.code}
+    except VaultError as exc:  # retrying cannot repair a secret that does not decrypt
+        with tenant_session(tenant) as conn:
+            queue.fail(conn, job, _error("SECRET_INTEGRITY", exc))
+        outcome = {"status": "FAILED", "error": "SECRET_INTEGRITY"}
     except (CredentialInvalid, NotFoundOrNoAccess) as exc:
         code = "CREDENTIAL_INVALID" if isinstance(exc, CredentialInvalid) else "SOURCE_NOT_ACCESSIBLE"
         with tenant_session(tenant) as conn:

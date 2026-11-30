@@ -304,6 +304,9 @@ connection_secrets = Table(
     Column("key_id", Text, nullable=False),
     Column("nonce", LargeBinary, nullable=False),
     Column("ciphertext", LargeBinary, nullable=False),
+    # Null in both: encrypted directly with an environment key, before envelopes (INPROOM-239).
+    Column("kms_provider", Text),
+    Column("wrapped_key", Text),
     _created(),
     PrimaryKeyConstraint("connection_id", "purpose", name="pk_connection_secrets"),
     ForeignKeyConstraint(
@@ -312,6 +315,7 @@ connection_secrets = Table(
         name="fk_secrets_connection",
     ),
     CheckConstraint("purpose IN ('credential','webhook')", name="ck_connection_secrets_purpose"),
+    CheckConstraint("(kms_provider IS NULL) = (wrapped_key IS NULL)", name="ck_connection_secrets_envelope"),
 )
 
 project_repositories = Table(

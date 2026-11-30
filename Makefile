@@ -9,7 +9,7 @@ include .env
 export
 endif
 
-.PHONY: help doctor setup up down reset migrate api web test test-db test-api test-security e2e lint format contracts contracts-check rbac-matrix rbac-matrix-check test-full eval-retrieval check-models
+.PHONY: help doctor setup up down reset migrate api web test test-db test-api test-security e2e lint format contracts contracts-check rbac-matrix rbac-matrix-check test-full eval-retrieval check-models rewrap-secrets
 
 help: ## List available commands
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*## "}{printf "  \033[36m%-16s\033[0m %s\n",$$1,$$2}'
@@ -58,6 +58,9 @@ eval-retrieval: test-db ## Golden retrieval set: recall@5, MRR, evidence and lea
 
 check-models: ## Optional: run conformance cases against the REAL models in INPROOM_MODELS (costs money; never in CI)
 	$(API) uv run python -m scripts.check_models
+
+rewrap-secrets: ## Move stored secrets to the configured KMS and its newest key (INPROOM-239); safe to repeat
+	$(API) uv run python -m scripts.rewrap_secrets
 
 test-api: test-db ## API unit + integration tests (on a freshly reset test database)
 	$(API) uv run pytest -v

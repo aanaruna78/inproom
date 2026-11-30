@@ -82,6 +82,39 @@ def test_jira_downgrade_refuses_while_jira_connections_exist(scratch_database):
         engine.dispose()
 
 
+def test_envelope_downgrade_refuses_while_envelope_secrets_exist(scratch_database):
+    """INPROOM-239: dropping the wrapped keys would make the secrets unreadable forever."""
+    cfg = _alembic(scratch_database)
+    command.upgrade(cfg, "head")
+    engine = create_engine(scratch_database)
+    ids = {"t": uuid.uuid4(), "c": uuid.uuid4()}
+    try:
+        with engine.begin() as conn:
+            conn.execute(text("INSERT INTO tenants (id, name) VALUES (:t, 't')"), ids)
+            conn.execute(
+                text(
+                    "INSERT INTO source_connections (id, tenant_id, provider, kind, display_name, base_url, "
+                    "auth_type, status, created_by) VALUES (:c, :t, 'github', 'git', 'g', "
+                    "'https://api.github.com', 'token', 'ACTIVE', 'seed')"
+                ),
+                ids,
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO connection_secrets (tenant_id, connection_id, purpose, key_id, nonce, "
+                    "ciphertext, kms_provider, wrapped_key) "
+                    "VALUES (:t, :c, 'credential', 'k', '', '', 'env', 'x')"
+                ),
+                ids,
+            )
+        with pytest.raises(RuntimeError, match="envelope"):
+            command.downgrade(cfg, "0028_model_calls")
+        with engine.connect() as conn:
+            assert conn.execute(text("SELECT wrapped_key FROM connection_secrets")).scalar() == "x"
+    finally:
+        engine.dispose()
+
+
 def test_code_schema_matches_migrated_database(owner_engine):
     """app/db_schema.py must describe exactly what the migrations created (no drift)."""
     with owner_engine.connect() as conn:
