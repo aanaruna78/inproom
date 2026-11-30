@@ -46,6 +46,11 @@ def test_an_issue_traces_to_its_supporting_documents(jira_env):
         "jira:ABC-2",
         f"doc:{direct}",
     ]
+    # what to trace to is a choice: documents by default
+    assert set(traced(e, "jira:ABC-2", types=["jira_issue"])) >= {"jira:ABC-1", "jira:ABC-3"}
+    assert f"doc:{direct}" in traced(e, "jira:ABC-2", types=["jira_issue", "document"])
+    assert traced(e, "jira:ABC-2", types=["confluence_page"]) == {}
+    get(e, "trace", status=422, key="jira:ABC-2", types=["owner"])
     # an item's own node
     [node] = get(e, "nodes", source_id=e.pid, external_id=direct)["items"]
     assert node["key"] == f"doc:{direct}"

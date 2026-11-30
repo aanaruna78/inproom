@@ -41,7 +41,7 @@ export default async function KnowledgeExplorer({
     read(api.GET("/v1/projects/{project_id}/content", {
       params: {
         path: { project_id: projectId },
-        query: { kind: kind as "upload", visible: true, limit: 25, cursor: state.cursor },
+        query: { kind: kind as "upload", visible: true, sort: "title", limit: 25, cursor: state.cursor },
       },
     })),
     read(api.GET("/v1/projects/{project_id}/memory/snapshots", {

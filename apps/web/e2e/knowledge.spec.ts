@@ -396,6 +396,8 @@ test("large graph: the picture is capped, the table and the item list page throu
   await page.waitForURL(/cursor=/);
   const second = await page.getByTestId("item-list").getByRole("link").allTextContents();
   expect(second.filter((n) => names.has(n))).toEqual([]);
+  const listed = [...names, ...second];
+  expect(listed).toEqual([...listed].sort((x, y) => x.toLowerCase().localeCompare(y.toLowerCase(), "en")));
   for (let i = 1; i <= 30; i++) expect([...names, ...second]).toContain(`note-${String(i).padStart(2, "0")}.md`);
 });
 
@@ -586,4 +588,53 @@ test("every failed read says so with its trace id, the rest stays usable, and re
       proxy.closeAllConnections();
     });
   }
+});
+
+test("a Jira story and its epic trace to the document that supports them", async ({ browser, request }) => {
+  test.setTimeout(180_000);
+  const { projectId, alice } = await setUp(request);
+  expect((await request.post("http://localhost:18091/_fake/reset")).status()).toBe(204);
+  const connection = await request.post(`${API}/v1/connections`, {
+    headers: alice,
+    // The fake Jira's published test token (apps/api/tests/fakes/jira.py)
+    data: { provider: "jira", display_name: `Jira ${Date.now()}`, base_url: "http://localhost:18091", email: EMAIL, token: "ATATT3xFfGF0VALID00000000000000000000000000000000000000000000000000000000=AB12CD34" },
+  });
+  expect(connection.status()).toBe(201);
+  expect((await request.put(`${API}/v1/projects/${projectId}/sources/jira/${(await connection.json()).id}:ABC`, { headers: alice })).status()).toBe(200);
+  await request.post(`${API}/v1/projects/${projectId}/documents`, {
+    headers: alice,
+    multipart: { file: { name: "invoice-requirements.md", mimeType: "text/markdown", buffer: Buffer.from("# Invoices\n\nABC-2 must produce a PDF.") } },
+  });
+  stop(worker); // an earlier test's worker may not be able to reach Jira
+  const tenantId = (await (await request.get(`${API}/v1/me`, { headers: alice })).json()).tenant_id;
+  worker = spawn("uv", ["run", "python", "-m", "app.worker", "--poll", "1", "--tick", "1", "--tenant", tenantId], {
+    cwd: "../api",
+    env: { ...process.env, INPROOM_CONFLUENCE_ALLOWED_HOSTS: "*.atlassian.net,http://localhost:18092", INPROOM_JIRA_ALLOWED_HOSTS: "*.atlassian.net,http://localhost:18091" },
+    stdio: "ignore",
+    detached: true,
+  });
+  await expect(async () => {
+    const r = await request.get(`${API}/v1/projects/${projectId}/graph/trace?key=jira:ABC-1`, { headers: alice });
+    expect(JSON.stringify(await r.json())).toContain("invoice-requirements.md");
+  }).toPass({ timeout: 90_000 });
+
+  const page = await signedInPage(browser, `/projects/${projectId}/knowledge`, "dave");
+  await page.getByRole("navigation", { name: "Item kinds" }).getByRole("link", { name: "Jira issues" }).click();
+  const list = page.getByTestId("item-list");
+  await expect(list.getByRole("link")).toHaveText(["ABC-1: Invoicing", "ABC-2: Create invoice", "ABC-3: Send invoice", "ABC-4: Template", "ABC-5: Rounding error"]);
+  // Epic: story, then document - each step with its evidence
+  await list.getByRole("link", { name: "ABC-1: Invoicing" }).click();
+  const support = page.getByTestId("supporting-document").filter({ hasText: "invoice-requirements.md" });
+  await expect(support.getByRole("listitem")).toHaveCount(2);
+  await expect(support).toContainText("child_of (validated, current): parent: ABC-1");
+  await expect(support).toContainText("mentions (inferred, current): Invoices ABC-2 must produce a PDF.");
+  await accessible(page, "Jira epic");
+  await shot(page, "inproom-36-explorer-jira");
+  // Follow the graph to the story, then to the document and its freshness
+  await page.getByTestId("edge-table").getByRole("link", { name: "ABC-2: Create invoice" }).first().click();
+  await expect(page.getByTestId("inspector").getByRole("heading", { name: "ABC-2: Create invoice" })).toBeVisible();
+  await expect(page.getByTestId("open-original")).toHaveAttribute("href", /\/browse\/ABC-2$/);
+  await page.getByTestId("supporting-document").filter({ hasText: "invoice-requirements.md" }).getByRole("link").click();
+  await expect(page.getByTestId("inspector").getByRole("heading", { name: "invoice-requirements.md" })).toBeVisible();
+  await expect(page.getByTestId("item-freshness")).toHaveText("current");
 });

@@ -429,6 +429,7 @@ def list_edges(
 # ---------------------------------------------------------------- trace (INPROOM-230)
 
 DOCUMENT_TYPES = ("confluence_page", "document", "attachment")
+ItemType = Literal["confluence_page", "document", "attachment", "jira_issue", "code_file"]
 # Links that group items rather than relate them: following them would connect almost everything to
 # everything (all files share a commit, all pages share the space's home page).
 GROUPING_KINDS = frozenset({"owned_by", "at_commit", "in_component", "fix_version", "affects_version"})
@@ -504,9 +505,11 @@ def trace(
     key: Annotated[str, Query(min_length=1, max_length=2000)],
     depth: Annotated[int, Query(ge=1, le=3)] = 2,
     limit: Annotated[int, Query(ge=1, le=50)] = 20,
+    types: Annotated[list[ItemType] | None, Query()] = None,
 ) -> Trace:
-    """Breadth first over visible, unrejected links in either direction. Grouping links (owner, commit,
-    component, version, page tree) are not followed."""
+    """`types` (repeatable) selects what to trace to: pages, documents and attachments by default. Breadth
+    first over visible, unrejected links in either direction. Grouping links (owner, commit, component,
+    version, page tree) are not followed."""
     with tenant_session(principal.tenant_id) as conn:
         authorize(conn, principal, request, "project.read", project_id)
         if not _nodes(conn, project_id, [key]):
@@ -534,7 +537,11 @@ def trace(
                         following.append(b)
             frontier = following
         order = list(reached)  # breadth first: shortest paths come first
-        found = [x for x in _nodes(conn, project_id, order[1:]) if x["type"] in DOCUMENT_TYPES and x["items"]]
+        found = [
+            x
+            for x in _nodes(conn, project_id, order[1:])
+            if x["type"] in (types or DOCUMENT_TYPES) and x["items"]
+        ]
         cache: dict[tuple, str | None] = {}
 
         def fresh(item: dict[str, Any]) -> str | None:

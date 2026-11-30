@@ -9702,7 +9702,7 @@
     },
     "/v1/projects/{project_id}/content": {
       "get": {
-        "description": "`visible=true` lists only what may be served to the project now (the visibility rule, INPROOM-187):\nthe Knowledge Explorer uses it, so withheld items never appear there, not even by title (INPROOM-228).",
+        "description": "`visible=true` lists only what may be served to the project now (the visibility rule, INPROOM-187):\nthe Knowledge Explorer uses it, so withheld items never appear there, not even by title (INPROOM-228).\n\n`sort=title` orders by title, ignoring case (INPROOM-36). A cursor only continues its own order.",
         "operationId": "list_objects_v1_projects__project_id__content_get",
         "parameters": [
           {
@@ -9790,7 +9790,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "maxLength": 400,
+                  "maxLength": 8000,
                   "type": "string"
                 },
                 {
@@ -9808,6 +9808,20 @@
               "default": false,
               "title": "Visible",
               "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "default": "id",
+              "enum": [
+                "id",
+                "title"
+              ],
+              "title": "Sort",
+              "type": "string"
             }
           }
         ],
@@ -11264,7 +11278,7 @@
     },
     "/v1/projects/{project_id}/graph/trace": {
       "get": {
-        "description": "Breadth first over visible, unrejected links in either direction. Grouping links (owner, commit,\ncomponent, version, page tree) are not followed.",
+        "description": "`types` (repeatable) selects what to trace to: pages, documents and attachments by default. Breadth\nfirst over visible, unrejected links in either direction. Grouping links (owner, commit, component,\nversion, page tree) are not followed.",
         "operationId": "trace_v1_projects__project_id__graph_trace_get",
         "parameters": [
           {
@@ -11310,6 +11324,32 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "types",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "enum": [
+                      "confluence_page",
+                      "document",
+                      "attachment",
+                      "jira_issue",
+                      "code_file"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Types"
             }
           }
         ],

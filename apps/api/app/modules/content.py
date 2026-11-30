@@ -14,7 +14,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Body, Query, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import Connection, Text, cast, select, tuple_
+from sqlalchemy import Connection, Text, cast, func, select, tuple_
 
 from app import audit
 from app.api_errors import ApiError
@@ -96,10 +96,10 @@ def _encode(value: list[str]) -> str:
     return base64.urlsafe_b64encode(json.dumps(value).encode()).decode().rstrip("=")
 
 
-def _decode(cursor: str) -> list[str]:
+def _decode(cursor: str, size: int = 3) -> list[str]:
     try:
         value = json.loads(base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)))
-        if isinstance(value, list) and len(value) == 3 and all(isinstance(v, str) for v in value):
+        if isinstance(value, list) and len(value) == size and all(isinstance(v, str) for v in value):
             return value
     except ValueError:
         pass
@@ -164,11 +164,14 @@ def list_objects(
     source_id: uuid.UUID | None = None,
     status: Annotated[str | None, Query(pattern="^(CURRENT|RESTRICTED|EXCLUDED|DELETED|TOO_LARGE)$")] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 100,
-    cursor: Annotated[str | None, Query(max_length=400)] = None,
+    cursor: Annotated[str | None, Query(max_length=8000)] = None,
     visible: bool = False,
+    sort: Literal["id", "title"] = "id",
 ) -> SourceObjectPage:
     """`visible=true` lists only what may be served to the project now (the visibility rule, INPROOM-187):
-    the Knowledge Explorer uses it, so withheld items never appear there, not even by title (INPROOM-228)."""
+    the Knowledge Explorer uses it, so withheld items never appear there, not even by title (INPROOM-228).
+
+    `sort=title` orders by title, ignoring case (INPROOM-36). A cursor only continues its own order."""
     o, r = source_objects, source_revisions
     stmt = (
         select(o, r.c.seq, r.c.provider_version, r.c.content_sha256, r.c.size_bytes, r.c.media_type)
@@ -182,9 +185,13 @@ def list_objects(
         stmt = stmt.where(o.c.source_id == source_id)
     if status:
         stmt = stmt.where(o.c.status == status)
-    order = (o.c.source_kind, cast(o.c.source_id, Text), o.c.external_id)
+    order: tuple = (o.c.source_kind, cast(o.c.source_id, Text), o.c.external_id)
+    if sort == "title":
+        title = func.lower(o.c.title)
+        stmt = stmt.add_columns(title.label("sort_title"))
+        order = (title, *order)
     if cursor:
-        stmt = stmt.where(tuple_(*order) > tuple_(*_decode(cursor)))
+        stmt = stmt.where(tuple_(*order) > tuple_(*_decode(cursor, len(order))))
     stmt = stmt.order_by(*order).limit(limit + 1)
     with tenant_session(principal.tenant_id) as conn:
         authorize(conn, principal, request, "project.read", project_id)
@@ -204,7 +211,8 @@ def list_objects(
     nxt = None
     if more:
         last = rows[-1]
-        nxt = _encode([last["source_kind"], str(last["source_id"]), last["external_id"]])
+        at = [last["source_kind"], str(last["source_id"]), last["external_id"]]
+        nxt = _encode([last["sort_title"], *at] if sort == "title" else at)
     return SourceObjectPage(items=items, next_cursor=nxt)
 
 

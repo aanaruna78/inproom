@@ -425,6 +425,8 @@ export interface paths {
          * Stored source items (pages, issues) with their current revision; filter by kind, source, status
          * @description `visible=true` lists only what may be served to the project now (the visibility rule, INPROOM-187):
          *     the Knowledge Explorer uses it, so withheld items never appear there, not even by title (INPROOM-228).
+         *
+         *     `sort=title` orders by title, ignoring case (INPROOM-36). A cursor only continues its own order.
          */
         get: operations["list_objects_v1_projects__project_id__content_get"];
         put?: never;
@@ -696,8 +698,9 @@ export interface paths {
         };
         /**
          * Trace a node to the pages and documents that support it: shortest paths, with evidence
-         * @description Breadth first over visible, unrejected links in either direction. Grouping links (owner, commit,
-         *     component, version, page tree) are not followed.
+         * @description `types` (repeatable) selects what to trace to: pages, documents and attachments by default. Breadth
+         *     first over visible, unrejected links in either direction. Grouping links (owner, commit, component,
+         *     version, page tree) are not followed.
          */
         get: operations["trace_v1_projects__project_id__graph_trace_get"];
         put?: never;
@@ -5883,6 +5886,7 @@ export interface operations {
                 limit?: number;
                 cursor?: string | null;
                 visible?: boolean;
+                sort?: "id" | "title";
             };
             header?: never;
             path: {
@@ -6706,6 +6710,7 @@ export interface operations {
                 key: string;
                 depth?: number;
                 limit?: number;
+                types?: ("confluence_page" | "document" | "attachment" | "jira_issue" | "code_file")[] | null;
             };
             header?: never;
             path: {
