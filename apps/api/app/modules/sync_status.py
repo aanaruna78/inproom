@@ -132,7 +132,7 @@ def _sources(conn: Connection, tenant_id: uuid.UUID, project_id: uuid.UUID) -> l
 )
 def sync_status(request: Request, principal: CurrentPrincipal, project_id: uuid.UUID) -> SyncStatus:
     interval = get_settings().sync_interval_seconds
-    with tenant_session(principal.tenant_id) as conn:
+    with tenant_session(principal.tenant_id, consistent=True) as conn:
         authorize(conn, principal, request, "project.read", project_id)
         selected = _sources(conn, principal.tenant_id, project_id)
         states = {

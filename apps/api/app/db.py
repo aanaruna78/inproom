@@ -20,16 +20,21 @@ def get_engine() -> Engine:
 
 
 @contextmanager
-def tenant_session(tenant_id: uuid.UUID, engine: Engine | None = None) -> Iterator[Connection]:
+def tenant_session(
+    tenant_id: uuid.UUID, engine: Engine | None = None, *, consistent: bool = False
+) -> Iterator[Connection]:
     """Open a transaction that can only see and write rows of `tenant_id`.
 
     Switches to the non-owner application role so FORCE ROW LEVEL SECURITY applies, and binds the
     tenant for the lifetime of the transaction only (SET LOCAL semantics). Commits on success,
-    rolls back on any exception.
+    rolls back on any exception. `consistent`: every query sees the same moment (REPEATABLE READ) and nothing
+    can be written; for pages that combine several reads (INPROOM-244).
     """
     if not isinstance(tenant_id, uuid.UUID):
         raise TypeError("tenant_id must be a uuid.UUID")
     with (engine or get_engine()).begin() as conn:
+        if consistent:
+            conn.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
         conn.execute(text(f"SET LOCAL ROLE {APP_ROLE}"))
         conn.execute(text("SELECT set_config('app.tenant_id', :tid, true)"), {"tid": str(tenant_id)})
         yield conn

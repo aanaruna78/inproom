@@ -219,7 +219,7 @@ def resume_after_reauthorization(
 def attention(request: Request, principal: CurrentPrincipal) -> list[AttentionItem]:
     require_tenant(principal, "tenant.connection.manage", request, target_type="connection")
     items = []
-    with tenant_session(principal.tenant_id) as conn:
+    with tenant_session(principal.tenant_id, consistent=True) as conn:
         rows = [
             dict(r)
             for r in conn.execute(
@@ -272,7 +272,7 @@ def list_connection_sources(
     require_tenant(
         principal, "tenant.connection.manage", request, target_type="connection", target_id=str(connection_id)
     )
-    with tenant_session(principal.tenant_id) as conn:
+    with tenant_session(principal.tenant_id, consistent=True) as conn:
         row = _connection(conn, principal, request, connection_id)
         return [
             ConnectionSource.model_validate(s) for s in connection_sources(conn, principal.tenant_id, row)
@@ -289,7 +289,7 @@ def impact(request: Request, principal: CurrentPrincipal, connection_id: uuid.UU
     require_tenant(
         principal, "tenant.connection.manage", request, target_type="connection", target_id=str(connection_id)
     )
-    with tenant_session(principal.tenant_id) as conn:
+    with tenant_session(principal.tenant_id, consistent=True) as conn:
         row = _connection(conn, principal, request, connection_id)
         sources = [
             s
