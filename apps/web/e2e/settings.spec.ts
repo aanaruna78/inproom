@@ -143,3 +143,30 @@ test("settings are versioned, production needs a tenant admin, archive makes the
   await expect(dave.getByTestId("settings-form")).toBeVisible();
   await shot(dave, "settings-07-restored-editable");
 });
+
+test("saving the form keeps the settings it does not show: retention and model regions", async ({ browser, request }) => {
+  const run = Date.now().toString(36).slice(-5);
+  const alice = await auth(request, "alice");
+  const ws = await (
+    await request.post(`${API}/v1/workspaces`, { headers: alice, data: { slug: `keep-${run}`, name: `Keep ${run}` } })
+  ).json();
+  const project = await (
+    await request.post(`${API}/v1/workspaces/${ws.id}/projects`, {
+      headers: alice,
+      data: { key: `KP${run.toUpperCase().replace(/[^A-Z0-9]/g, "")}`.slice(0, 10), name: `Keep project ${run}` },
+    })
+  ).json();
+  const url = `${API}/v1/projects/${project.id}/settings`;
+  const hidden = { model_regions: ["eu"], sources: { retention: { keep_revisions: 77, superseded_days: 700, deleted_days: 300 } } };
+  const put = await request.put(url, { headers: { ...alice, "If-Match": '"1"' }, data: { settings: hidden } });
+  expect(put.status()).toBe(200);
+  const page = await signedInPage(browser, `/projects/${project.id}/settings`, "alice");
+  const form = page.getByTestId("settings-form");
+  await form.locator('select[name="write_mode"]').selectOption("draft_only");
+  await form.getByRole("button", { name: "Save settings" }).click();
+  await expect(page.getByTestId("settings-success")).toContainText("Saved settings version 3");
+  const saved = (await (await request.get(url, { headers: alice })).json()).settings;
+  expect(saved.write_mode).toBe("draft_only");
+  expect(saved.model_regions).toEqual(["eu"]);
+  expect(saved.sources.retention).toEqual(hidden.sources.retention);
+});
