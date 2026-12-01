@@ -186,26 +186,25 @@ FAULTS = {
 
 
 @pytest.mark.parametrize("operation", ["encrypt", "decrypt", "rewrap"])
-@pytest.mark.parametrize("name", FAULTS)
-def test_every_fault_is_retryable_bounded_and_says_nothing_secret(vault_server, caplog, operation, name):
+def test_every_fault_is_retryable_bounded_and_says_nothing_secret(vault_server, caplog, operation):
     caplog.set_level(logging.DEBUG)
     sealed = kms.seal(SECRET, AAD)
-    vault_server.fault = FAULTS[name]
     act = {
         "encrypt": lambda: kms.seal(SECRET, AAD),
         "decrypt": lambda: kms.unseal(sealed, AAD),
         "rewrap": lambda: kms.renew(sealed, AAD),
     }[operation]
-    started = time.monotonic()
-    with pytest.raises(SecretStoreUnavailable) as caught:
-        act()
-    assert time.monotonic() - started < 2.5
-    said = f"{caught.value} {caplog.text}"
-    assert FakeVault.TOKEN not in said and "canary" not in said
-    assert not any(path == "/elsewhere" for _, path in vault_server.calls)  # not followed
-    assert len(vault_server.calls) == 2  # the setup's and one more: not repeated
-    vault_server.fault = {}
-    act()  # recovers by itself
+    for name, fault in FAULTS.items():
+        vault_server.fault, started = fault, time.monotonic()
+        vault_server.calls.clear()
+        with pytest.raises(SecretStoreUnavailable) as caught:
+            act()
+        assert time.monotonic() - started < 2.5, name
+        assert FakeVault.TOKEN not in str(caught.value) and "canary" not in str(caught.value), name
+        assert len(vault_server.calls) == 1, name  # not repeated, and a redirect is not followed
+        vault_server.fault = {}
+        act()  # recovers by itself
+    assert FakeVault.TOKEN not in caplog.text and "canary" not in caplog.text
 
 
 def test_a_stopped_kms_is_unavailable(vault_server):

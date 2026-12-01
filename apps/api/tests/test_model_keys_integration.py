@@ -32,9 +32,12 @@ def sent_key(server, headers):
     return bearer_key if "x-api-key" not in h else None
 
 
-@pytest.fixture(params=[FakeOpenAI, FakeAnthropic])
+both = pytest.mark.parametrize("provider", [FakeOpenAI, FakeAnthropic], indirect=True)
+
+
+@pytest.fixture
 def provider(request, configure):
-    server = request.param()
+    server = getattr(request, "param", FakeOpenAI)()
     server.models = {}
     server.accepts = lambda headers: sent_key(server, headers) in (KEY, NEW)
     other = f"http://localhost:{server.origin.rsplit(':', 1)[1]}"  # another origin for the same server
@@ -154,6 +157,7 @@ def env(db_client, tokens, owner_engine, provider):
 # ---------------------------------------------------------------- create
 
 
+@both
 def test_create_verifies_then_stores_and_shows_no_part_of_the_key(env):
     r = env.create()
     assert r.status_code == 201, r.text
@@ -252,6 +256,7 @@ def test_two_tenants_with_one_key_have_different_hashes(env):
 # ---------------------------------------------------------------- rotate and revoke
 
 
+@both
 def test_rotation_replaces_the_key_and_a_failed_one_changes_nothing(env):
     kid = env.create().json()["id"]
     bad = env.rotate(kid, "sk-canary-unknown-key")

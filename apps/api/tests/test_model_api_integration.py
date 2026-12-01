@@ -46,9 +46,13 @@ def configure(monkeypatch, *fakes, locations=("cloud", "cloud")):
     get_models.cache_clear()
 
 
-@pytest.fixture(params=[FakeOpenAI, FakeAnthropic], ids=lambda f: f.ADAPTER)
+# One provider by default; `@both` where the wire format matters (test_model_conformance.py covers the rest).
+both = pytest.mark.parametrize("fake", [FakeOpenAI, FakeAnthropic], indirect=True, ids=lambda f: f.ADAPTER)
+
+
+@pytest.fixture
 def fake(request, monkeypatch):
-    server = request.param()
+    server = getattr(request, "param", FakeOpenAI)()
     configure(monkeypatch, server)
     yield server
     server.close()
@@ -93,6 +97,7 @@ def policy(e, value):
     assert r.status_code == 200, r.text
 
 
+@both
 def test_an_answer_cites_visible_content_and_is_recorded(e, fake, owner_engine):
     fake.script[:] = [answer(1)]
     r = ask(e)

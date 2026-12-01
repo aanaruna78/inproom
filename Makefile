@@ -9,7 +9,7 @@ include .env
 export
 endif
 
-.PHONY: help doctor setup up down reset migrate api web test test-db test-api test-security e2e lint format contracts contracts-check rbac-matrix rbac-matrix-check test-full eval-retrieval check-models rewrap-secrets
+.PHONY: help doctor setup up down reset migrate api web test test-db test-api test-security e2e lint format contracts contracts-check rbac-matrix rbac-matrix-check test-full eval-retrieval check-models rewrap-secrets test-changed
 
 help: ## List available commands
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*## "}{printf "  \033[36m%-16s\033[0m %s\n",$$1,$$2}'
@@ -48,6 +48,9 @@ test: test-api contracts-check rbac-matrix-check ## Run all tests and checks (st
 
 test-db: ## Recreate and migrate the dedicated test database (INPROOM_TEST_DATABASE_URL, e.g. inproom_test)
 	$(API) uv run python scripts/reset_test_db.py
+
+test-changed: test-db ## Only the API tests related to what changed since origin/main (BASE=... to compare with another commit)
+	$(API) uv run pytest -q $$(uv run python scripts/affected_tests.py $(or $(BASE),origin/main))
 
 test-full: test-db ## Everything in `test`, plus the exhaustive role x route matrix (slow; also runs nightly in CI)
 	$(API) INPROOM_FULL_MATRIX=1 uv run pytest -q

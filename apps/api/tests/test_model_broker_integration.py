@@ -25,7 +25,7 @@ pytestmark = pytest.mark.integration
 env, e = conf.env, api.e
 fake, pair = api.fake, api.pair
 configure, vault_server = test_kms.configure, test_kms.vault_server
-ask, answer, rows = api.ask, api.answer, api.rows
+ask, answer, rows, both = api.ask, api.answer, api.rows, api.both
 KEY, NEW = "sk-canary-customer-AAAA", "sk-canary-customer-BBBB"
 DEPLOYMENT = FakeOpenAI.KEY
 
@@ -100,6 +100,7 @@ def granted(e, fake):
 # ---------------------------------------------------------------- AC 2: the customer key is used
 
 
+@both
 def test_a_granted_project_uses_its_key_in_the_auth_header_only(granted, fake, owner_engine, caplog):
     caplog.set_level(logging.DEBUG)
     r = ask(granted)
@@ -196,6 +197,7 @@ def test_a_revoked_key_fails_before_the_question_is_embedded(granted, fake, monk
     assert ask(granted).json()["code"] == "MODEL_KEY_UNAVAILABLE"
 
 
+@both
 def test_a_rejected_key_fails_the_call_and_is_marked(granted, fake):
     fake.script[:] = [{"status": 401}]
     r = ask(granted)

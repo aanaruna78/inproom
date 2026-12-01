@@ -23,7 +23,7 @@ from tests.test_documents_integration import member
 pytestmark = pytest.mark.integration
 env, e, fake, pair = conf.env, api.e, api.fake, api.pair
 configure, vault_server = test_kms.configure, test_kms.vault_server
-ask, answer = api.ask, api.answer
+ask, answer, both = api.ask, api.answer, api.both
 # none has a shape the INPROOM-35 scrubber knows: what is found here was not merely scrubbed elsewhere
 FIRST, SECOND, BAD = "zqCANARYfirst" + "a" * 20, "zqCANARYsecond" + "b" * 20, "zqCANARYbad" + "c" * 20
 SHORT = "zqSHRT"
@@ -41,6 +41,7 @@ def call(e, seen, method, path, **kw):
     return r
 
 
+@both
 def test_no_key_leaks_anywhere(vault_server, e, fake, owner_engine, caplog):
     """Drive every route and failure, then search every response, table, log line and model request."""
     caplog.set_level(logging.DEBUG)
@@ -128,6 +129,7 @@ def granted(e, fake):
     return e
 
 
+@both
 @pytest.mark.parametrize("whose", ["customer", "deployment"])
 def test_a_provider_that_echoes_the_key_cannot_make_us_return_or_keep_it(
     e, fake, whose, owner_engine, caplog
@@ -182,18 +184,18 @@ def test_an_echoed_key_is_not_sent_back_in_a_repair(granted, fake):
 # ---------------------------------------------------------------- KMS faults, through the API
 
 
-@pytest.mark.parametrize("name", test_kms.FAULTS)
-def test_every_kms_fault_is_safe_and_service_resumes_by_itself(vault_server, granted, fake, name):
+def test_every_kms_fault_is_safe_and_service_resumes_by_itself(vault_server, granted, fake):
     fake.script[:] = [answer(1)]
-    vault_server.fault = test_kms.FAULTS[name]
-    sent, started = len(fake.requests), time.monotonic()
-    r = ask(granted, key="resume")
-    assert (r.status_code, r.json()["code"], r.json()["retryable"]) == (503, "SECRET_STORE_UNAVAILABLE", True)
-    assert r.headers["Retry-After"] and time.monotonic() - started < 4
-    assert len(fake.requests) == sent  # nothing reached the provider
-    vault_server.fault = {}
-    assert ask(granted, key="resume").status_code == 200
-    assert broker.keys_sent(fake) == [FIRST]
+    for n, (name, fault) in enumerate(test_kms.FAULTS.items(), start=1):
+        vault_server.fault = fault
+        sent, started = len(fake.requests), time.monotonic()
+        r = ask(granted, key=name)
+        assert (r.status_code, r.json()["code"]) == (503, "SECRET_STORE_UNAVAILABLE"), name
+        assert r.json()["retryable"] and r.headers["Retry-After"] and time.monotonic() - started < 4, name
+        assert len(fake.requests) == sent, name  # nothing reached the provider
+        vault_server.fault = {}
+        assert ask(granted, key=name).status_code == 200, name
+        assert broker.keys_sent(fake) == [FIRST] * n, name
 
 
 def test_a_lost_kms_token_is_safe_and_a_new_one_is_picked_up(
