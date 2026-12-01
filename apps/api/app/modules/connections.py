@@ -22,6 +22,7 @@ from app.authz import deny_not_found, require_tenant
 from app.connectors import vault
 from app.connectors.base import CredentialInvalid, ProviderError
 from app.connectors.health import evaluate
+from app.connectors.keyring import keyed_hash
 from app.connectors.registry import (
     Transports,
     confluence_for,
@@ -154,6 +155,12 @@ def credential_of(conn: Connection, principal: Principal, row: dict[str, Any]) -
     return secret
 
 
+def _retry_identity(tenant_id: uuid.UUID, token: Secret) -> str:
+    """Tells whether a retried create has the same token. Of the whole token (INPROOM-243), and keyed because
+    the request's hash is stored. `Secret.fingerprint` is for showing to people, never for deciding."""
+    return keyed_hash(token, f"connection:{tenant_id}")
+
+
 def _health(status: str, issues: list[dict[str, Any]], reachable: bool = True) -> dict[str, Any]:
     return {
         "status": {"ACTIVE": "HEALTHY", "DEGRADED": "DEGRADED", "INVALID": "INVALID"}.get(status, status),
@@ -277,7 +284,7 @@ def create_connection(
         "email": payload.email,
     }
     fingerprint = request_fingerprint(
-        "POST", "/v1/connections", identity | {"credential": token.fingerprint()}
+        "POST", "/v1/connections", identity | {"credential": _retry_identity(principal.tenant_id, token)}
     )
     return run_idempotent(principal.tenant_id, idempotency_key, fingerprint, handler)
 
