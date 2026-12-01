@@ -44,11 +44,11 @@ Without `INPROOM_MODELS` no model is called, and tasks return `503 MODEL_NOT_CON
 
 | `model_policy` | Models |
 |---|---|
-| `local_only` | Only `local` models. The question is not embedded by a remote embedder either: retrieval is keyword-only (`degraded: ["semantic"]`) unless the embedder is the built-in one |
+| `local_only` | Only `local` models, and only an embedder that is built in or declared `local` ([vector-index.md](vector-index.md)). With any other, the question is not embedded and retrieval is keyword-only (`degraded: ["semantic"]`) |
 | `cloud_allowed` | All |
 | `tenant_default` (the default) | All. Content goes to whichever models this deployment configures |
 
-`local_only` covers model **tasks**. It does not stop the indexing job: with `INPROOM_EMBEDDING_PROVIDER=openai-compatible`, document text of every project is sent to that embedder, whatever its model policy ([vector-index.md](vector-index.md)).
+`local_only` covers model tasks, indexing and search (INPROOM-238).
 
 A project that was granted a customer key runs only on models it was granted, and on `local` models that need no key ([secrets.md](secrets.md)). Its question is not sent to a remote embedder either.
 

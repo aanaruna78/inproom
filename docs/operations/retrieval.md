@@ -97,6 +97,7 @@ When `degraded` contains `semantic`, `detail` says that only keyword matches wer
 
 | Situation | Behaviour |
 |---|---|
+| `local_only` project and an embedder not declared `local` | The query is never sent. `hybrid` answers by keyword, with `degraded: ["semantic"]` and `degraded_reason: "policy"`. `semantic`, `/search` and a reindex of embeddings give `403 EMBEDDING_POLICY_DENIED`, audited. The index status has `allowed: false` and nothing pending ([vector-index.md](vector-index.md)) |
 | Embedding provider down or rate limited | `hybrid` falls back to keyword only, with `degraded: ["semantic"]` and `model: null`. `semantic` gives `503 EMBEDDING_UNAVAILABLE` with `Retry-After`. Retrieval writes nothing, so retrying is always safe |
 | Query has no searchable terms | `422 QUERY_HAS_NO_TERMS` |
 | No permission or another tenant's project | `404` (denials are audited, as for every project route) |

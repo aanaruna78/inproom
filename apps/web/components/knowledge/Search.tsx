@@ -65,7 +65,7 @@ export function SearchForm({ projectId, state }: { projectId: string; state: Exp
 
 /** Cited, explained results; an explicit verdict when the project holds no supporting evidence. */
 export function SearchResults({ projectId, state, result }: { projectId: string; state: ExplorerState; result: Result }) {
-  const { evidence, items, degraded } = result;
+  const { evidence, items, degraded, degraded_reason } = result;
   return (
     <div data-testid="search-results">
       <p role="status" aria-live="polite" className="hint" data-testid="result-count">
@@ -75,7 +75,10 @@ export function SearchResults({ projectId, state, result }: { projectId: string;
       </p>
       {degraded.includes("semantic") && (
         <p className="alert warning" role="status" data-testid="search-degraded">
-          Semantic search is unavailable right now; these results come from keyword matching only.
+          {degraded_reason === "policy"
+            ? "Semantic search is off for this project: its model policy does not allow the configured embedder."
+            : "Semantic search is unavailable right now;"}{" "}
+          {degraded_reason === "policy" ? "These results come from" : "these results come from"} keyword matching only.
         </p>
       )}
       {evidence.status === "insufficient" && (

@@ -11,7 +11,7 @@ import logging
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Body, Query, Request
 from fastapi.responses import JSONResponse
@@ -20,7 +20,7 @@ from sqlalchemy import Connection, and_, func, select
 
 from app import audit
 from app.api_errors import ApiError, conflict
-from app.auth import CurrentPrincipal
+from app.auth import CurrentPrincipal, Principal
 from app.authz import authorize
 from app.content import feed
 from app.db import tenant_session
@@ -373,7 +373,10 @@ def search(
     from app.content.retrieval import scope, semantic_candidates
 
     with tenant_session(principal.tenant_id) as conn:
-        authorize(conn, principal, request, "project.read", project_id)
+        access = authorize(conn, principal, request, "project.read", project_id)
+        may_embed = _may_embed(conn, principal, access.project)
+    if not may_embed:
+        raise _policy_denied(request, principal, project_id, "knowledge.search")
     try:  # outside any transaction: the provider call can take seconds
         embedder = get_embedder()
         vector = embedder.embed([payload.query], "query")[0]
@@ -457,10 +460,35 @@ class RetrieveResult(BaseModel):
     evidence: Evidence
     model: str | None  # the embedding model of the semantic candidates; None when none were used
     degraded: list[str]  # parts that could not run, e.g. ["semantic"] during an embedding outage
+    degraded_reason: Literal["policy", "unavailable"] | None = (
+        None  # policy: the project forbids the embedder
+    )
     query_terms: list[str]  # how the query was understood: the words and phrases searched for
     excluded_terms: list[str]
     ignored_terms: list[str]  # stop words only: they would match almost everything
     items: list[RetrieveHit]
+
+
+def _may_embed(conn: Connection, principal: Principal, project: Any) -> bool:
+    """Whether the project's model policy lets a query reach the embedder (INPROOM-238)."""
+    from app.content.embeddings import embedder_allowed
+    from app.modules.settings import current_settings
+
+    return embedder_allowed(current_settings(conn, principal.tenant_id, project).settings.model_policy)
+
+
+def _policy_denied(request: Request, principal: Principal, project_id: uuid.UUID, action: str) -> ApiError:
+    detail = "Semantic search is off: the project's model policy does not allow the configured embedder"
+    audit.record_denied(
+        principal,
+        action,
+        "project",
+        str(project_id),
+        trace_id=getattr(request.state, "trace_id", None),
+        reason=detail,
+        project_id=project_id,
+    )
+    return ApiError(403, "EMBEDDING_POLICY_DENIED", "Not allowed by the model policy", detail)
 
 
 def _embedding_unavailable(exc: Exception) -> ApiError:
@@ -542,17 +570,26 @@ def retrieve(
             "Add at least one word or phrase that is not excluded",
         )
     with tenant_session(principal.tenant_id) as conn:
-        authorize(conn, principal, request, "project.read", project_id)
+        access = authorize(conn, principal, request, "project.read", project_id)
+        may_embed = payload.mode == "keyword" or _may_embed(conn, principal, access.project)
+    if payload.mode == "semantic" and not may_embed:
+        raise _policy_denied(request, principal, project_id, "knowledge.retrieve")
     config = get_settings()
-    embedder, vector, degraded = None, None, []
-    if payload.mode != "keyword":
+    embedder, vector, degraded, degraded_reason = None, None, [], None
+    if not may_embed:
+        degraded, degraded_reason = ["semantic"], "policy"
+    elif payload.mode != "keyword":
         try:  # outside any transaction: the provider call can take seconds
             embedder = get_embedder()
             vector = embedder.embed([" ".join(parsed.units)], "query")[0]
         except (RateLimited, EmbeddingUnavailable, EmbeddingRejected) as exc:
             if payload.mode == "semantic":
                 raise _embedding_unavailable(exc) from exc
-            embedder, degraded = None, ["semantic"]  # hybrid: keyword candidates still answer
+            embedder, degraded, degraded_reason = (
+                None,
+                ["semantic"],
+                "unavailable",
+            )  # hybrid: keyword candidates still answer
     limit = max(config.retrieval_candidates, payload.top_k)
     cutoffs = [payload.changed_after] if payload.changed_after else []
     if payload.max_age_days:
@@ -667,6 +704,7 @@ def retrieve(
         evidence=Evidence(**verdict, supported=returned),
         model=embedder.model if embedder is not None else None,
         degraded=degraded,
+        degraded_reason=degraded_reason,
         query_terms=parsed.units,
         excluded_terms=parsed.excluded,
         ignored_terms=parsed.ignored,
@@ -692,6 +730,7 @@ class IndexStatus(BaseModel):
     embedded: int  # ... with a vector for the active model
     failed: int  # ... the provider rejected for the active model (see /index/failures)
     pending: int  # ... still to embed (the embed job is queued or running)
+    allowed: bool  # by the project's model policy; when false nothing is embedded, and nothing is pending
     derivatives: dict[str, int]  # chunks@1 derivatives of current revisions by status
     models: list[ModelVectors]  # every model with vectors here: more than one while a model switch runs
 
@@ -724,7 +763,8 @@ def index_status(request: Request, principal: CurrentPrincipal, project_id: uuid
 
     embedder = get_embedder()
     with tenant_session(principal.tenant_id) as conn:
-        authorize(conn, principal, request, "project.read", project_id)
+        access = authorize(conn, principal, request, "project.read", project_id)
+        may_embed = _may_embed(conn, principal, access.project)
         shas = _visible_chunks(conn, project_id)
         total = conn.execute(select(func.count()).select_from(shas)).scalar_one()
         by_model = {
@@ -761,7 +801,8 @@ def index_status(request: Request, principal: CurrentPrincipal, project_id: uuid
         chunks=total,
         embedded=embedded,
         failed=failed,
-        pending=max(0, total - embedded - failed),
+        pending=max(0, total - embedded - failed) if may_embed else 0,
+        allowed=may_embed,
         derivatives=derived,
         models=[ModelVectors(model=m, vectors=n) for m, n in sorted(by_model.items())],
     )
@@ -855,6 +896,8 @@ def reindex(
         access = authorize(conn, principal, request, "project.source.manage", project_id)
         if access.project["status"] == "ARCHIVED":
             raise conflict("PROJECT_ARCHIVED", "Archived projects are read-only; restore the project first")
+        if payload.scope == "embeddings" and not _may_embed(conn, principal, access.project):
+            raise _policy_denied(request, principal, project_id, "knowledge.reindex")
         cleared = conn.execute(delete(f).where(f.c.project_id == project_id, f.c.model == model)).rowcount
         invalidated = 0
         if payload.scope == "chunks":

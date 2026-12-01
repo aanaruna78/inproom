@@ -2585,6 +2585,8 @@ export interface components {
         };
         /** IndexStatus */
         IndexStatus: {
+            /** Allowed */
+            allowed: boolean;
             /** Chunks */
             chunks: number;
             /** Derivatives */
@@ -4055,6 +4057,8 @@ export interface components {
         RetrieveResult: {
             /** Degraded */
             degraded: string[];
+            /** Degraded Reason */
+            degraded_reason?: ("policy" | "unavailable") | null;
             evidence: components["schemas"]["Evidence"];
             /** Excluded Terms */
             excluded_terms: string[];

@@ -2297,6 +2297,10 @@
       },
       "IndexStatus": {
         "properties": {
+          "allowed": {
+            "title": "Allowed",
+            "type": "boolean"
+          },
           "chunks": {
             "title": "Chunks",
             "type": "integer"
@@ -2359,6 +2363,7 @@
           "embedded",
           "failed",
           "pending",
+          "allowed",
           "derivatives",
           "models"
         ],
@@ -6176,6 +6181,21 @@
             },
             "title": "Degraded",
             "type": "array"
+          },
+          "degraded_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "policy",
+                  "unavailable"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Degraded Reason"
           },
           "evidence": {
             "$ref": "#/components/schemas/Evidence"

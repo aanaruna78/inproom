@@ -137,7 +137,7 @@ def test_another_project_of_the_tenant_is_unchanged(env, remote):
 
 
 @pytest.mark.parametrize("split", [False, True])
-def test_a_change_during_the_job_stops_the_next_call(env, remote, split):
+def test_a_change_during_the_job_stops_the_next_call(env, remote, monkeypatch, split):
     """Also while a rejected batch is sent again one input at a time."""
     documents(env)
     drain_derive(env)
@@ -148,6 +148,7 @@ def test_a_change_during_the_job_stops_the_next_call(env, remote, split):
         if split:
             raise EmbeddingRejected("no")
 
+    monkeypatch.setattr(embed_job, "JOB_LIMIT", 2)  # work is left over, and still not requeued
     remote.on_call = change
     remote.batch_size = 3 if split else 1
     result = embed_job.run(env.tenant, env.pid, remote)
@@ -168,3 +169,75 @@ def drain_derive(e):
         embed_job.allowed = real
     with tenant_session(e.tenant) as conn:
         assert conn.execute(text("SELECT count(*) FROM knowledge_chunks")).scalar() == 3
+
+
+# ---------------------------------------------------------------- T2: queries and status
+
+
+def test_a_local_only_projects_queries_never_reach_a_cloud_embedder(env, remote):
+    policy(env, "local_only")
+    documents(env)
+    drain(env)
+    base = f"/v1/projects/{env.pid}/knowledge"
+
+    def post(path, **body):
+        return env.client.post(f"{base}/{path}", json=body, headers=env.h())
+
+    hybrid = post("retrieve", query="quicksilver heron").json()
+    assert (hybrid["degraded"], hybrid["degraded_reason"], hybrid["model"]) == (["semantic"], "policy", None)
+    assert len(hybrid["items"]) == 3  # keyword still answers
+    keyword = post("retrieve", query="quicksilver heron", mode="keyword").json()
+    assert keyword["degraded"] == [] and keyword["degraded_reason"] is None and len(keyword["items"]) == 3
+    denied = [
+        post("retrieve", query="quicksilver heron", mode="semantic"),
+        post("search", query="quicksilver heron"),
+        post("reindex", scope="embeddings", reason="try"),
+    ]
+    assert [(r.status_code, r.json()["code"]) for r in denied] == [(403, "EMBEDDING_POLICY_DENIED")] * 3
+    assert "policy" in denied[0].json()["detail"]
+    audited = "SELECT count(*) FROM audit_events WHERE tenant_id=:t AND outcome='DENIED' AND action LIKE :a"
+    assert env.q(audited, a="knowledge.%") == 3
+    status = env.client.get(f"{base}/index", headers=env.h()).json()
+    assert (status["allowed"], status["pending"], status["chunks"], status["embedded"]) == (False, 0, 3, 0)
+    assert remote.sent == []
+    # the same calls once the policy allows it
+    policy(env, "cloud_allowed")
+    drain(env)
+    remote.sent.clear()
+    allowed = post("retrieve", query="quicksilver heron").json()
+    assert allowed["degraded"] == [] and allowed["degraded_reason"] is None
+    assert post("search", query="quicksilver heron").status_code == 200
+    assert post("retrieve", query="quicksilver heron", mode="semantic").status_code == 200
+    assert len(remote.sent) == 3
+    assert env.client.get(f"{base}/index", headers=env.h()).json()["allowed"] is True
+    assert post("reindex", scope="embeddings", reason="again").status_code == 202
+
+
+def test_an_on_site_embedder_answers_a_local_only_projects_queries(env, remote, configure):
+    configure(embedding_location="local", embedding_local_allowed_hosts="http://embed.local:1")
+    policy(env, "local_only")
+    documents(env)
+    drain(env)
+    remote.sent.clear()
+    url = f"/v1/projects/{env.pid}/knowledge/retrieve"
+    r = env.client.post(url, json={"query": "quicksilver"}, headers=env.h()).json()
+    assert r["degraded"] == [] and remote.sent == ["quicksilver"]
+
+
+@pytest.mark.parametrize("location", ["cloud", "local"])
+def test_answers_follow_the_same_rule(env, remote, configure, monkeypatch, location):
+    from tests import test_model_api_integration as api
+    from tests.fakes.models import FakeOpenAI
+
+    configure(embedding_location=location, embedding_local_allowed_hosts="http://embed.local:1")
+    fake = FakeOpenAI()
+    api.configure(monkeypatch, fake, locations=("local",))
+    policy(env, "local_only")
+    documents(env)
+    drain(env)
+    remote.sent.clear()
+    fake.script[:] = [api.answer(1)]
+    body = api.ask(env).json()
+    fake.close()
+    assert body["status"] == "answered", body
+    assert (len(remote.sent), body["degraded"]) == ((0, ["semantic"]) if location == "cloud" else (1, []))
