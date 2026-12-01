@@ -223,6 +223,7 @@ def _record(
         "task": task.name,
         "outcome": outcome,
         "attempts": [f"{a.ref.name}:{a.outcome}" for a in attempts],
+        "keys": [f"{k[0]}:{k[1]}" if k else None for k in map(broker.key_of, attempts)],  # id and version
         "input_tokens": usage.input_tokens if usage else None,
         "output_tokens": usage.output_tokens if usage else None,
         "ms": sum(a.latency_ms for a in attempts),

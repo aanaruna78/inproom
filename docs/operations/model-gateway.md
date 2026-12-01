@@ -9,7 +9,7 @@ Without `INPROOM_MODELS` no model is called, and tasks return `503 MODEL_NOT_CON
 | Setting | Meaning |
 |---|---|
 | `INPROOM_MODELS` | A JSON list of models, in **fallback order** |
-| `INPROOM_MODEL_KEY_*` | API keys. A model names its key in `api_key_env`; a key is never written in the list |
+| `INPROOM_MODEL_KEY_*` | The deployment's API keys. A model names its key in `api_key_env`; a key is never written in the list. Leave `api_key_env` out for a model that only customer keys use: a named key that is not set makes the whole list invalid. Customer keys: [secrets.md](secrets.md) |
 | `INPROOM_MODEL_ALLOWED_HOSTS` | Where `cloud` models may be. Default: `api.openai.com,api.anthropic.com` |
 | `INPROOM_MODEL_LOCAL_ALLOWED_HOSTS` | Where `local` models may be, for example `http://localhost:11434`. Default: empty |
 
@@ -50,6 +50,8 @@ Without `INPROOM_MODELS` no model is called, and tasks return `503 MODEL_NOT_CON
 
 `local_only` covers model **tasks**. It does not stop the indexing job: with `INPROOM_EMBEDDING_PROVIDER=openai-compatible`, document text of every project is sent to that embedder, whatever its model policy ([vector-index.md](vector-index.md)).
 
+A project that was granted a customer key runs only on models it was granted, and on `local` models that need no key ([secrets.md](secrets.md)). Its question is not sent to a remote embedder either.
+
 ## Time, fallback and retries
 
 - One deadline covers all attempts (60 s for `knowledge.answer@1`). A first model gets at most 60% of it when a fallback remains.
@@ -72,6 +74,9 @@ Without `INPROOM_MODELS` no model is called, and tasks return `503 MODEL_NOT_CON
 | `MODEL_CREDENTIAL_INVALID` | 503 | Replace the key and restart |
 | `MODEL_RATE_LIMITED`, `MODEL_OVERLOADED`, `MODEL_UNAVAILABLE` | 503 | Retry after `Retry-After` |
 | `MODEL_TIMEOUT` | 504 | Retry; if frequent, use a faster model |
+| `MODEL_KEY_UNAVAILABLE` | 503 | The project's own key is revoked or not granted for this model ([secrets.md](secrets.md)). Never falls back |
+| `SECRET_STORE_UNAVAILABLE` | 503 | The KMS cannot be used now. Retry; never falls back |
+| `SECRET_INTEGRITY` | 500 | The project's key does not decrypt. Store it again |
 | `MODEL_EVIDENCE_CHANGED` | 409 | Ask again with a new key |
 | `IDEMPOTENCY_IN_PROGRESS` | 409 | Still running. After a crash the key is free again in 2 minutes |
 
@@ -84,7 +89,7 @@ Without `INPROOM_MODELS` no model is called, and tasks return `503 MODEL_NOT_CON
 
 ## Telemetry
 
-One log line per run, without text: `model task project=… {"call_id", "task", "outcome", "attempts": ["main:MODEL_OVERLOADED", "onsite:SUCCEEDED"], "input_tokens", "output_tokens", "ms"}`. Find a run by the `call_id` of the response, or by `trace_id` in the ledger.
+One log line per run, without text: `model task project=… {"call_id", "task", "outcome", "attempts": ["main:MODEL_OVERLOADED", "onsite:SUCCEEDED"], "keys": [null, null], "input_tokens", "output_tokens", "ms"}`. Find a run by the `call_id` of the response, or by `trace_id` in the ledger.
 
 ## Check against real providers
 

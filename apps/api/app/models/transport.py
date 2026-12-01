@@ -7,6 +7,7 @@ quote the prompt or the credential.
 """
 
 import json
+import logging
 import queue
 import threading
 import time
@@ -16,6 +17,10 @@ from typing import Any
 import httpx
 
 from app.models.contract import ModelError, ModelRequestRejected, ModelTimeout, ModelUnavailable
+
+# At DEBUG these libraries log response headers, in which a provider may repeat the credential (INPROOM-242).
+for _name in ("httpcore", "httpx"):
+    logging.getLogger(_name).setLevel(logging.WARNING)
 
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 

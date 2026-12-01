@@ -97,6 +97,7 @@ def _failed(reply: Reply, spend_capped: bool, too_long: bool) -> ModelError:
     return ModelRequestRejected(f"The model provider rejected the request (HTTP {s})")
 
 
+REDACTED = "[REDACTED:MODEL_KEY]"
 ANTHROPIC_VERSION = "2026-10-21"
 
 
@@ -126,16 +127,34 @@ class _Http:
     def redact(self, request: Request) -> tuple[Request, int]:
         """The request without this adapter's own key, and how often it was found. The content is JSON inside
         a message, so the key may appear escaped."""
-        if not self._key:
-            return request, 0
-        forms, found, messages = {self._key, json.dumps(self._key)[1:-1]}, 0, []
+        found, messages = 0, []
         for m in request.messages:
-            text = m.text
-            for form in forms:
-                found += text.count(form)
-                text = text.replace(form, "[REDACTED:MODEL_KEY]")
-            messages.append(replace(m, text=text))
+            found += sum(m.text.count(form) for form in self._forms())
+            messages.append(replace(m, text=self._without_key(m.text)))
         return replace(request, messages=tuple(messages)), found
+
+    def _forms(self) -> set[str]:
+        return {self._key, json.dumps(self._key)[1:-1]} if self._key else set()
+
+    def _without_key(self, value: Any) -> Any:
+        if isinstance(value, str):
+            for form in self._forms():
+                value = value.replace(form, REDACTED)
+            return value
+        if isinstance(value, list):
+            return [self._without_key(v) for v in value]
+        if isinstance(value, dict):
+            return {k: self._without_key(v) for k, v in value.items()}
+        return value
+
+    def _post(self, path: str, body: dict[str, Any], timeout: float) -> Reply:
+        """The provider knows the key, and so does any proxy in front of it. If a reply repeats it, it is
+        removed here, before anything is parsed, cut, returned or kept (INPROOM-242)."""
+        reply = self._http.post(path, body, timeout)
+        if not self._key:
+            return reply
+        headers = httpx.Headers([(k, self._without_key(v)) for k, v in reply.headers.multi_items()])
+        return Reply(reply.status, headers, self._without_key(reply.body))
 
 
 class OpenAICompatible(_Http):
@@ -162,7 +181,7 @@ class OpenAICompatible(_Http):
             body["response_format"] = {"type": "json_schema", "json_schema": schema}
         elif request.output and self.ref.capabilities.structured_output == "json":
             body["response_format"] = {"type": "json_object"}
-        reply = self._http.post("/chat/completions", body, timeout)
+        reply = self._post("/chat/completions", body, timeout)
         data = _dict(reply.body)
         if reply.status != 200:
             code = _dict(data.get("error")).get("code")
@@ -215,7 +234,7 @@ class Anthropic(_Http):
         if request.output and self.ref.capabilities.structured_output == "schema":
             schema = portable_schema(request.output.schema)
             body["output_config"] = {"format": {"type": "json_schema", "schema": schema}}
-        reply = self._http.post("/messages", body, timeout)
+        reply = self._post("/messages", body, timeout)
         data = _dict(reply.body)
         if reply.status != 200:
             error = _dict(data.get("error"))
