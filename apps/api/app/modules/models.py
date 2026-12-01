@@ -12,6 +12,7 @@ import json
 import logging
 import uuid
 from datetime import datetime
+from functools import partial
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Body, Header, Query, Request
@@ -33,10 +34,17 @@ from app.idempotency import (
     validate_key,
 )
 from app.models import gateway, tasks
-from app.models.contract import Attempt, ModelError, ModelNotConfigured, ModelPolicyDenied
+from app.models.contract import (
+    Attempt,
+    ModelError,
+    ModelKeyUnavailable,
+    ModelNotConfigured,
+    ModelPolicyDenied,
+)
 from app.models.contract import Request as ModelRequest
 from app.models.registry import get_models
 from app.modules.knowledge import Citation, Evidence, RetrieveRequest, retrieve
+from app.modules.model_broker import Broker, KeyUse, key_use, load_grants
 from app.modules.settings import current_settings
 
 router = APIRouter(tags=["models"])
@@ -109,6 +117,7 @@ class ModelInfo(BaseModel):
     context_tokens: int
     max_output_tokens: int
     allowed: bool  # by this project's model policy
+    key: KeyUse  # which key this project's calls to it use; `unavailable`: it cannot run
 
 
 class ModelList(BaseModel):
@@ -140,6 +149,8 @@ class CallInfo(BaseModel):
     output_sha256: str | None
     citations: list[Citation]  # without items that are no longer visible
     citations_withheld: int
+    key_id: uuid.UUID | None  # the customer key that was used, if any
+    key_version: int | None
     actor: str
     trace_id: str | None
     created_at: datetime
@@ -203,6 +214,7 @@ def _record(
     attempts: list[Attempt] | tuple[Attempt, ...],
     citations: list[dict[str, Any]],
     outcome: str,
+    broker: Broker,
 ) -> None:
     """One row per attempt, in a transaction of its own: kept even when the run fails afterwards."""
     usage = attempts[-1].completion.usage if attempts and attempts[-1].completion else None
@@ -223,6 +235,7 @@ def _record(
     for a in attempts:
         done = a.completion
         usage = done.usage if done else None
+        key = broker.key_of(a)
         rows.append(
             {
                 "tenant_id": principal.tenant_id,
@@ -247,6 +260,8 @@ def _record(
                 "input_sha256": input_sha,
                 "output_sha256": _sha(done.text) if done and done.finish == "stop" else None,
                 "citations": citations if a.outcome == "SUCCEEDED" else [],
+                "key_id": key[0] if key else None,
+                "key_version": key[1] if key else None,
                 "actor": principal.user_id,
                 "trace_id": getattr(request.state, "trace_id", None),
             }
@@ -324,17 +339,22 @@ def _answer(
     policy: str,
 ) -> dict[str, Any]:
     call_id = uuid.uuid4()
+    trace_id = getattr(request.state, "trace_id", None)
+    broker = Broker(partial(tenant_session, principal.tenant_id), principal.tenant_id, project_id, trace_id)
     try:
         models = get_models()
         if not models:
             raise ModelNotConfigured("No model is configured for this deployment")
         if not any(gateway.allowed(policy, m.ref) for m in models):
             raise ModelPolicyDenied("The project's model policy allows none of the configured models")
+        mine = broker.adapters(models, policy)
     except ModelError as exc:
         raise _denied(request, principal, project_id, exc, call_id) from None
     question, _ = tasks.scrub(payload.question)  # the embedding provider does not get secrets either
-    # local_only also covers the embedding of the question: a remote embedder is a model too
-    local = policy != "local_only" or get_settings().embedding_provider == "local"
+    # A remote embedder is a model too, on the deployment's account: neither local_only nor a project with its
+    # own key sends it the question.
+    restricted = policy == "local_only" or broker.customer
+    local = not restricted or get_settings().embedding_provider == "local"
     found = retrieve(
         request,
         principal,
@@ -370,7 +390,7 @@ def _answer(
         )
         try:
             result = gateway.run(
-                models,
+                mine,
                 policy,
                 sent,
                 tasks.AnswerOutput,
@@ -378,12 +398,23 @@ def _answer(
                 check=tasks.answer_check(len(given)),
             )
         except ModelError as exc:
-            _record(request, principal, project_id, call_id, task, sent, exc.attempts, [], exc.code)
+            _record(request, principal, project_id, call_id, task, sent, exc.attempts, [], exc.code, broker)
             raise _denied(request, principal, project_id, exc, call_id) from None
         used = [found.items[n - 1] for n in sorted(set(result.output.citations))]
+        if broker.redacted:
+            redactions["MODEL_KEY"] = broker.redacted
         cited = [h.citation.model_dump(mode="json") for h in used]
         _record(
-            request, principal, project_id, call_id, task, sent, result.attempts, cited, result.output.status
+            request,
+            principal,
+            project_id,
+            call_id,
+            task,
+            sent,
+            result.attempts,
+            cited,
+            result.output.status,
+            broker,
         )
         body |= {
             "status": result.output.status,
@@ -406,14 +437,14 @@ def _answer(
             ],
         }
     else:
-        _record(request, principal, project_id, call_id, task, None, (), [], body["status"])
+        _record(request, principal, project_id, call_id, task, None, (), [], body["status"], broker)
     return TaskResult(**body).model_dump(mode="json")
 
 
 def _denied(
     request: Request, principal: Principal, project_id: uuid.UUID, exc: ModelError, call_id: uuid.UUID
 ) -> ApiError:
-    if isinstance(exc, ModelPolicyDenied):
+    if isinstance(exc, ModelPolicyDenied | ModelKeyUnavailable):
         audit.record_denied(
             principal,
             "model.task.run",
@@ -436,8 +467,9 @@ def list_models(request: Request, principal: CurrentPrincipal, project_id: uuid.
     with tenant_session(principal.tenant_id) as conn:
         access = authorize(conn, principal, request, "project.read", project_id)
         policy = current_settings(conn, principal.tenant_id, access.project).settings.model_policy
+        grants = load_grants(conn, project_id)
     try:
-        refs = [m.ref for m in get_models()]
+        models = get_models()
     except ModelError as exc:
         raise _api_error(exc) from None
     return ModelList(
@@ -463,8 +495,10 @@ def list_models(request: Request, principal: CurrentPrincipal, project_id: uuid.
                 context_tokens=r.capabilities.context_tokens,
                 max_output_tokens=r.capabilities.max_output_tokens,
                 allowed=gateway.allowed(policy, r),
+                key=key_use(m, grants),
             )
-            for r in refs
+            for m in models
+            for r in [m.ref]
         ],
     )
 

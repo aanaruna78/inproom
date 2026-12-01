@@ -131,6 +131,22 @@ class ModelCredentialInvalid(ModelError):
     code, status = "MODEL_CREDENTIAL_INVALID", 503
 
 
+class ModelKeyUnavailable(ModelError):
+    """The project's own key is revoked, or not granted for this model. Never falls back (INPROOM-241)."""
+
+    code, status = "MODEL_KEY_UNAVAILABLE", 503
+
+
+class ModelSecretUnavailable(ModelError):
+    """The KMS cannot be used now. Not the provider's fault, so it never falls back."""
+
+    code, status, retryable = "SECRET_STORE_UNAVAILABLE", 503, True
+
+
+class ModelSecretUnreadable(ModelError):
+    code, status = "SECRET_INTEGRITY", 500
+
+
 class ModelRateLimited(ModelError):
     code, status, retryable = "MODEL_RATE_LIMITED", 503, True
 

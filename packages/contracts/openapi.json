@@ -461,6 +461,29 @@
             ],
             "title": "Input Tokens"
           },
+          "key_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Id"
+          },
+          "key_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Version"
+          },
           "latency_ms": {
             "title": "Latency Ms",
             "type": "integer"
@@ -579,6 +602,8 @@
           "output_sha256",
           "citations",
           "citations_withheld",
+          "key_id",
+          "key_version",
           "actor",
           "trace_id",
           "created_at"
@@ -3670,6 +3695,16 @@
             "title": "Context Tokens",
             "type": "integer"
           },
+          "key": {
+            "enum": [
+              "customer",
+              "deployment",
+              "none",
+              "unavailable"
+            ],
+            "title": "Key",
+            "type": "string"
+          },
           "location": {
             "enum": [
               "cloud",
@@ -3703,7 +3738,8 @@
           "structured_output",
           "context_tokens",
           "max_output_tokens",
-          "allowed"
+          "allowed",
+          "key"
         ],
         "title": "ModelInfo",
         "type": "object"

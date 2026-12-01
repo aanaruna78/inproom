@@ -1908,6 +1908,10 @@ export interface components {
             input_sha256: string;
             /** Input Tokens */
             input_tokens: number | null;
+            /** Key Id */
+            key_id: string | null;
+            /** Key Version */
+            key_version: number | null;
             /** Latency Ms */
             latency_ms: number;
             /** Location */
@@ -3095,6 +3099,11 @@ export interface components {
             allowed: boolean;
             /** Context Tokens */
             context_tokens: number;
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "customer" | "deployment" | "none" | "unavailable";
             /**
              * Location
              * @enum {string}

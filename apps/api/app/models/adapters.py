@@ -3,7 +3,9 @@ into a Completion or a ModelError. Raw HTTP, by decision (INPROOM-37): each adap
 API version it speaks.
 """
 
-from typing import Any
+import json
+from dataclasses import replace
+from typing import Any, Self
 
 import httpx
 
@@ -104,14 +106,42 @@ def auth_headers(adapter: str, key: str | None) -> dict[str, str]:
     return {"Authorization": f"Bearer {key}"} if key else {}
 
 
-class OpenAICompatible:
-    """Chat completions: OpenAI, vLLM, Ollama and others."""
+class _Http:
+    adapter: str
 
     def __init__(
         self, ref: ModelRef, base_url: str, key: str | None, transport: httpx.BaseTransport | None = None
     ):
-        self.ref = ref
-        self._http = Transport(base_url, auth_headers("openai-compatible", key), transport)
+        self.ref, self.base_url, self._key, self._transport = ref, base_url, key, transport
+        self._http = Transport(base_url, auth_headers(self.adapter, key), transport)
+
+    @property
+    def keyed(self) -> bool:
+        return bool(self._key)
+
+    def with_key(self, key: str) -> Self:
+        """The same model with another key, for one attempt (the credential broker, INPROOM-241)."""
+        return type(self)(self.ref, self.base_url, key, self._transport)
+
+    def redact(self, request: Request) -> tuple[Request, int]:
+        """The request without this adapter's own key, and how often it was found. The content is JSON inside
+        a message, so the key may appear escaped."""
+        if not self._key:
+            return request, 0
+        forms, found, messages = {self._key, json.dumps(self._key)[1:-1]}, 0, []
+        for m in request.messages:
+            text = m.text
+            for form in forms:
+                found += text.count(form)
+                text = text.replace(form, "[REDACTED:MODEL_KEY]")
+            messages.append(replace(m, text=text))
+        return replace(request, messages=tuple(messages)), found
+
+
+class OpenAICompatible(_Http):
+    """Chat completions: OpenAI, vLLM, Ollama and others."""
+
+    adapter = "openai-compatible"
 
     def complete(self, request: Request, timeout: float) -> Completion:
         body: dict[str, Any] = {
@@ -166,16 +196,12 @@ class OpenAICompatible:
         )
 
 
-class Anthropic:
+class Anthropic(_Http):
     """The Messages API. Provider-side refusal fallbacks are not requested: a refusal is final here."""
 
     VERSION = ANTHROPIC_VERSION
 
-    def __init__(
-        self, ref: ModelRef, base_url: str, key: str | None, transport: httpx.BaseTransport | None = None
-    ):
-        self.ref = ref
-        self._http = Transport(base_url, auth_headers("anthropic", key), transport)
+    adapter = "anthropic"
 
     def complete(self, request: Request, timeout: float) -> Completion:
         system = "\n\n".join(m.text for m in request.messages if m.role == "system")

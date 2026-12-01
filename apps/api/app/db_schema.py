@@ -1160,6 +1160,12 @@ model_calls = Table(
     Column("actor", Text, nullable=False),
     Column("trace_id", Text),
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("key_id", UUID(as_uuid=True)),  # the customer key used, if any (INPROOM-241)
+    Column("key_version", Integer),
+    CheckConstraint("(key_id IS NULL) = (key_version IS NULL)", name="ck_model_calls_key"),
+    ForeignKeyConstraint(
+        ["tenant_id", "key_id"], ["model_keys.tenant_id", "model_keys.id"], name="fk_model_calls_key"
+    ),
     UniqueConstraint("call_id", "attempt", name="uq_model_calls_attempt"),
     ForeignKeyConstraint(
         ["tenant_id", "project_id"], ["projects.tenant_id", "projects.id"], name="fk_model_calls_project"
