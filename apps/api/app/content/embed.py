@@ -155,13 +155,13 @@ class _PolicyStop(Exception):  # noqa: N818 - a control-flow signal
 
 def allowed(tenant: uuid.UUID, project_id: uuid.UUID) -> bool:
     """Read now: the project's policy may change while a job runs (INPROOM-238)."""
-    from app.modules.settings import current_settings  # noqa: PLC0415 (import cycle)
+    from app.modules.model_policy import effective  # noqa: PLC0415 (import cycle)
 
     with tenant_session(tenant) as conn:
         project = conn.execute(select(projects).where(projects.c.id == project_id)).mappings().first()
         if project is None:
             return False
-        return embedder_allowed(current_settings(conn, tenant, dict(project)).settings.model_policy)
+        return embedder_allowed(effective(conn, tenant, project))
 
 
 def _check_policy(tenant: uuid.UUID, project_id: uuid.UUID) -> None:

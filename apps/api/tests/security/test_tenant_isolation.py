@@ -161,6 +161,8 @@ ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/v1/model-keys/{key_id}/revoke"): "connection_scoped",
     ("PUT", "/v1/model-keys/{key_id}/grants/{project_id}"): "connection_scoped",
     ("DELETE", "/v1/model-keys/{key_id}/grants/{project_id}"): "connection_scoped",
+    ("GET", "/v1/tenant/model-defaults"): "tenant_collection",  # INPROOM-250
+    ("PUT", "/v1/tenant/model-defaults"): "tenant_collection",
     # INPROOM-146
     ("GET", "/v1/connections/attention"): "tenant_collection",
     ("GET", "/v1/connections/{connection_id}/sources"): "connection_scoped",
@@ -385,6 +387,9 @@ def _request(client, method, path_template, tenant_ids: Tenant, headers):
     kwargs: dict = {"headers": dict(headers)}
     if path_template == "/v1/connections" and method == "POST":
         kwargs["json"] = {"display_name": f"x-{uuid.uuid4().hex[:6]}", "token": VALID_TOKEN}
+    elif method == "PUT" and path_template == "/v1/tenant/model-defaults":
+        kwargs["json"] = {"policy": "cloud_allowed"}
+        kwargs["headers"]["If-Match"] = '"0"'
     elif path_template == "/v1/model-keys" and method == "POST":
         kwargs["json"] = KEY_BODY | {"name": f"x-{uuid.uuid4().hex[:6]}"}
         kwargs["headers"]["Idempotency-Key"] = uuid.uuid4().hex

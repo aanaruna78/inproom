@@ -253,6 +253,8 @@ SEED_SQL = [
     "created_by) VALUES (:y, :t, 'seed', 'anthropic', 'https://x', 'https://x', 'REVOKED', false, 'x', 's')",
     "INSERT INTO model_key_grants (tenant_id, project_id, model_name, key_id, granted_by) "
     "VALUES (:t, :p, 'main', :y, 'seed')",
+    "INSERT INTO tenant_model_defaults (tenant_id, policy, version, updated_by) "
+    "VALUES (:t, 'cloud_allowed', 1, 'seed')",
 ]
 
 

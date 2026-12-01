@@ -60,6 +60,7 @@ class Settings(BaseSettings):
     # text goes only to a local one, which must be on its own allowlist.
     embedding_location: str = "cloud"
     embedding_local_allowed_hosts: str = ""
+    embedding_region: str | None = None  # the operator's label; projects with regions need one (INPROOM-250)
     embedding_batch_size: int = 64
     embedding_timeout_seconds: float = 30.0
     embedding_input_type: bool = False  # send input_type document/query (Voyage AI); off for strict APIs

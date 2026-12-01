@@ -27,6 +27,7 @@ from app.auth import CurrentPrincipal, Principal
 from app.authz import authorize, require_tenant
 from app.db import tenant_session
 from app.db_schema import outbox_events, project_settings_versions, projects
+from app.models.policy import REGION
 from app.pagination import MAX_LIMIT, Page
 
 router = APIRouter(tags=["settings"])
@@ -104,15 +105,28 @@ class Production(BaseModel):
         return sorted(set(v))
 
 
+Regions = Annotated[list[Annotated[str, Field(pattern=REGION)]], Field(max_length=20)]
+
+
 class ProjectSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
     schema_version: Literal[2] = SCHEMA_VERSION
     process_package: str = Field(default="sdlc@1", pattern=r"^[a-z][a-z0-9-]*@\d+$")
     write_mode: Literal["read_only", "draft_only", "approved_writes"] = "read_only"
     model_policy: Literal["tenant_default", "local_only", "cloud_allowed"] = "tenant_default"
+    model_regions: Regions | None = Field(
+        default=None,
+        description="Where models may process this project's data. null: the tenant's default; "
+        "empty: no restriction. A model or embedder without a region label is refused once regions are set",
+    )
     approvals: Approvals = Field(default_factory=Approvals)
     sources: Sources = Field(default_factory=Sources)
     production: Production = Field(default_factory=Production)
+
+    @field_validator("model_regions")
+    @classmethod
+    def _canonical_regions(cls, v: list[str] | None) -> list[str] | None:
+        return None if v is None else sorted(set(v))
 
 
 class SettingsUpdate(BaseModel):
@@ -375,6 +389,9 @@ def put_settings(
                 target_id=str(project_id),
             )
         new = stamp_production(current.settings, payload.settings, principal)
+        if "model_regions" not in payload.settings.model_fields_set:
+            # a client that does not know the setting must not lift the restriction (INPROOM-250)
+            new = new.model_copy(update={"model_regions": current.settings.model_regions})
         if content_hash(new) == content_hash(current.settings):
             response.headers["ETag"] = etag(current.version)
             return current  # identical content: no new version, audit or event
@@ -401,12 +418,11 @@ def put_settings(
             .where(projects.c.tenant_id == principal.tenant_id, projects.c.id == project_id)
             .values(settings_version=version)
         )
-        # INPROOM-238: what the old policy kept from the embedder is embedded now, without anyone asking
-        from app.content.embed import queue_embed
-        from app.content.embeddings import embedder_allowed
+        from app.modules.model_policy import combine, defaults, embed_what_is_allowed_now
 
-        if embedder_allowed(new.model_policy) and not embedder_allowed(current.settings.model_policy):
-            queue_embed(conn, principal.tenant_id, project_id, "manual")
+        tenant_default = defaults(conn, principal.tenant_id)
+        old_rule, new_rule = combine(current.settings, tenant_default), combine(new, tenant_default)
+        embed_what_is_allowed_now(conn, principal.tenant_id, project_id, old_rule, new_rule)
         # INPROOM-186: the cap or the allowed kinds may withhold or restore whole sources
         feed.append_setting_delta(
             conn, principal.tenant_id, project_id, withheld_before, feed.setting_withheld(conn, project_id)

@@ -78,6 +78,7 @@ TENANT_SCOPED_TABLES = (
     "model_calls",
     "model_keys",
     "model_key_grants",
+    "tenant_model_defaults",
 )
 
 # Project roles allowed in project_members (mirrors app.authz.policy.PROJECT_ROLES; checked by a unit test).
@@ -1160,6 +1161,7 @@ model_calls = Table(
     Column("actor", Text, nullable=False),
     Column("trace_id", Text),
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("region", Text),  # the model's label at the time (INPROOM-250)
     Column("key_id", UUID(as_uuid=True)),  # the customer key used, if any (INPROOM-241)
     Column("key_version", Integer),
     CheckConstraint("(key_id IS NULL) = (key_version IS NULL)", name="ck_model_calls_key"),
@@ -1296,4 +1298,18 @@ model_key_grants = Table(
         ["tenant_id", "key_id"], ["model_keys.tenant_id", "model_keys.id"], name="fk_model_key_grants_key"
     ),
     Index("ix_model_key_grants_key", "key_id"),
+)
+
+# ---------------------------------------------------------------- tenant model defaults (INPROOM-250)
+
+tenant_model_defaults = Table(
+    "tenant_model_defaults",
+    metadata,
+    Column("tenant_id", UUID(as_uuid=True), ForeignKey("tenants.id"), primary_key=True),
+    Column("policy", Text, nullable=False),
+    Column("regions", ARRAY(Text), nullable=False, server_default=text("'{}'::text[]")),
+    Column("version", Integer, nullable=False),
+    Column("updated_by", Text, nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    CheckConstraint("policy IN ('cloud_allowed','local_only')", name="ck_tenant_model_defaults_policy"),
 )

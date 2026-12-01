@@ -43,9 +43,11 @@ from app.models.contract import (
     ModelPolicyDenied,
 )
 from app.models.contract import Request as ModelRequest
+from app.models.policy import Effective, Why, refusal
 from app.models.registry import get_models
 from app.modules.knowledge import Citation, Evidence, RetrieveRequest, retrieve
 from app.modules.model_broker import Broker, KeyUse, key_use, load_grants
+from app.modules.model_policy import effective
 from app.modules.settings import current_settings
 
 router = APIRouter(tags=["models"])
@@ -117,12 +119,16 @@ class ModelInfo(BaseModel):
     structured_output: str
     context_tokens: int
     max_output_tokens: int
-    allowed: bool  # by this project's model policy
+    region: str | None
+    allowed: bool  # by this project's model policy and regions
+    reason: Why | None  # why not
     key: KeyUse  # which key this project's calls to it use; `unavailable`: it cannot run
 
 
 class ModelList(BaseModel):
-    model_policy: str
+    model_policy: str  # as the project chose it
+    effective_policy: str  # after the tenant's default
+    effective_regions: list[str]  # empty: no restriction
     tasks: list[TaskInfo]
     models: list[ModelInfo]  # in fallback order
 
@@ -136,6 +142,7 @@ class CallInfo(BaseModel):
     model_name: str
     adapter: str
     location: str
+    region: str | None
     model_requested: str
     model_reported: str | None
     provider_request_id: str | None
@@ -249,6 +256,7 @@ def _record(
                 "model_name": a.ref.name,
                 "adapter": a.ref.adapter,
                 "location": a.ref.location,
+                "region": a.ref.region,
                 "model_requested": a.ref.model,
                 "model_reported": done.model if done else None,
                 "provider_request_id": done.request_id if done else None,
@@ -293,7 +301,7 @@ def run_task(
         access = authorize(conn, principal, request, "artifact.propose", project_id)
         if access.project["status"] == "ARCHIVED":
             raise conflict("PROJECT_ARCHIVED", "Archived projects are read-only; restore the project first")
-        policy = current_settings(conn, principal.tenant_id, access.project).settings.model_policy
+        policy = effective(conn, principal.tenant_id, access.project)
     spec = tasks.TASKS.get(task)
     if spec is None:
         raise ApiError(404, "MODEL_TASK_NOT_FOUND", "Task not found", "No such task; see GET …/models")
@@ -338,7 +346,7 @@ def _answer(
     project_id: uuid.UUID,
     task: tasks.Task,
     payload: tasks.AnswerInput,
-    policy: str,
+    policy: Effective,
 ) -> dict[str, Any]:
     call_id = uuid.uuid4()
     trace_id = getattr(request.state, "trace_id", None)
@@ -348,7 +356,7 @@ def _answer(
         if not models:
             raise ModelNotConfigured("No model is configured for this deployment")
         if not any(gateway.allowed(policy, m.ref) for m in models):
-            raise ModelPolicyDenied("The project's model policy allows none of the configured models")
+            raise ModelPolicyDenied(gateway.denial(models, policy))
         mine = broker.adapters(models, policy)
     except ModelError as exc:
         raise _denied(request, principal, project_id, exc, call_id) from None
@@ -468,14 +476,17 @@ def _denied(
 def list_models(request: Request, principal: CurrentPrincipal, project_id: uuid.UUID) -> ModelList:
     with tenant_session(principal.tenant_id) as conn:
         access = authorize(conn, principal, request, "project.read", project_id)
-        policy = current_settings(conn, principal.tenant_id, access.project).settings.model_policy
+        policy = effective(conn, principal.tenant_id, access.project)
+        chosen = current_settings(conn, principal.tenant_id, access.project).settings.model_policy
         grants = load_grants(conn, project_id)
     try:
         models = get_models()
     except ModelError as exc:
         raise _api_error(exc) from None
     return ModelList(
-        model_policy=policy,
+        model_policy=chosen,
+        effective_policy=policy.policy,
+        effective_regions=list(policy.regions),
         tasks=[
             TaskInfo(
                 name=t.name,
@@ -496,7 +507,9 @@ def list_models(request: Request, principal: CurrentPrincipal, project_id: uuid.
                 structured_output=r.capabilities.structured_output,
                 context_tokens=r.capabilities.context_tokens,
                 max_output_tokens=r.capabilities.max_output_tokens,
+                region=r.region,
                 allowed=gateway.allowed(policy, r),
+                reason=refusal(policy, r.location, r.region),
                 key=key_use(m, grants),
             )
             for m in models

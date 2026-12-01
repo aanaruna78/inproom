@@ -35,6 +35,7 @@ from app.models.contract import (
     OutputSchema,
     Request,
 )
+from app.models.policy import Effective, refusal
 
 log = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
@@ -50,11 +51,15 @@ class Result(Generic[T]):
     attempts: tuple[Attempt, ...]
 
 
-def allowed(policy: str, ref: ModelRef) -> bool:
-    """The project's model policy. An unknown policy allows nothing."""
-    return {"local_only": ref.location == "local", "cloud_allowed": True, "tenant_default": True}.get(
-        policy, False
-    )
+def allowed(policy: Effective | str, ref: ModelRef) -> bool:
+    return refusal(policy, ref.location, ref.region) is None
+
+
+def denial(adapters: Sequence[Adapter], policy: Effective | str) -> str:
+    """Which rule stands in the way, for people."""
+    if all(refusal(policy, a.ref.location, a.ref.region) == "policy" for a in adapters):
+        return "The project's model policy allows none of the configured models"
+    return "No configured model that the project's model policy allows is in one of its regions"
 
 
 def estimate_tokens(request: Request) -> int:
@@ -75,12 +80,12 @@ def able(request: Request, ref: ModelRef) -> bool:
     return typed and request.max_output_tokens <= c.max_output_tokens
 
 
-def candidates(adapters: Sequence[Adapter], policy: str, request: Request) -> list[Adapter]:
+def candidates(adapters: Sequence[Adapter], policy: Effective | str, request: Request) -> list[Adapter]:
     if not adapters:
         raise ModelNotConfigured("No model is configured for this deployment")
     left = [a for a in adapters if allowed(policy, a.ref)]
     if not left:
-        raise ModelPolicyDenied("The project's model policy allows none of the configured models")
+        raise ModelPolicyDenied(denial(adapters, policy))
     left = [a for a in left if able(request, a.ref)]
     if not left:
         raise ModelUnsupportedCapability("No allowed model has what this task needs")
@@ -96,7 +101,7 @@ def output_schema(kind: type[BaseModel]) -> OutputSchema:
 
 def run(
     adapters: Sequence[Adapter],
-    policy: str,
+    policy: Effective | str,
     request: Request,
     kind: type[T],
     *,

@@ -32,6 +32,7 @@ TENANT_EXPECTED = {
     "workspace.project.create": {"tenant_admin"},
     "tenant.connection.manage": {"tenant_admin"},
     "tenant.model_key.manage": {"tenant_admin"},
+    "tenant.model_policy.manage": {"tenant_admin"},
 }
 AUDITOR_CAP = {"project.read", "audit.read"}
 # Agreed project rules for tenant roles without membership.
@@ -213,6 +214,8 @@ ROUTE_RULES: dict[tuple[str, str], tuple[str, str | None]] = {
     ("DELETE", "/v1/projects/{project_id}/documents/{document_id}"): ("project", "project.content.upload"),
     # INPROOM-146
     ("GET", "/v1/connections/attention"): ("tenant", "tenant.connection.manage"),
+    ("GET", "/v1/tenant/model-defaults"): ("tenant", "tenant.read"),  # INPROOM-250
+    ("PUT", "/v1/tenant/model-defaults"): ("tenant", "tenant.model_policy.manage"),
     # INPROOM-240
     ("POST", "/v1/model-keys"): ("tenant", "tenant.model_key.manage"),
     ("GET", "/v1/model-keys"): ("tenant", "tenant.model_key.manage"),
@@ -562,6 +565,9 @@ def _call(client, method, path, world: World, headers):
     kwargs: dict = {"headers": dict(headers)}
     if method == "POST" and path == "/v1/connections":
         kwargs["json"] = {"display_name": f"c-{uuid.uuid4().hex[:8]}", "token": VALID_TOKEN}
+    elif method == "PUT" and path == "/v1/tenant/model-defaults":
+        kwargs["json"] = {"policy": "cloud_allowed"}
+        kwargs["headers"]["If-Match"] = '"0"'
     elif method == "POST" and path == "/v1/model-keys":
         kwargs["json"] = KEY_BODY | {"name": f"k-{uuid.uuid4().hex[:8]}"}
         kwargs["headers"]["Idempotency-Key"] = uuid.uuid4().hex

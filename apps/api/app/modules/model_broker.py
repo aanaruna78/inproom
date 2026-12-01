@@ -20,7 +20,7 @@ from app import audit
 from app.connectors import kms
 from app.connectors.keyring import Secret, VaultError
 from app.connectors.kms import SecretStoreUnavailable
-from app.db_schema import model_key_grants, model_keys
+from app.db_schema import model_key_grants, model_keys, projects
 from app.models import gateway
 from app.models.adapters import Anthropic, OpenAICompatible
 from app.models.contract import (
@@ -29,13 +29,16 @@ from app.models.contract import (
     Completion,
     ModelCredentialInvalid,
     ModelKeyUnavailable,
+    ModelPolicyDenied,
     ModelRef,
     ModelSecretUnavailable,
     ModelSecretUnreadable,
     ModelTimeout,
     Request,
 )
+from app.models.policy import Effective
 from app.modules.model_keys import _sealed, aad, origin_of
+from app.modules.model_policy import effective
 
 log = logging.getLogger(__name__)
 HttpAdapter = OpenAICompatible | Anthropic
@@ -74,7 +77,7 @@ class Broker:
         self.used: list[tuple[uuid.UUID, int] | None] = []
         self.redacted = 0
 
-    def adapters(self, models: Sequence[HttpAdapter], policy: str) -> list[Adapter]:
+    def adapters(self, models: Sequence[HttpAdapter], policy: Effective | str) -> list[Adapter]:
         """The models this project may run on. Raises before anything is sent when none of them has a key."""
         with self._session() as conn:
             self._grants = load_grants(conn, self._project)
@@ -100,6 +103,10 @@ class Broker:
         self.used.append(None)
         with self._session() as conn:
             grants = load_grants(conn, self._project)
+            project = conn.execute(select(projects).where(projects.c.id == self._project)).mappings().one()
+            rule = effective(conn, self._tenant, project)
+        if not gateway.allowed(rule, adapter.ref):  # changed during the run
+            raise ModelPolicyDenied(gateway.denial([adapter], rule))
         use = key_use(adapter, grants)
         lost = self._grants and not grants  # a run on the project's key never continues on the deployment's
         if use == "unavailable" or lost:

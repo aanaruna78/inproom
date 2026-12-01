@@ -158,6 +158,7 @@ def test_create_project_atomically_writes_owner_settings_audit_outbox(api, owner
         "process_package": "sdlc@1",
         "write_mode": "read_only",
         "model_policy": "tenant_default",
+        "model_regions": None,
         "approvals": {
             "required_scopes": ["plan"],
             "min_approvers": 1,

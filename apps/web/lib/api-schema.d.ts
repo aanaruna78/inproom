@@ -1674,6 +1674,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenant/model-defaults": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What `tenant_default` means for this tenant's projects */
+        get: operations["get_model_defaults_v1_tenant_model_defaults_get"];
+        /** Set the default model policy and regions (If-Match = version). Tenant admins only */
+        put: operations["put_model_defaults_v1_tenant_model_defaults_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/users": {
         parameters: {
             query?: never;
@@ -1934,6 +1952,8 @@ export interface components {
             provider_request_id: string | null;
             /** Reasoning Tokens */
             reasoning_tokens: number | null;
+            /** Region */
+            region: string | null;
             /** Task */
             task: string;
             /** Trace Id */
@@ -3093,6 +3113,35 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** ModelDefaults */
+        ModelDefaults: {
+            /**
+             * Policy
+             * @enum {string}
+             */
+            policy: "cloud_allowed" | "local_only";
+            /** Regions */
+            regions: string[];
+            /** Updated At */
+            updated_at: string | null;
+            /** Updated By */
+            updated_by: string | null;
+            /** Version */
+            version: number;
+        };
+        /** ModelDefaultsUpdate */
+        ModelDefaultsUpdate: {
+            /**
+             * Policy
+             * @enum {string}
+             */
+            policy: "cloud_allowed" | "local_only";
+            /**
+             * Regions
+             * @default []
+             */
+            regions: string[];
+        };
         /** ModelInfo */
         ModelInfo: {
             /** Adapter */
@@ -3117,6 +3166,10 @@ export interface components {
             model: string;
             /** Name */
             name: string;
+            /** Reason */
+            reason: ("policy" | "region") | null;
+            /** Region */
+            region: string | null;
             /** Structured Output */
             structured_output: string;
         };
@@ -3209,6 +3262,10 @@ export interface components {
         };
         /** ModelList */
         ModelList: {
+            /** Effective Policy */
+            effective_policy: string;
+            /** Effective Regions */
+            effective_regions: string[];
             /** Model Policy */
             model_policy: string;
             /** Models */
@@ -3759,6 +3816,11 @@ export interface components {
              * @enum {string}
              */
             model_policy: "tenant_default" | "local_only" | "cloud_allowed";
+            /**
+             * Model Regions
+             * @description Where models may process this project's data. null: the tenant's default; empty: no restriction. A model or embedder without a region label is refused once regions are set
+             */
+            model_regions?: string[] | null;
             /**
              * Process Package
              * @default sdlc@1
@@ -10427,6 +10489,80 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    get_model_defaults_v1_tenant_model_defaults_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelDefaults"];
+                };
+            };
+        };
+    };
+    put_model_defaults_v1_tenant_model_defaults_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelDefaultsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelDefaults"];
+                };
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

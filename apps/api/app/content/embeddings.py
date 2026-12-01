@@ -27,6 +27,7 @@ from app.config import get_settings
 from app.connectors.base import CredentialInvalid, ProviderError, ProviderUnavailable, RateLimited
 from app.connectors.egress import validate_base_url
 from app.connectors.http import ProviderHttp
+from app.models.policy import Effective, Why, refusal
 
 Purpose = Literal["document", "query"]
 
@@ -188,15 +189,17 @@ def get_embedder() -> Embedder:
     raise EmbeddingUnavailable(f"unknown embedding provider {s.embedding_provider!r}")
 
 
-def embedder_allowed(policy: str) -> bool:
-    """Whether a project with this model policy may send text to the configured embedder (INPROOM-238). Only
-    an embedder declared `local` counts as on-site. An unknown policy allows nothing but the built-in one."""
+def embedder_refusal(effective: Effective | str) -> Why | None:
+    """Why a project may not send text to the configured embedder (INPROOM-238, regions by INPROOM-250)."""
     s = get_settings()
     if s.embedding_provider == "local":
-        return True  # built in: nothing leaves the process
-    if policy == "local_only":
-        return s.embedding_location == "local"
-    return policy in ("cloud_allowed", "tenant_default")
+        return None  # built in: nothing leaves the process
+    location = "local" if s.embedding_location == "local" else "cloud"
+    return refusal(effective, location, s.embedding_region)
+
+
+def embedder_allowed(effective: Effective | str) -> bool:
+    return embedder_refusal(effective) is None
 
 
 def usable(vector: list[float]) -> bool:

@@ -563,6 +563,17 @@
             ],
             "title": "Reasoning Tokens"
           },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region"
+          },
           "task": {
             "title": "Task",
             "type": "string"
@@ -588,6 +599,7 @@
           "model_name",
           "adapter",
           "location",
+          "region",
           "model_requested",
           "model_reported",
           "provider_request_id",
@@ -3686,6 +3698,89 @@
         "title": "MigrationState",
         "type": "object"
       },
+      "ModelDefaults": {
+        "properties": {
+          "policy": {
+            "enum": [
+              "cloud_allowed",
+              "local_only"
+            ],
+            "title": "Policy",
+            "type": "string"
+          },
+          "regions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Regions",
+            "type": "array"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "updated_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated By"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "policy",
+          "regions",
+          "version",
+          "updated_by",
+          "updated_at"
+        ],
+        "title": "ModelDefaults",
+        "type": "object"
+      },
+      "ModelDefaultsUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "policy": {
+            "enum": [
+              "cloud_allowed",
+              "local_only"
+            ],
+            "title": "Policy",
+            "type": "string"
+          },
+          "regions": {
+            "default": [],
+            "items": {
+              "pattern": "^[a-z0-9][a-z0-9-]{0,29}$",
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Regions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "policy"
+        ],
+        "title": "ModelDefaultsUpdate",
+        "type": "object"
+      },
       "ModelInfo": {
         "properties": {
           "adapter": {
@@ -3730,6 +3825,32 @@
             "title": "Name",
             "type": "string"
           },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "policy",
+                  "region"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region"
+          },
           "structured_output": {
             "title": "Structured Output",
             "type": "string"
@@ -3743,7 +3864,9 @@
           "structured_output",
           "context_tokens",
           "max_output_tokens",
+          "region",
           "allowed",
+          "reason",
           "key"
         ],
         "title": "ModelInfo",
@@ -3921,6 +4044,17 @@
       },
       "ModelList": {
         "properties": {
+          "effective_policy": {
+            "title": "Effective Policy",
+            "type": "string"
+          },
+          "effective_regions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Effective Regions",
+            "type": "array"
+          },
           "model_policy": {
             "title": "Model Policy",
             "type": "string"
@@ -3942,6 +4076,8 @@
         },
         "required": [
           "model_policy",
+          "effective_policy",
+          "effective_regions",
           "tasks",
           "models"
         ],
@@ -5418,6 +5554,23 @@
             ],
             "title": "Model Policy",
             "type": "string"
+          },
+          "model_regions": {
+            "anyOf": [
+              {
+                "items": {
+                  "pattern": "^[a-z0-9][a-z0-9-]{0,29}$",
+                  "type": "string"
+                },
+                "maxItems": 20,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where models may process this project's data. null: the tenant's default; empty: no restriction. A model or embedder without a region label is refused once regions are set",
+            "title": "Model Regions"
           },
           "process_package": {
             "default": "sdlc@1",
@@ -16876,6 +17029,96 @@
         "summary": "Reconcile one source now (coalesced with a job already queued for it)",
         "tags": [
           "sync"
+        ]
+      }
+    },
+    "/v1/tenant/model-defaults": {
+      "get": {
+        "operationId": "get_model_defaults_v1_tenant_model_defaults_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelDefaults"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "What `tenant_default` means for this tenant's projects",
+        "tags": [
+          "models"
+        ]
+      },
+      "put": {
+        "operationId": "put_model_defaults_v1_tenant_model_defaults_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelDefaultsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelDefaults"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "problem+json"
+          },
+          "412": {
+            "description": "problem+json"
+          },
+          "422": {
+            "description": "problem+json"
+          },
+          "428": {
+            "description": "problem+json"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set the default model policy and regions (If-Match = version). Tenant admins only",
+        "tags": [
+          "models"
         ]
       }
     },

@@ -472,13 +472,15 @@ class RetrieveResult(BaseModel):
 def _may_embed(conn: Connection, principal: Principal, project: Any) -> bool:
     """Whether the project's model policy lets a query reach the embedder (INPROOM-238)."""
     from app.content.embeddings import embedder_allowed
-    from app.modules.settings import current_settings
+    from app.modules.model_policy import effective
 
-    return embedder_allowed(current_settings(conn, principal.tenant_id, project).settings.model_policy)
+    return embedder_allowed(effective(conn, principal.tenant_id, project))
 
 
 def _policy_denied(request: Request, principal: Principal, project_id: uuid.UUID, action: str) -> ApiError:
-    detail = "Semantic search is off: the project's model policy does not allow the configured embedder"
+    detail = (
+        "Semantic search is off: the project's model policy or regions do not allow the configured embedder"
+    )
     audit.record_denied(
         principal,
         action,

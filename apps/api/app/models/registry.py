@@ -19,6 +19,7 @@ from app.config import get_settings
 from app.connectors.egress import EgressDenied, validate_base_url
 from app.models.adapters import Anthropic, OpenAICompatible
 from app.models.contract import Adapter, Capabilities, ModelNotConfigured, ModelRef
+from app.models.policy import REGION
 
 ADAPTERS = {"openai-compatible": OpenAICompatible, "anthropic": Anthropic}
 
@@ -34,6 +35,7 @@ class ModelConfig(BaseModel):
     structured_output: Literal["schema", "json", "none"] = "schema"
     context_tokens: int = Field(ge=1000)
     max_output_tokens: int = Field(ge=100)
+    region: str | None = Field(default=None, pattern=REGION)
 
 
 def parse(raw: str) -> list[tuple[ModelConfig, str]]:
@@ -72,7 +74,9 @@ def build(raw: str, env: dict[str, str], transport: httpx.BaseTransport | None =
             raise ModelNotConfigured(f"Model {c.name}: {c.api_key_env} is not set")
         caps = Capabilities(c.structured_output, c.context_tokens, c.max_output_tokens)
         out.append(
-            ADAPTERS[c.adapter](ModelRef(c.name, c.adapter, c.model, c.location, caps), base, key, transport)
+            ADAPTERS[c.adapter](
+                ModelRef(c.name, c.adapter, c.model, c.location, caps, c.region), base, key, transport
+            )
         )
     return out
 

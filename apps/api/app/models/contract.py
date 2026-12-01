@@ -70,6 +70,8 @@ class ModelRef:
     model: str
     location: Location
     capabilities: Capabilities
+    region: str | None = None  # the operator's label; None: not labelled
+    max_concurrent: int | None = None  # None: no limit
 
 
 class Adapter(Protocol):
