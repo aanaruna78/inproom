@@ -173,6 +173,8 @@ def get_embedder() -> Embedder:
     if s.embedding_provider == "openai-compatible":
         if not s.embedding_base_url:
             raise EmbeddingUnavailable("INPROOM_EMBEDDING_BASE_URL is not configured")
+        on_site = s.embedding_location == "local"
+        hosts = s.embedding_local_allowed_hosts if on_site else s.embedding_allowed_hosts
         return OpenAICompatibleEmbedder(
             s.embedding_model,
             s.embedding_dimensions,
@@ -181,9 +183,20 @@ def get_embedder() -> Embedder:
             batch_size=s.embedding_batch_size,
             timeout=s.embedding_timeout_seconds,
             input_type=s.embedding_input_type,
-            allowed_hosts=s.embedding_allowed_hosts,
+            allowed_hosts=hosts,
         )
     raise EmbeddingUnavailable(f"unknown embedding provider {s.embedding_provider!r}")
+
+
+def embedder_allowed(policy: str) -> bool:
+    """Whether a project with this model policy may send text to the configured embedder (INPROOM-238). Only
+    an embedder declared `local` counts as on-site. An unknown policy allows nothing but the built-in one."""
+    s = get_settings()
+    if s.embedding_provider == "local":
+        return True  # built in: nothing leaves the process
+    if policy == "local_only":
+        return s.embedding_location == "local"
+    return policy in ("cloud_allowed", "tenant_default")
 
 
 def usable(vector: list[float]) -> bool:

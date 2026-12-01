@@ -6,6 +6,8 @@ Queued per project (coalesced) whenever the derive job projects new chunks, and 
 2. embeds them in provider batches and commits each batch on its own: `ON CONFLICT DO NOTHING` on (tenant,
    model, sha256), so a retried or concurrent run never duplicates and progress survives an outage;
 3. requeues itself while work remains.
+The project's model policy is read before every call to the embedder: a `local_only` project sends nothing to
+a cloud one, also when the policy changes during a run (INPROOM-238).
 Rate limits and outages propagate to the worker (retry with backoff; nothing recorded against the chunks). A
 rejected batch is retried one input at a time to isolate the offending chunk, which is recorded in
 chunk_embedding_failures with the provider's reason; the rest are embedded.
@@ -19,7 +21,13 @@ from typing import Any
 from sqlalchemy import Connection, and_, delete, exists, func, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from app.content.embeddings import Embedder, EmbeddingRejected, get_embedder, to_pgvector
+from app.content.embeddings import (
+    Embedder,
+    EmbeddingRejected,
+    embedder_allowed,
+    get_embedder,
+    to_pgvector,
+)
 from app.content.visibility import visible
 from app.db import get_engine, tenant_session
 from app.db_schema import (
@@ -141,6 +149,26 @@ def _reject(tenant, project_id, model: str, item: dict, exc: EmbeddingRejected) 
         )
 
 
+class _PolicyStop(Exception):  # noqa: N818 - a control-flow signal
+    pass
+
+
+def allowed(tenant: uuid.UUID, project_id: uuid.UUID) -> bool:
+    """Read now: the project's policy may change while a job runs (INPROOM-238)."""
+    from app.modules.settings import current_settings  # noqa: PLC0415 (import cycle)
+
+    with tenant_session(tenant) as conn:
+        project = conn.execute(select(projects).where(projects.c.id == project_id)).mappings().first()
+        if project is None:
+            return False
+        return embedder_allowed(current_settings(conn, tenant, dict(project)).settings.model_policy)
+
+
+def _check_policy(tenant: uuid.UUID, project_id: uuid.UUID) -> None:
+    if not allowed(tenant, project_id):
+        raise _PolicyStop
+
+
 def run(tenant: uuid.UUID, project_id: uuid.UUID, embedder: Embedder) -> dict[str, Any]:
     with tenant_session(tenant) as conn:
         items = pending(conn, project_id, embedder.model, JOB_LIMIT + 1)
@@ -148,20 +176,25 @@ def run(tenant: uuid.UUID, project_id: uuid.UUID, embedder: Embedder) -> dict[st
     counts: dict[str, Any] = {"model": embedder.model, "embedded": 0, "failed": 0}
     if items:
         ensure_index(embedder.model, embedder.dimensions)
-    for start in range(0, len(items), embedder.batch_size):
-        batch = items[start : start + embedder.batch_size]
-        texts = [embedded_text(i["context"], i["text"]) for i in batch]
-        try:
-            counts["embedded"] += _store(tenant, embedder, batch, embedder.embed(texts, "document"))
-        except EmbeddingRejected:
-            for item, single in zip(batch, texts, strict=True):  # isolate the input the provider rejects
-                try:
-                    counts["embedded"] += _store(
-                        tenant, embedder, [item], embedder.embed([single], "document")
-                    )
-                except EmbeddingRejected as exc:
-                    _reject(tenant, project_id, embedder.model, item, exc)
-                    counts["failed"] += 1
+    try:
+        for start in range(0, len(items), embedder.batch_size):
+            batch = items[start : start + embedder.batch_size]
+            texts = [embedded_text(i["context"], i["text"]) for i in batch]
+            _check_policy(tenant, project_id)
+            try:
+                counts["embedded"] += _store(tenant, embedder, batch, embedder.embed(texts, "document"))
+            except EmbeddingRejected:
+                for item, single in zip(batch, texts, strict=True):  # isolate the input the provider rejects
+                    _check_policy(tenant, project_id)
+                    try:
+                        counts["embedded"] += _store(
+                            tenant, embedder, [item], embedder.embed([single], "document")
+                        )
+                    except EmbeddingRejected as exc:
+                        _reject(tenant, project_id, embedder.model, item, exc)
+                        counts["failed"] += 1
+    except _PolicyStop:
+        counts["stopped"], more = "policy", False
     counts["more"] = more
     return counts
 
@@ -173,6 +206,8 @@ def embed(ctx: JobContext) -> dict[str, Any]:
         status = conn.execute(select(projects.c.status).where(projects.c.id == project_id)).scalar()
     if status in (None, "ARCHIVED"):
         raise SkipJob("project is archived or gone")
+    if not allowed(tenant, project_id):
+        raise SkipJob("the project's model policy does not allow the configured embedder")
     result = run(tenant, project_id, get_embedder())  # outages and rate limits: the worker retries
     with tenant_session(tenant) as conn:
         if result["more"]:

@@ -56,6 +56,10 @@ class Settings(BaseSettings):
     embedding_base_url: str | None = None
     embedding_api_key: str | None = None  # deployment secret; never logged or returned
     embedding_allowed_hosts: str = "api.voyageai.com, api.openai.com"
+    # Where an openai-compatible embedder runs (INPROOM-238): `cloud` or `local`. A `local_only` project's
+    # text goes only to a local one, which must be on its own allowlist.
+    embedding_location: str = "cloud"
+    embedding_local_allowed_hosts: str = ""
     embedding_batch_size: int = 64
     embedding_timeout_seconds: float = 30.0
     embedding_input_type: bool = False  # send input_type document/query (Voyage AI); off for strict APIs

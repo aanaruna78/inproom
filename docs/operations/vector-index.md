@@ -35,6 +35,8 @@ Chunks and vectors are **projections** of the content store (ADR-002). They can 
 | `INPROOM_EMBEDDING_BASE_URL` | — | For example `https://api.voyageai.com/v1`, `https://api.openai.com/v1`, `http://localhost:11434/v1` (Ollama) |
 | `INPROOM_EMBEDDING_API_KEY` | — | A deployment secret. It is sent only as `Authorization: Bearer …`, and never logged or returned |
 | `INPROOM_EMBEDDING_ALLOWED_HOSTS` | `api.voyageai.com, api.openai.com` | The egress allowlist for the base URL. Add an explicit origin such as `http://localhost:11434` for a local server |
+| `INPROOM_EMBEDDING_LOCATION` | `cloud` | Where an `openai-compatible` embedder runs: `cloud` or `local`. **Security: it decides what `local_only` projects may send.** Never declare a hosted service `local` |
+| `INPROOM_EMBEDDING_LOCAL_ALLOWED_HOSTS` | empty | The egress allowlist of a `local` embedder, instead of the one above |
 | `INPROOM_EMBEDDING_INPUT_TYPE` | `false` | `true` sends `input_type: document \| query` (Voyage AI recommends it). Leave it off for APIs that reject unknown fields |
 | `INPROOM_EMBEDDING_BATCH_SIZE` / `_TIMEOUT_SECONDS` | `64` / `30` | Per provider call |
 
@@ -99,3 +101,13 @@ The embed job creates it on first use when the database login owns the table, wh
 Hybrid retrieval (keyword + semantic, evidence verdicts) builds on this index: [retrieval.md](retrieval.md).
 
 Related: [content-store.md](content-store.md), [provenance.md](provenance.md), [knowledge-propagation.md](knowledge-propagation.md), [code-index.md](code-index.md).
+
+## Project policy (INPROOM-238)
+
+A project with `model_policy: local_only` sends text only to the built-in embedder or to one declared `local`. The policy is read before every batch, so a change takes effect during a run; a batch already sent cannot be recalled. Other policies allow every embedder.
+
+- **After upgrading:** an on-site embedder (Ollama, vLLM) must be declared: `INPROOM_EMBEDDING_LOCATION=local` and its origin in `INPROOM_EMBEDDING_LOCAL_ALLOWED_HOSTS`. Until then `local_only` projects are not embedded.
+- Leaving `local_only` queues the embed job. Entering it keeps the vectors that exist: they are shared within the tenant by content.
+- The same text in another project that allows cloud models is still sent for that project.
+- INPROOM cannot tell where a server really runs; `local` is the operator's word.
+- A project with a customer model key still uses the deployment's embedder.

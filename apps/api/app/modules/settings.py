@@ -401,6 +401,12 @@ def put_settings(
             .where(projects.c.tenant_id == principal.tenant_id, projects.c.id == project_id)
             .values(settings_version=version)
         )
+        # INPROOM-238: what the old policy kept from the embedder is embedded now, without anyone asking
+        from app.content.embed import queue_embed
+        from app.content.embeddings import embedder_allowed
+
+        if embedder_allowed(new.model_policy) and not embedder_allowed(current.settings.model_policy):
+            queue_embed(conn, principal.tenant_id, project_id, "manual")
         # INPROOM-186: the cap or the allowed kinds may withhold or restore whole sources
         feed.append_setting_delta(
             conn, principal.tenant_id, project_id, withheld_before, feed.setting_withheld(conn, project_id)
