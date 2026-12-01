@@ -210,6 +210,14 @@ def diff(old: ProjectSettings | None, new: ProjectSettings) -> list[SettingsChan
     ]
 
 
+def keep_retention(current: ProjectSettings, new: ProjectSettings) -> ProjectSettings:
+    """Retention limits a request does not send keep their value (INPROOM-253): the defaults could delete
+    content early."""
+    sent = new.sources.retention.model_dump(include=new.sources.retention.model_fields_set)
+    retention = current.sources.retention.model_copy(update=sent)
+    return new.model_copy(update={"sources": new.sources.model_copy(update={"retention": retention})})
+
+
 def rule_errors(settings: ProjectSettings) -> list[dict[str, Any]]:
     """Cross-field rules, reported like request validation errors (loc + msg)."""
     errors = []
@@ -392,6 +400,7 @@ def put_settings(
         if "model_regions" not in payload.settings.model_fields_set:
             # a client that does not know the setting must not lift the restriction (INPROOM-250)
             new = new.model_copy(update={"model_regions": current.settings.model_regions})
+        new = keep_retention(current.settings, new)
         if content_hash(new) == content_hash(current.settings):
             response.headers["ETag"] = etag(current.version)
             return current  # identical content: no new version, audit or event

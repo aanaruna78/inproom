@@ -167,6 +167,8 @@ Each project's settings carry `sources.retention`:
 - **`superseded_days`** (default 90): an older revision is purged this long after it was replaced.
 - **`deleted_days`** (default 30): a deleted item's content is purged this long after deletion. Items whose source is removed from the project count as deleted from that moment.
 
+A settings request that leaves out `retention`, or one of its values, keeps the current value (INPROOM-253). To go back to a default, send it.
+
 **The daily `purge` job per project.** The worker's schedule tick queues it (`enqueue_due_purges`) for every project that holds stored content, whatever its sources are doing: removed, paused, excluded, invalid credentials or quiet. The job:
 1. Sets `purged_at` on the released revisions and their derivatives. The lineage rows stay.
 2. Deletes a blob only when **no unpurged revision or derivative anywhere in the tenant** still references it.

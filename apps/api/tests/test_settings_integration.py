@@ -249,3 +249,22 @@ def test_create_rejects_unknown_process_package(db_client, tokens):
         headers=h,
     )
     assert ok.status_code == 201 and ok.json()["settings"]["process_package"] == "stlc@1"
+
+
+def test_retention_that_is_not_sent_keeps_its_value(env):
+    """INPROOM-253: a client that does not know retention must not reset it, and so delete content early."""
+
+    def save(settings):
+        r = env.put(settings, version=env.get().json()["version"])
+        assert r.status_code == 200, r.text
+        return r.json()["settings"]["sources"]["retention"], r.json()["changed_paths"]
+
+    first = {"keep_revisions": 77, "superseded_days": 700, "deleted_days": 300}
+    assert save({"sources": {"retention": first}})[0] == first
+    assert save({"write_mode": "draft_only"}) == (first, ["write_mode"])  # no sources at all
+    paths = ["sources.max_classification"]
+    assert save({"write_mode": "draft_only", "sources": {"max_classification": "public"}}) == (first, paths)
+    assert save({"sources": {"retention": {}}})[0] == first
+    assert save({"sources": {"retention": {"deleted_days": 200}}})[0] == first | {"deleted_days": 200}
+    defaults = {"keep_revisions": 10, "superseded_days": 90, "deleted_days": 30}
+    assert save({"sources": {"retention": defaults}})[0] == defaults  # said explicitly

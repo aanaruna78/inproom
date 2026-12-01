@@ -137,9 +137,14 @@ export async function saveSettings(_prev: FormState, form: FormData): Promise<Fo
   const api = await apiClient(`/projects/${projectId}/settings`);
   // The form does not show every setting. What it does not show is kept: saving must never reset retention or the
   // allowed model regions. If-Match refuses the save when the settings changed since the form was opened.
-  const current = (await api.GET("/v1/projects/{project_id}/settings", { params: { path: { project_id: projectId } } })).data?.settings;
+  const read = await api.GET("/v1/projects/{project_id}/settings", { params: { path: { project_id: projectId } } });
+  if (!read.data) {
+    const state = problemState(read.error, read.response.status);
+    return { ...state, message: `Nothing was saved, because the current settings could not be read: ${state.message}` };
+  }
+  const current = read.data.settings;
   const edited = settingsFromForm(form);
-  const settings = { ...current, ...edited, sources: { ...current?.sources, ...edited.sources } };
+  const settings = { ...current, ...edited, sources: { ...current.sources, ...edited.sources } };
   const { data, error, response } = await api.PUT("/v1/projects/{project_id}/settings", {
     params: { path: { project_id: projectId }, header: { "If-Match": `"${form.get("version")}"` } },
     // The API validates every field; the form only shapes the request.
