@@ -37,6 +37,7 @@ Chunks and vectors are **projections** of the content store (ADR-002). They can 
 | `INPROOM_EMBEDDING_ALLOWED_HOSTS` | `api.voyageai.com, api.openai.com` | The egress allowlist for the base URL. Add an explicit origin such as `http://localhost:11434` for a local server |
 | `INPROOM_EMBEDDING_LOCATION` | `cloud` | Where an `openai-compatible` embedder runs: `cloud` or `local`. **Security: it decides what `local_only` projects may send.** Never declare a hosted service `local` |
 | `INPROOM_EMBEDDING_LOCAL_ALLOWED_HOSTS` | empty | The egress allowlist of a `local` embedder, instead of the one above |
+| `INPROOM_EMBEDDING_REGION` | empty | Your label for where the embedder processes data. Projects that set `model_regions` refuse an embedder without one ([model-gateway.md](model-gateway.md#regions-and-the-tenant-default)) |
 | `INPROOM_EMBEDDING_INPUT_TYPE` | `false` | `true` sends `input_type: document \| query` (Voyage AI recommends it). Leave it off for APIs that reject unknown fields |
 | `INPROOM_EMBEDDING_BATCH_SIZE` / `_TIMEOUT_SECONDS` | `64` / `30` | Per provider call |
 

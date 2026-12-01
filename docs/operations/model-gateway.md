@@ -23,6 +23,8 @@ Without `INPROOM_MODELS` no model is called, and tasks return `503 MODEL_NOT_CON
 ```
 
 - `adapter`: `openai-compatible` (chat completions: OpenAI, vLLM, Ollama) or `anthropic` (Messages API, version `2026-10-21`).
+- `region` (optional): your label for where it processes data, for example `eu` or `onsite`. Projects that set regions refuse a model without one.
+- `max_concurrent` (optional): calls at once, across all API processes.
 - `structured_output`: `schema` (default), `json` (not for `anthropic`) or `none`. INPROOM validates the output itself either way; a task that needs typed output does not run on `none`.
 - **Security: `location` decides what `local_only` projects can reach.** A model is only accepted as `local` when its host is on the local allowlist. Never put a hosted service there.
 - Restart the API after a change. A wrong list gives `MODEL_NOT_CONFIGURED`, naming the model and field, never a value.
@@ -46,11 +48,30 @@ Without `INPROOM_MODELS` no model is called, and tasks return `503 MODEL_NOT_CON
 |---|---|
 | `local_only` | Only `local` models, and only an embedder that is built in or declared `local` ([vector-index.md](vector-index.md)). With any other, the question is not embedded and retrieval is keyword-only (`degraded: ["semantic"]`) |
 | `cloud_allowed` | All |
-| `tenant_default` (the default) | All. Content goes to whichever models this deployment configures |
+| `tenant_default` (the default) | What the tenant admin set ([below](#regions-and-the-tenant-default)). Until then: all models this deployment configures |
 
 `local_only` covers model tasks, indexing and search (INPROOM-238).
 
 A project that was granted a customer key runs only on models it was granted, and on `local` models that need no key ([secrets.md](secrets.md)). Its question is not sent to a remote embedder either.
+
+### Regions and the tenant default
+
+- **Project setting `model_regions`:** `null` uses the tenant's default, `[]` means no restriction, a list allows only models and an embedder labelled with one of them. Policy and regions must both allow it. **No label means refused**, also for on-site models. The built-in embedder is always allowed.
+- **Tenant default:** `PUT /v1/tenant/model-defaults` (tenant admins, `If-Match`) with `{"policy": "local_only", "regions": ["eu"]}`. It is a default, **not a ceiling**: a project admin can still choose `cloud_allowed` or other regions.
+- A change applies to the next attempt or batch, also within a run. Lifting a restriction queues the embed job.
+- A request that does not send `model_regions` keeps it. Send `null` or `[]` to lift it.
+- `GET …/models` shows `effective_policy`, `effective_regions`, and per model `region`, `allowed` and `reason`. The ledger has the region of each attempt.
+- A label is your word: INPROOM cannot verify where a provider processes data.
+
+## Capacity and outages
+
+Shared by all API processes, in the database. Two short statements are added to each attempt.
+
+- **Full:** a model at `max_concurrent` is skipped for the next model the project may use. Nothing waits in a queue. A slot is a lease: after a crash it frees itself at the call's deadline plus 30 s.
+- **Down:** after 5 failures in a row (unavailable, overloaded, or timed out with at least 5 s to answer) a model is skipped for 30 s. Then one caller tries it. A refusal, rate limit, rejected key or bad request does not count.
+- `GET …/models` shows `state`: `ready`, `busy` or `down`.
+- If the slot table cannot be reached, calls fail. They never run without the limit.
+- One tenant can fill a model's slots, and failures of one project's calls make all projects skip the model for 30 s.
 
 ## Time, fallback and retries
 
@@ -73,6 +94,7 @@ A project that was granted a customer key runs only on models it was granted, an
 | `MODEL_REQUEST_REJECTED` | 502 | Wrong model name, spending limit or billing, redirect or oversized reply |
 | `MODEL_CREDENTIAL_INVALID` | 503 | Replace the key and restart |
 | `MODEL_RATE_LIMITED`, `MODEL_OVERLOADED`, `MODEL_UNAVAILABLE` | 503 | Retry after `Retry-After` |
+| `MODEL_BUSY` | 503 | Every model the project may use is at `max_concurrent`. Retry after `Retry-After`, or raise the limit |
 | `MODEL_TIMEOUT` | 504 | Retry; if frequent, use a faster model |
 | `MODEL_KEY_UNAVAILABLE` | 503 | The project's own key is revoked or not granted for this model ([secrets.md](secrets.md)). Never falls back |
 | `SECRET_STORE_UNAVAILABLE` | 503 | The KMS cannot be used now. Retry; never falls back |
