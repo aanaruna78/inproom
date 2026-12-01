@@ -3813,6 +3813,17 @@
             "title": "Location",
             "type": "string"
           },
+          "max_concurrent": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Concurrent"
+          },
           "max_output_tokens": {
             "title": "Max Output Tokens",
             "type": "integer"
@@ -3851,6 +3862,15 @@
             ],
             "title": "Region"
           },
+          "state": {
+            "enum": [
+              "ready",
+              "busy",
+              "down"
+            ],
+            "title": "State",
+            "type": "string"
+          },
           "structured_output": {
             "title": "Structured Output",
             "type": "string"
@@ -3867,6 +3887,8 @@
           "region",
           "allowed",
           "reason",
+          "max_concurrent",
+          "state",
           "key"
         ],
         "title": "ModelInfo",

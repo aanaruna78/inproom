@@ -157,6 +157,12 @@ class ModelOverloaded(ModelError):
     code, status, retryable, falls_back = "MODEL_OVERLOADED", 503, True, True
 
 
+class ModelBusy(ModelError):
+    """At its capacity limit: not an outage. Falls back to another model the project may use."""
+
+    code, status, retryable, falls_back = "MODEL_BUSY", 503, True, True
+
+
 class ModelUnavailable(ModelError):
     code, status, retryable, falls_back = "MODEL_UNAVAILABLE", 503, True, True
 

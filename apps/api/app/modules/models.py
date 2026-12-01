@@ -45,6 +45,7 @@ from app.models.contract import (
 from app.models.contract import Request as ModelRequest
 from app.models.policy import Effective, Why, refusal
 from app.models.registry import get_models
+from app.modules import model_capacity
 from app.modules.knowledge import Citation, Evidence, RetrieveRequest, retrieve
 from app.modules.model_broker import Broker, KeyUse, key_use, load_grants
 from app.modules.model_policy import effective
@@ -122,6 +123,8 @@ class ModelInfo(BaseModel):
     region: str | None
     allowed: bool  # by this project's model policy and regions
     reason: Why | None  # why not
+    max_concurrent: int | None
+    state: Literal["ready", "busy", "down"]  # now, across all API processes
     key: KeyUse  # which key this project's calls to it use; `unavailable`: it cannot run
 
 
@@ -467,6 +470,13 @@ def _denied(
     return _api_error(exc, call_id)
 
 
+def _state(m: Any, states: dict[str, tuple[int, bool]]) -> Literal["ready", "busy", "down"]:
+    in_use, down = states.get(model_capacity.key(m.ref, m.base_url), (0, False))
+    if down:
+        return "down"
+    return "busy" if m.ref.max_concurrent is not None and in_use >= m.ref.max_concurrent else "ready"
+
+
 @router.get(
     BASE,
     response_model=ModelList,
@@ -483,6 +493,7 @@ def list_models(request: Request, principal: CurrentPrincipal, project_id: uuid.
         models = get_models()
     except ModelError as exc:
         raise _api_error(exc) from None
+    states = model_capacity.states()
     return ModelList(
         model_policy=chosen,
         effective_policy=policy.policy,
@@ -510,6 +521,8 @@ def list_models(request: Request, principal: CurrentPrincipal, project_id: uuid.
                 region=r.region,
                 allowed=gateway.allowed(policy, r),
                 reason=refusal(policy, r.location, r.region),
+                max_concurrent=r.max_concurrent,
+                state=_state(m, states),
                 key=key_use(m, grants),
             )
             for m in models

@@ -37,6 +37,7 @@ from app.models.contract import (
     Request,
 )
 from app.models.policy import Effective
+from app.modules import model_capacity
 from app.modules.model_keys import _sealed, aad, origin_of
 from app.modules.model_policy import effective
 
@@ -128,16 +129,18 @@ class Broker:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise ModelTimeout("The time allowed for this request has passed")
-        rejected = False
+        rejected = sent = False
         try:
-            return adapter.complete(request, remaining)
+            with model_capacity.slot(adapter.ref, adapter.base_url, remaining):
+                sent = True
+                return adapter.complete(request, remaining)
         except ModelCredentialInvalid:
             rejected = True
             if use != "customer":
                 raise
             raise ModelCredentialInvalid("The model provider rejected the project's key") from None
         finally:
-            if use == "customer" and row is not None:
+            if sent and use == "customer" and row is not None:
                 self._touch(row, rejected)
 
     def _open(self, row: dict[str, Any]) -> Secret:

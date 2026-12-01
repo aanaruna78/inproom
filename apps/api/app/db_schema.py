@@ -1313,3 +1313,23 @@ tenant_model_defaults = Table(
     Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     CheckConstraint("policy IN ('cloud_allowed','local_only')", name="ck_tenant_model_defaults_policy"),
 )
+
+# ---------------------------------------------------------------- model capacity (INPROOM-251)
+# Deployment-wide, no tenant data. The application reaches them only through functions (migration 0033).
+
+model_slots = Table(
+    "model_slots",
+    metadata,
+    Column("lease", UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")),
+    Column("model", Text, nullable=False),
+    Column("expires_at", DateTime(timezone=True), nullable=False),
+    Index("ix_model_slots_model", "model"),
+)
+
+model_health = Table(
+    "model_health",
+    metadata,
+    Column("model", Text, primary_key=True),
+    Column("failures", Integer, nullable=False, server_default="0"),
+    Column("down_until", DateTime(timezone=True)),
+)

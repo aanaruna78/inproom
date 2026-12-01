@@ -3160,6 +3160,8 @@ export interface components {
              * @enum {string}
              */
             location: "cloud" | "local";
+            /** Max Concurrent */
+            max_concurrent: number | null;
             /** Max Output Tokens */
             max_output_tokens: number;
             /** Model */
@@ -3170,6 +3172,11 @@ export interface components {
             reason: ("policy" | "region") | null;
             /** Region */
             region: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "ready" | "busy" | "down";
             /** Structured Output */
             structured_output: string;
         };

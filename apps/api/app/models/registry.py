@@ -36,6 +36,7 @@ class ModelConfig(BaseModel):
     context_tokens: int = Field(ge=1000)
     max_output_tokens: int = Field(ge=100)
     region: str | None = Field(default=None, pattern=REGION)
+    max_concurrent: int | None = Field(default=None, ge=1, le=10_000)
 
 
 def parse(raw: str) -> list[tuple[ModelConfig, str]]:
@@ -73,11 +74,8 @@ def build(raw: str, env: dict[str, str], transport: httpx.BaseTransport | None =
         if c.api_key_env and not key:
             raise ModelNotConfigured(f"Model {c.name}: {c.api_key_env} is not set")
         caps = Capabilities(c.structured_output, c.context_tokens, c.max_output_tokens)
-        out.append(
-            ADAPTERS[c.adapter](
-                ModelRef(c.name, c.adapter, c.model, c.location, caps, c.region), base, key, transport
-            )
-        )
+        ref = ModelRef(c.name, c.adapter, c.model, c.location, caps, c.region, c.max_concurrent)
+        out.append(ADAPTERS[c.adapter](ref, base, key, transport))
     return out
 
 
