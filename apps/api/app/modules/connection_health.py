@@ -104,25 +104,34 @@ def connection_sources(conn: Connection, tenant_id: uuid.UUID, row: dict[str, An
     """Every source using this connection, across projects, with freshness."""
     kind = PROVIDER_KIND[row["provider"]]
     table, name = TABLES[kind]
-    rows = conn.execute(
-        select(
-            table.c.id,
-            table.c[name].label("name"),
-            table.c.project_id,
-            table.c.status,
-            table.c.status_reason,
-            table.c.pause_cause,
-            projects.c.key.label("project_key"),
-            projects.c.name.label("project_name"),
+    rows = (
+        conn.execute(
+            select(
+                table.c.id,
+                table.c[name].label("name"),
+                table.c.project_id,
+                table.c.status,
+                table.c.status_reason,
+                table.c.pause_cause,
+                projects.c.key.label("project_key"),
+                projects.c.name.label("project_name"),
+            )
+            .join(
+                projects, (projects.c.tenant_id == table.c.tenant_id) & (projects.c.id == table.c.project_id)
+            )
+            .where(table.c.tenant_id == tenant_id, table.c.connection_id == row["id"])
+            .order_by(projects.c.key, table.c[name])
         )
-        .join(projects, (projects.c.tenant_id == table.c.tenant_id) & (projects.c.id == table.c.project_id))
-        .where(table.c.tenant_id == tenant_id, table.c.connection_id == row["id"])
-        .order_by(projects.c.key, table.c[name])
-    ).mappings()
+        .mappings()
+        .all()
+    )
     states = {
         r["source_id"]: dict(r)
         for r in conn.execute(
-            select(source_sync_state).where(source_sync_state.c.source_kind == kind)
+            select(source_sync_state).where(
+                source_sync_state.c.source_kind == kind,
+                source_sync_state.c.source_id.in_([r["id"] for r in rows]),
+            )
         ).mappings()
     }
     out = []
