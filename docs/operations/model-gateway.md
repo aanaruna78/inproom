@@ -68,7 +68,7 @@ A project that was granted a customer key runs only on models it was granted, an
 Shared by all API processes, in the database. Two short statements are added to each attempt.
 
 - **Full:** a model at `max_concurrent` is skipped for the next model the project may use. Nothing waits in a queue. A slot is a lease: after a crash it frees itself at the call's deadline plus 30 s.
-- **Down:** after 5 failures in a row (unavailable, overloaded, or timed out with at least 5 s to answer) a model is skipped for 30 s. Then one caller tries it. A refusal, rate limit, rejected key or bad request does not count.
+- **Down:** after 5 failures in a row (unavailable, overloaded, or timed out with at least 5 s to answer) a model is skipped for 30 s. Then one caller tries it, and the others keep skipping it until that call ends, however long it takes (INPROOM-254). Only that call decides whether the model has recovered. If its process dies, or its result cannot be recorded, its lease ends first: at its deadline plus 30 s. A refusal, rate limit, rejected key or bad request does not count.
 - `GET …/models` shows `state`: `ready`, `busy` or `down`.
 - If the slot table cannot be reached, calls fail. They never run without the limit.
 - One tenant can fill a model's slots, and failures of one project's calls make all projects skip the model for 30 s.

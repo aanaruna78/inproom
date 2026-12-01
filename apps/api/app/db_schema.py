@@ -1315,7 +1315,7 @@ tenant_model_defaults = Table(
 )
 
 # ---------------------------------------------------------------- model capacity (INPROOM-251)
-# Deployment-wide, no tenant data. The application reaches them only through functions (migration 0033).
+# Deployment-wide, no tenant data. The application reaches them only through functions (0033, 0034).
 
 model_slots = Table(
     "model_slots",
@@ -1332,4 +1332,5 @@ model_health = Table(
     Column("model", Text, primary_key=True),
     Column("failures", Integer, nullable=False, server_default="0"),
     Column("down_until", DateTime(timezone=True)),
+    Column("probe", UUID(as_uuid=True)),  # lease of the recovery probe (INPROOM-254)
 )

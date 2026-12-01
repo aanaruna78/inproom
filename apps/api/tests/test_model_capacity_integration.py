@@ -152,6 +152,112 @@ def test_an_outage_is_skipped_tried_once_and_recovers(e, pair):
     assert ask(e).json()["model"]["name"] == "m0" and state(e) == ["ready", "ready"]
 
 
+COOLED = "UPDATE model_health SET down_until = now() WHERE model=:m"
+
+
+def skipped():
+    with pytest.raises(ModelUnavailable, match="skipped"), mc.slot(*first(), 20):
+        pass
+
+
+@pytest.mark.parametrize("result", ["ok", "failed", "neutral"])
+def test_one_probe_for_as_long_as_it_lasts(e, pair, result):
+    """INPROOM-254: the probe outlives the 30 seconds that its start set."""
+    fail(5)
+    sql(COOLED)
+    error = {"failed": ModelUnavailable, "neutral": ModelRateLimited}.get(result)
+    try:
+        with mc.slot(*first(), 60):
+            sql(COOLED)  # more than 30 seconds later
+            skipped()
+            skipped()
+            assert state(e) == ["down", "ready"]
+            m = get_models()[1]
+            with mc.slot(m.ref, m.base_url, 20):
+                pass  # another model is not affected
+            if error:
+                raise error("x")
+    except (ModelUnavailable, ModelRateLimited):
+        assert error
+    if result == "failed":
+        skipped()  # in cooldown again
+        sql(COOLED)
+    with mc.slot(*first(), 20):
+        pass  # the gate is free
+    assert state(e) == ["ready", "ready"]
+    assert sql("SELECT count(*) FROM model_health WHERE model=:m").scalar() == 0
+
+
+def test_a_dead_probe_frees_the_gate_and_its_late_result_does_not_count(fake):
+    fail(5)
+    sql(COOLED)
+    dead, probe = mc.slot(*first(), 20), mc.slot(*first(), 20)
+    dead.__enter__()
+    sql(COOLED)
+    skipped()
+    sql("UPDATE model_slots SET expires_at = now() WHERE model=:m")
+    probe.__enter__()  # the next caller probes
+    dead.__exit__(None, None, None)  # "it works", but its lease is over and another probe is running
+    sql(COOLED)
+    skipped()
+    probe.__exit__(None, None, None)
+    with mc.slot(*first(), 20):
+        pass
+
+
+def test_an_expired_probe_is_over_before_anyone_calls_again(e, fake):
+    older, dead = mc.slot(*first(), 20), mc.slot(*first(), 20)
+    older.__enter__()
+    fail(5)
+    sql(COOLED)
+    dead.__enter__()
+    sql(COOLED)
+    sql(
+        "UPDATE model_slots SET expires_at = now() "
+        "WHERE lease = (SELECT probe FROM model_health WHERE model=:m)"
+    )
+    assert state(e) == ["ready"]  # its row is still there
+    older.__exit__(None, None, None)  # no probe is running, so this result counts
+    assert sql("SELECT count(*) FROM model_health WHERE model=:m").scalar() == 0
+
+
+@pytest.mark.parametrize("error", [None, ModelUnavailable("x")])
+def test_a_call_from_before_the_outage_does_not_decide_the_probe(fake, error):
+    older, probe = mc.slot(*first(), 20), mc.slot(*first(), 20)
+    older.__enter__()
+    fail(5)
+    sql(COOLED)
+    probe.__enter__()
+    assert not older.__exit__(type(error) if error else None, error, None)
+    sql(COOLED)
+    skipped()
+    probe.__exit__(None, None, None)
+    with mc.slot(*first(), 20):
+        pass
+
+
+def test_many_callers_after_the_cooldown_start_one_probe(fake):
+    fail(5)
+    sql(COOLED)
+    gate, end, entered, refused = threading.Barrier(8), threading.Event(), [], []
+
+    def call():
+        gate.wait(10)
+        try:
+            with mc.slot(*first(), 20):
+                entered.append(1)
+                end.wait(10)
+        except ModelUnavailable:
+            refused.append(1)
+            if len(refused) == 7:
+                end.set()
+
+    work = [threading.Thread(target=call) for _ in range(8)]
+    [t.start() for t in work]
+    [t.join() for t in work]
+    assert (len(entered), len(refused)) == (1, 7)
+
+
 def test_a_failed_try_keeps_it_down(fake):
     fail(5)
     sql("UPDATE model_health SET down_until = now() WHERE model=:m")

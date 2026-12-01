@@ -1,8 +1,8 @@
 """Capacity and outages of models, shared by all API processes (INPROOM-251, story INPROOM-39).
 
-Each call holds a slot (migration 0033) for as long as it lasts. A full or down model raises an error that
-falls back to the next model the project may use. If the slots cannot be reached the call fails: it never runs
-without its limit.
+Each call holds a slot (migrations 0033 and 0034) for as long as it lasts. A full or down model raises an
+error that falls back to the next model the project may use. If the slots cannot be reached the call fails: it
+never runs without its limit.
 """
 
 import logging
