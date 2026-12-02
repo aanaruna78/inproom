@@ -1,0 +1,76 @@
+INPROOM-29 final QA re-test — 26 November 2026
+
+Candidate: d6742684ce8576ce05c5b4718c5eede930bc2861.
+Story: https://aanaruna78.atlassian.net/browse/INPROOM-29
+Remaining defects:
+https://aanaruna78.atlassian.net/browse/INPROOM-177
+https://aanaruna78.atlassian.net/browse/INPROOM-179
+
+QA SIGN-OFF: PASS. Both remaining defects are verified fixed.
+Disposition: approved for Done; no remaining INPROOM-29 QA blocker.
+
+Status at start: story and both defects were In Review, waiting for QA.
+INPROOM-178, 180, 181 and dependency INPROOM-28 were already Done.
+All four subtasks INPROOM-173..176 were already Done.
+
+INPROOM-177 — PASS
+==================
+Fix commit: 17f11cfa27d3f622d1c1ce32c72cbf9494523916.
+The new file revision and verified_ref are written in the same transaction.
+The unchanged crash probe commits a changed file, interrupts the next file,
+runs derive while the code-job retry is still pending, and reads search/files.
+Both APIs now cite the commit that contains the changed code.
+Original skipped-replacement and normal batch citation probes also pass.
+
+INPROOM-179 — PASS
+==================
+Fix commit: 7c4a4ac3cf0dcd0daa897bb83010ca5635a0f13e.
+Branch retirement and file counts use escaped literal prefix matching.
+Retiring feature_one leaves selected featureXone visible; feature-one control
+passes. The committed regression also checks the retained branch's file count.
+Original deselection, immediate withholding and reselect tests pass.
+
+Executed verification
+=====================
+With the local stack migrated and .env exported, from apps/api:
+uv run pytest tests/qa_inproom29.py tests/qa_inproom29_retest.py \
+  tests/test_inproom29_qa.py tests/test_inproom29_retest_qa.py \
+  tests/test_code_search_integration.py tests/test_code_snapshots_integration.py \
+  tests/test_code_resilience_integration.py tests/test_code_filters_unit.py \
+  tests/test_code_symbols_unit.py -v
+Result: 84 passed in 44.08 seconds, no skipped/xfail cases.
+
+INPROOM_FULL_MATRIX=1 uv run pytest tests/security/test_rbac_matrix.py -k '/code/' -q
+Result: 72 passed, 1791 deselected, in 41.34 seconds.
+One existing Starlette/AnyIO deprecation warning was reported.
+
+CI verified successful for the exact tested commit:
+https://github.com/aanaruna78/inproom/actions/runs/45757466097
+https://github.com/aanaruna78/inproom/actions/runs/45757458156
+Current-commit CI provides API lint/migration/full regression/contract checks and
+web typecheck/build verification. Local retest focuses on the code-index acceptance
+and the previously failed boundaries.
+
+Acceptance coverage
+===================
+AC 1, 4: exact commit/path/blob citations, drift, rollback, interrupted batches;
+        URL encoding and original stale-replacement cases.
+AC 2: Python/JS/TS/Go/Java fixtures, exact names/lines/containers/imports,
+      isolated syntax failures and parser limits.
+AC 3: unchanged-file and rename blob reuse; removal and rename evidence.
+AC 5: truncated/inaccessible/LFS/binary/vendor/symlink/submodule filter coverage;
+      skipped replacements do not expose false citations.
+AC 6: batching, retry-after, crash/outage recovery, revision/symbol idempotency;
+      citation validity while a retry is pending.
+AC 7: CODEOWNERS matching, mixed per-file verified commits, search/files owners.
+AC 8: all code-route role checks, paused/excluded/deselected sources, reselect;
+      tenant/isolation regression checks in current-commit CI.
+
+Scope and evidence
+==================
+Real local PostgreSQL/SeaweedFS, signed test identities and fake GitHub transport.
+No live third-party repository validation or browser E2E (API-only story).
+No application code changed during this retest. Existing local QA files preserved.
+The bundle contains the report, unchanged independent probes, committed boundary
+regressions, current runbook and complete executed retest/role output.
+

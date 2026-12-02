@@ -1,0 +1,120 @@
+INPROOM-29 QA retest — 25 November 2026
+
+Candidate: ea207548192c1e788e6674e337fafe5d81f77d55.
+Original candidate: 55fa98a04dd8420e6a407f3be4559ba84b60433f.
+Story: https://aanaruna78.atlassian.net/browse/INPROOM-29
+CI: https://github.com/aanaruna78/inproom/actions/runs/45656380389
+CI independently verified completed/success for the exact candidate SHA.
+
+VERDICT: FAIL — INPROOM-177 and INPROOM-179 need further remediation.
+Original seven cases pass; failure-boundary and exact-branch retirement cases fail.
+
+Original fixes assessed
+======================
+
+INPROOM-177 (681f25a): original binary/LFS replacement and normal RUNNING-batch
+citation cases PASS. Crash boundary FAIL, described below; bug returned In Progress.
+INPROOM-178 (a49757a): rollback restoration PASS, including A->B->A->B regression,
+snapshot/drift state, stored-blob reuse and no duplicate live symbols.
+INPROOM-179 (2ca844e): original deselection PASS. Immediate search/files/raw
+withholding and simple reselect regression pass. Wildcard-branch retirement FAIL,
+described below; bug returned In Progress.
+INPROOM-180 (a8466f6): ownership at the per-file cited commit PASS in original and
+mixed-provenance partial snapshot regression; files API included.
+INPROOM-181 (3e3be74): permalink escaping PASS for #, ?, percent, spaces and Unicode,
+preserving literal path reporting and line fragments.
+
+Focused run: 38 passed, no skipped/xfail tests:
+  uv run pytest tests/qa_inproom29.py tests/test_inproom29_qa.py \
+    tests/test_code_search_integration.py tests/test_code_snapshots_integration.py \
+    tests/test_code_resilience_integration.py -v
+
+Additional boundary probes: 2 failed, 1 passed:
+  uv run pytest tests/qa_inproom29_retest.py -v
+
+Run commands from apps/api with .env exported and the local stack migrated.
+The qa_ files are explicitly invoked and outside default test_ collection.
+The new retest probe is a local uncommitted QA artifact.
+
+Remaining findings
+==================
+
+INPROOM-177
+**QA retest: FAIL — incomplete fix at `ea207548192c1e788e6674e337fafe5d81f77d55`.** Original three cases now pass, but commit provenance is still wrong after a mid-job failure (story AC 1, 6).
+
+**Reproduce:**
+1. Fully index A with src/billing.py defining charge.
+2. At B, replace src/billing.py with refund and also change web/handler.ts.
+3. Interrupt/raise in record_revision for web/handler.ts, after the earlier billing revision committed. The code job queues a retry.
+4. Run the already-queued derive job before retrying the code job.
+5. Search refund and GET code/files for src/billing.py.
+
+**Observed:** Both search and file API serve B's new refund code but cite A, which never contained refund. The worker's retry state does not prevent serving this incorrect citation.
+
+**Cause:** record_revision commits a new current revision in its own transaction but leaves the item's old verified_ref in place. _verify updates verified_ref only after the full loop; a later failure skips it. An asynchronous derive can then make the new symbols searchable with the old commit.
+
+**Expected:** Current revision identity and its verified commit must become visible atomically, or queries must detect the mismatch and withhold/fall back to the revision's correct commit. No returned citation may combine new code with an old commit, including while retry is pending.
+
+**Probe:** `apps/api/tests/qa_inproom29_retest.py::test_changed_file_citation_is_correct_even_if_the_code_job_crashes` fails for both search and file citation commits. Invoke explicitly with .env exported and stack migrated. Evidence will be attached to this bug and INPROOM-29.
+
+Original focused run: 38 passed, including all seven unchanged original QA cases; these do not exercise the interruption boundary. Returning this bug to In Progress for remediation.
+
+INPROOM-179
+**QA retest: FAIL — branch-retirement regression at `ea207548192c1e788e6674e337fafe5d81f77d55`.** The original deselected-branch access test now passes, but retiring one branch can exclude a different branch that remains selected.
+
+**Reproduce:**
+1. Select and index main, feature_one, and featureXone. Put keep.py defining keep_branch on featureXone.
+2. Update selected branches to main and featureXone (deselect feature_one only).
+3. Run sync/code/derive jobs.
+4. Search keep_branch on still-selected featureXone.
+
+**Observed:** No hit. _retire_deselected marks the selected sibling's CURRENT item EXCLUDED as well. Its COMPLETE snapshot then causes the indexer to skip restoring it.
+
+**Control:** Repeating with retired name feature-one instead of feature_one passes.
+
+**Cause:** _retire_deselected uses SQL LIKE `feature_one:%` without escaping underscore; SQL '_' matches any single character, so it also matches featureXone. Percent-bearing branch names require equivalent literal handling.
+
+**Expected:** Retirement matches the exact branch component only. Deselected content is withheld, while all still-selected branches remain visible and unchanged. Use a branch-column/exact split comparison or properly escaped LIKE.
+
+**Probe:** `apps/api/tests/qa_inproom29_retest.py::test_retiring_a_branch_never_excludes_a_different_selected_branch[feature_one]` fails; [feature-one] control passes. Branch-boundary run overall: 2 failed, 1 passed, including the INPROOM-177 interruption check.
+
+Evidence will be attached to this bug and INPROOM-29. Returning this bug to In Progress; regression is directly in the retirement part of its fix.
+
+Controls and scope
+==================
+
+Retiring feature-one instead of feature_one passes: the failure is caused by the
+literal underscore being interpreted as SQL LIKE syntax.
+The interruption is injected after a real committed changed revision and before
+the next file is recorded; the worker genuinely queues a retry, and its independent
+derive job runs. Both search and code/files produce the wrong commit.
+These are local real-PostgreSQL/SeaweedFS tests with fake GitHub HTTP transport and
+signed test identities. No live provider/deployed environment validation.
+No application implementation was changed during QA.
+
+Checks
+======
+
+make migrate: PASS; migration 0018 adds verified_ref and RETIRED status.
+make lint and web typecheck: PASS.
+npm run gen:api:check: PASS.
+Additional retest probe lint/format: PASS.
+Full make test: PASS — 1,285 passed in 475.20 seconds, no skipped/xfail tests.
+Includes migration upgrade/downgrade/upgrade, forced RLS and schema drift checks.
+OpenAPI and RBAC matrix drift checks, web typecheck: PASS.
+Exhaustive code-route role matrix: PASS — 72 passed, 1694 deselected.
+One existing Starlette/AnyIO deprecation warning was reported.
+
+Jira outcome
+============
+
+INPROOM-178, INPROOM-180, INPROOM-181: PASS comments posted; moved to Done.
+INPROOM-177, INPROOM-179: FAIL comments with detailed reproduction posted;
+returned to In Progress. No duplicate bug was filed for these incomplete fixes.
+INPROOM-29: returned to In Progress; QA sign-off remains withheld.
+
+Evidence bundle: INPROOM-29-retest-ea20754.zip, attached to the story and both
+remaining bugs. Includes this report, original and boundary probes, full suite,
+focused, boundary, role-matrix, lint and type-generation outputs.
+Local raw output directory: apps/api/build/qa/inproom29-retest/.
+

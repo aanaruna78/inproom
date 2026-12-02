@@ -1,0 +1,74 @@
+QA validation: INPROOM-30, INPROOM-31, INPROOM-32
+Date: 26 November 2026 (Asia/Kolkata)
+Baseline: main 7684819dc25caee0fc45e398d1b8a6e7dd1456d3
+CI: https://github.com/aanaruna78/inproom/actions/runs/45789744469
+Independently checked: completed/success, exact baseline SHA.
+
+DECISIONS
+INPROOM-30: FAIL; return In Progress. INPROOM-210 blocks sign-off.
+INPROOM-31: own functional/security checks PASS; retain In Review pending its existing blocking dependency INPROOM-30. No new defect in its own propagation/feed functionality found.
+INPROOM-32: FAIL; return In Progress. INPROOM-207, 208 and 209 block sign-off.
+
+EXECUTED SHARED CHECKS
+make migrate: pass.
+make test: pass, 1,415 API unit/integration/security tests in 272.27 seconds; OpenAPI and RBAC contract checks and web TypeScript check pass.
+make lint: pass, API Ruff lint/format and web TypeScript check.
+apps/web npm run gen:api:check: pass; generated schema has no tracked diff.
+Focused exhaustive actor matrix: INPROOM_FULL_MATRIX=1 uv run pytest tests/security/test_rbac_matrix.py -k 'provenance or policy or knowledge' -q
+Result: 267 passed, 1,791 deselected, 140.29 seconds.
+An earlier broad matrix was stopped after 344 passes because the selection included the whole security file; it is not counted as a completed check. The focused completed run is the evidence used here.
+
+INDEPENDENT PROBES
+With .env exported, from apps/api:
+uv run pytest tests/qa_inproom303132.py tests/qa_inproom30history.py -v --tb=short
+Result: 11 failed, 1 passed (12 cases), grouped into four defects below. These QA files deliberately do not match default test collection; explicit execution reproduces failures against this baseline.
+The passing probe checks repeated pause, privacy of two citations, restoration, one source event per state change, and limit=1 cursor pagination without gaps/duplicates.
+
+DEFECTS
+INPROOM-210 (High), INPROOM-30 AC1/2/5:
+Historical provenance uses mutable current-item/catalog fields. After file content changes at commit B, resolving the original seq=1 code citation changes verified_ref and the blob URL from A to B while the content hash/seq still describe A. After a Confluence page changes from Ada/version3 to Grace/version4, resolving seq=1 falsely reports Grace/version4's modified time. Preserve revision-specific metadata, or explicit unknowns where unavailable; never substitute the latest revision's facts.
+Affected sub-tasks 182 and 184. Related 177 was fixed for code-search citations; this is a distinct provenance resolver path, so the older issue was not reopened.
+
+INPROOM-207 (High), INPROOM-32 AC3/5:
+Default local embedding of queries !!!, whitespace, or Chinese text produces a zero vector. With indexed content, cosine produces NaN and response serialization raises ValueError; actual HTTP500. Return a controlled validation/result response with finite scores.
+Affected sub-task 205. Three reproduced cases.
+
+INPROOM-208 (Medium), INPROOM-32 AC2/5:
+HTTP embedding adapter accepts NaN, Infinity, all-zero vectors and duplicate response indexes. Non-finite vectors fail downstream storage outside permanent-input isolation; zero vectors make cosine undefined; duplicate indexes misassociate vectors with inputs. A null data member also raises AttributeError rather than EMBEDDING_REJECTED. Validate numerical suitability and index/response shape before storage and classify malformed responses consistently.
+Affected sub-task 204. Five reproduced cases; null-member evidence supplements the four cases in the original bug description.
+
+INPROOM-209 (Medium), INPROOM-32 AC5:
+A query embedder raising EmbeddingRejected (real adapter classification for other 4xx/malformed/wrong dimensions) escapes search's exception handling. Valid API query returns HTTP500/Internal Server Error. Map this to an actionable problem response with stable code.
+Affected sub-task 205. One reproduced case.
+
+AC COVERAGE
+INPROOM-30:
+AC1/2: source/revision/section/symbol/Jira-field metadata, missing fields and object-store degradation pass existing tests; historical revision probes fail as 210.
+AC3: policy defaults, If-Match, idempotence, version/audit/outbox pass test_source_policies_integration.py.
+AC4/6: mixed-batch masking, cross-tenant/project, denied audits, viewer/manager boundary and exhaustive roles pass provenance tests and focused matrix.
+AC5: superseded/stale signal decisions pass test_provenance_freshness_integration.py and code tests, but historical identity remains incorrect (210).
+AC7: classification cap, immediate restoration, raw/document/search/live and branch visibility pass policy/visibility suites.
+AC8: normalized conflicts/duplicates and hidden-peer exclusion pass freshness suite.
+
+INPROOM-31:
+AC1/2: item/source invalidation/restoration, retention purge, branch deselection and settings/cap changes pass feed and visibility suites.
+AC3: ordered gap-free cursor paging passes knowledge feed code tests and independent limit=1 pause/restore probe.
+AC4: read paths agree for every withholding reason, including Jira security and code branches, in visibility and Jira-security suites.
+AC5: idempotence, transaction rollback, feed sequence allocation and object-store outage/recovery pass feed/knowledge ops suites.
+AC6: tenant/RBAC/audits and identifier-only feed pass security and feed tests.
+AC7: refresh coalescing, paused-source skips, source verification/status pass test_knowledge_ops_integration.py.
+AC8: docs/operations/knowledge-propagation.md and contracts reviewed; checks pass.
+Own scope passes. Existing INPROOM-30 -> INPROOM-31 blocker prevents completion until 210 is fixed/retested.
+
+INPROOM-32:
+AC1: deterministic section/symbol chunks and resolvable current citations pass chunking/chunks suites; historical provenance dependency tracked in 210.
+AC2: tenant dedupe, batch commits and unchanged-text reuse pass embed suite; malformed adapter vectors fail independent probes (208).
+AC3: ordinary relevant/current/authorized search and source citation tests pass; zero-feature queries fail (207).
+AC4: withheld/deleted/paused/cap/superseded/other-model and tenant/project isolation pass integration/security tests.
+AC5: ordinary outage/429/permanent per-input failures/reindex recovery pass existing tests; malformed gateway and rejected query paths fail (208/209).
+AC6: model coexistence and active-model filtering/reindex pass index suite. Handoff/runbook uses immediate configured-model activation and reduced results until reindex; no zero-downtime switch was demonstrated.
+AC7: index/failure counts, retention cleanup, contracts and docs/operations/vector-index.md reviewed and tested.
+
+BOUNDARIES
+Local isolated test database and fake Confluence/Jira/GitHub transports; actual local PostgreSQL/pgvector and object storage. No paid/live embedding service used. The local provider has documented lexical quality; hosted semantic relevance and production-scale approximate-index recall were not measured. These stories are API only; no new browser UI is in scope.
+No product code changed. Existing unrelated local QA/IDE artifacts preserved. QA probes/reports remain uncommitted for review.

@@ -1,0 +1,87 @@
+INPROOM-28 QA retest — 25 November 2026
+
+Candidate: 695eb279d5852b67af8fcc417c65e0a874ac11ba.
+Original candidate: b4c7b8d207cc24e7699a80ad71fd37440493fbd6.
+Story: https://aanaruna78.atlassian.net/browse/INPROOM-28
+
+Verdict: original four fixes VERIFIED; story QA remains FAIL because of INPROOM-172.
+
+Original defects
+================
+
+INPROOM-168 / ba3ca9a: VERIFIED. Collision probes and heading-path stability
+pass; anchors now reserve emitted suffixes and use the parent heading anchor.
+Producer version increases to parse@2 to distinguish changed output semantics.
+
+INPROOM-169 / 2512707: VERIFIED. Original 10,000,001-character HTML/Markdown
+table probes now fail with PARSE_LIMIT_EXCEEDED. Added regression coverage
+also checks heading and DOCX cell budgets.
+
+INPROOM-170 / beb2b98: VERIFIED. Original HTML/Markdown heading-only documents
+parse; upload -> derive -> document returns success. Regression coverage adds
+Confluence headings and DOCX title/heading-only documents. Truly empty fixtures
+retain their specific failures.
+
+INPROOM-171 / 695eb27: VERIFIED. Nested table probe retains Before, Inner,
+After and Sibling; regressions cover multiple nested cells, caption retention,
+block separation and irregular/unclosed table tags.
+
+Focused command (apps/api, .env exported):
+uv run pytest tests/qa_inproom28.py tests/test_inproom28_qa.py \
+  tests/test_content_parsing_unit.py -v
+Result: 64 passed, no skipped/xfail tests. Includes all 12 original, unchanged
+independent QA probes and their committed regression copies.
+
+New upgrade defect — INPROOM-172 (Medium)
+=========================================
+
+https://aanaruna78.atlassian.net/browse/INPROOM-172
+Blocks INPROOM-28; relates to INPROOM-168 and INPROOM-167.
+
+Reproduce:
+1. Upload a valid Markdown document under producer version 1; leave parse PENDING.
+2. Upgrade registration to version 2.
+3. Invoke the runbook's POST content/invalidate with producer="parse".
+4. Drain the tenant's derive jobs.
+5. Read the document API and project parse-failures list.
+
+Actual: document GET is 200 with producer_version=2; the same current revision
+is also listed as failed with UNKNOWN_PRODUCER, detail parse@1.
+Expected: successful current-parser rebuild leaves no obsolete actionable failure.
+
+Cause: invalidation leaves old PENDING rows; the new worker marks the old version
+FAILED, emits content.parse.failed, and successfully builds v2. The failure list
+includes obsolete versions as well as the current parser.
+
+Control: READY v1 -> invalidate -> v2 succeeds with no stale failure.
+The failing case is specifically queued PENDING work at deployment.
+No data loss was observed. Both variants use real local PostgreSQL/SeaweedFS;
+the test switches the registered producer version to model an upgrade.
+
+Reproducer (apps/api, .env exported):
+uv run pytest tests/qa_inproom28_upgrade.py -v
+Result: 1 failed (PENDING), 1 passed (READY).
+This qa_ file is explicitly invoked and is outside default pytest collection.
+
+Checks
+======
+
+make lint: PASS; includes web typecheck.
+npm run gen:api:check: PASS.
+Additional upgrade probe lint/format: PASS.
+Full make test: PASS, 1,201 passed in 382.52 seconds; no skipped/xfail tests.
+OpenAPI and role-matrix drift checks, web typecheck: PASS.
+Migration round-trip and database/schema checks: PASS in full suite.
+CI: PASS for this exact SHA, runs 45627017977 and 45627007180:
+https://github.com/aanaruna78/inproom/actions/runs/45627017977
+https://github.com/aanaruna78/inproom/actions/runs/45627007180
+
+Jira outcome: INPROOM-168, INPROOM-169, INPROOM-170, INPROOM-171 each received
+a PASS verification comment and were moved to Done. INPROOM-172 is open and
+blocks INPROOM-28. The story's existing In Progress status was preserved.
+Retest report, probes and executed outputs are in INPROOM-28-retest-695eb27.zip,
+attached to the story and new upgrade bug.
+
+Scope: local API/integration validation, fake provider HTTP transports; no live
+Confluence or deployed environment validation. No application code was changed
+during retest. The additional upgrade probe is an uncommitted QA artifact.

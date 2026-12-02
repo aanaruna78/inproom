@@ -1,0 +1,76 @@
+QA RETEST: INPROOM-36 / INPROOM-232 / INPROOM-233
+Date: 30 November 2026 (Asia/Kolkata)
+Candidate: 324d04149e81aa4495aaa6a0075a9ed3b9ac2324
+Repository: main; remote HEAD independently confirmed to match.
+Original failed QA: a5083b98f60fae58b3e511c50b82495782a01f39.
+
+VERDICT: INPROOM-232 PASS; INPROOM-233 PASS. INPROOM-36 own-scope retest PASS; story closure remains held pending INPROOM-35 QA.
+
+SCOPE AND BASELINE
+Resumed at the user's request on the published candidate named in the developer hand-off. Read live Jira states, fix comments and the story's remaining dependency. INPROOM-232, INPROOM-233 and INPROOM-36 started In Review. All four INPROOM-36 subtasks are Done. INPROOM-35 remains In Review and has not received independent QA sign-off.
+Stopped the stale API process on port 8000 before the browser run. Playwright started a fresh API and a production Next.js build from the clean tracked candidate. No new migration was required; the dedicated test database was freshly migrated by make test.
+The earlier 11:46 browser attempts overlapped the developer's runs and failed at build/startup. They are not test failures on this candidate and are not used as final evidence. The paused isolated run is preserved separately in build/qa-36-retest/. All final results below come from this resumed run on 324d041.
+No application source was changed, committed or pushed during this QA retest. Existing untracked work was preserved.
+
+FIXES REVIEWED
+31b5281: committed copies of the independent QA browser probes; expected-failure markers removed by the two subsequent fix commits. The committed copy accepts 200 or 201 for the idempotent baseline snapshot.
+7cd8a04 / INPROOM-232: memory snapshots expose before/next/total; Browse pages older/newer versions and displays range/total while retaining the selection. API coverage checks multiple page sizes; browser coverage traverses 23 versions exactly once and opens version 1.
+bdd2728 / INPROOM-233: reads produce data or a problem, including empty error bodies and unreachable APIs. Panes show scoped errors, trace IDs when available and Try again links, preserving the usable parts of the page. Failed reads no longer assert empty content, missing index times or a nonexistent project.
+324d041 / INPROOM-36: Browse uses case-insensitive title order with its matching cursor; trace types filtering is restored; the browser exercises epic -> story -> supporting document. Docs, OpenAPI and web types are synchronized.
+
+ORIGINAL PROBES
+apps/web/e2e/qa-inproom36.spec.ts is byte-for-byte identical to the independent probe in the original failed-QA ZIP.
+SHA256: 43503e033eec70c9f59720c7534bc661a33e586c54d15f3fefdf79e69d28723e.
+All four cases are run one at a time in separate Playwright invocations. This preserves the original assertions while avoiding an idempotent snapshot created by a preceding case causing the original 233 setup to expect 201 when the correct response is 200. No assertion was weakened, skipped or marked as an expected failure in this independent file.
+Case 0 (Jira/no JavaScript): 1 passed in 27.7s.
+Case 1 (original eleven-version snapshot reproduction): 1 passed in 38.0s.
+Case 2 (original trace/snapshot outage reproduction): 1 passed in 23.5s.
+Case 3 (1920px/640px reflow and axe): 1 passed in 23.1s.
+All four invocations returned exit code 0.
+
+EXECUTED VERIFICATION
+Full make test: 1,585 passed, no failed/skipped tests, in 395.83 seconds; command returned 0. Three existing warnings concern AnyIO deprecation, pgvector reflection and Alembic computed-default reflection. Contract/RBAC drift and TypeScript checks in the same command also passed.
+All 33 tracked browser tests passed in 5.7 minutes, exit code 0. This includes the four committed QA probes, 23-version paging, expanded read-failure/recovery cases, actual Jira epic/story/document journey, keyboard/theming/responsiveness and axe. No failed/expected-failure marker was used for either fixed defect.
+Fresh make lint contracts-check rbac-matrix-check returned 0 (Ruff lint/format, TypeScript and OpenAPI/RBAC drift); npm run gen:api:check returned 0 without tracked changes.
+CI: https://github.com/aanaruna78/inproom/actions/runs/46366404156
+Independently checked: API job 141673021388 and Web job 141673021037 both completed successfully. API checkout logs contain the exact candidate SHA. API CI includes lint, migration, regression, tenant isolation, RBAC and contract checks; Web includes generated API types, typecheck and production build. CI does not execute the browser suite; fresh local browser results are recorded above.
+
+ACCEPTANCE AND RETEST RESULTS
+INPROOM-232: PASS. The unchanged original reproduction now finds a paging control. The delivered 23-version browser regression reaches every version exactly once, preserves selection and opens version 1; the API regression passes at four page sizes.
+INPROOM-233: PASS. Both originally concealed outages show scoped errors and trace IDs. Expanded read failures with problem/empty/dropped responses and Try again recovery also pass in the complete browser suite.
+AC1: sources, sync health/data-as-of, kind browsing, canonical revision/access/freshness/original link, title sorting and snapshot history are covered by browser/API tests.
+AC2: citations, excerpts, explanations, evidence verdicts, semantic degradation and freshness filters are covered by the delivered browser suite and API regression.
+AC3: graph/table equivalence, supporting-document traces and evidence/freshness are covered; the actual Jira epic/story/document browser journey and original no-JavaScript journey are included. Error and recovery scenarios now preserve truthful state.
+AC4: other-tenant/non-member 404 and withheld content are covered by browser tests and the fresh regression's isolation/RBAC/visibility suites.
+AC5: empty project, SVG cap 24, complete paged graph table/content list and saved-snapshot paging are covered.
+AC6: keyboard drawer actions, selection preservation, density, light/dark and narrow layouts, plus axe with zero serious/critical violations, are covered by browser checks. Original QA additionally checks 1920px and 640px reflow.
+AC7: current docs/OpenAPI/web types, executed tests, original probes and screenshots are supplied in the retest evidence bundle. The story now records the agreed /graph/trace?key= route; the promised types filter is implemented and tested.
+
+REMAINING LIMITS AND DEPENDENCY
+INPROOM-35 is still In Review and has not been through its own QA. Passing the relevant memory regression and snapshot-paging checks here does not sign off the whole dependency story. Under the established dependency gate, INPROOM-36 stays In Review pending INPROOM-35 QA completion; its own functional retest can pass while closure is held.
+Known hand-off limits remain: the evidence column needs horizontal scrolling around 1280px; upload authors show user IDs; browser coverage does not exercise code-file/component graph navigation; visual regression baselines, actual 200% browser zoom and screen-reader user testing are not established by this run. These are documented limits, not newly verified capabilities.
+The INPROOM-230 subtask description still names the old trace route. The story's amended route is the current agreement; this retest does not edit that subtask.
+Scope is local real PostgreSQL/object storage/Keycloak, production Next.js, headless Chrome, local embedding mode and fake external connector transports. No live provider, hosted-model-quality or production-load assessment was performed.
+
+REPRODUCTION
+From repository root, with the healthy local stack and a fresh API:
+  make test
+  make lint contracts-check rbac-matrix-check
+  set -a
+  source .env
+  set +a
+  export E2E_SCREENSHOT_DIR="$PWD/build/qa-36-final-retest/screenshots"
+  cd apps/web
+  npm run gen:api:check
+  mapfile -t qa_specs < <(git ls-files 'e2e/*.spec.ts')
+  npx playwright test "${qa_specs[@]}"
+
+Run the original local probe file separately per case:
+  npx playwright test qa-inproom36.spec.ts --grep 'Jira requirement to supporting document'
+  npx playwright test qa-inproom36.spec.ts --grep 'saved snapshots remain discoverable'
+  npx playwright test qa-inproom36.spec.ts --grep 'partial API failures are reported'
+  npx playwright test qa-inproom36.spec.ts --grep '1920px and half width reflow'
+
+CLOSEOUT
+Both original QA blockers are cleared and approved for Done. Independent retest comments and after-fix evidence are posted to INPROOM-232/233; the full retest bundle and AC mapping are posted to INPROOM-36. INPROOM-36 remains In Review pending INPROOM-35 QA. This run does not close or sign off INPROOM-35.
+Evidence: build/qa-36-final-retest/ and the retest ZIP attached to Jira. The bundle excludes environment files and raw browser traces/session data; any JWT literal in a secret-scrubber test ID is redacted only in the shared log.

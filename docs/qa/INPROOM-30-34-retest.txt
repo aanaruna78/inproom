@@ -1,0 +1,64 @@
+QA RETEST: INPROOM-30 through INPROOM-34
+Date: 27 November 2026 (Asia/Kolkata)
+Baseline: main c08fad6bfc467375e097752c49327664b7af3538
+Remote HEAD independently checked: matches this checkout.
+Original failed QA baseline: 14868c4b7649a97cdba8aebd9502f8e397aa066c.
+
+VERDICTS
+INPROOM-30: PASS local retest. Historical Confluence author/time and git commit/permalink probes pass; INPROOM-210's previously reproduced failure is cleared.
+INPROOM-31: PASS local retest. Its privacy/restore/feed-pagination probe passes, with the previous INPROOM-30 QA dependency now passing.
+INPROOM-32: PASS local retest. All original INPROOM-207/208/209 cases pass: zero-feature queries, malformed numeric vectors and response indexes, null response entries, and rejected query embeddings.
+INPROOM-33: PASS local retest under the amended AC8. INPROOM-219/220 cases pass: provider rejection produces a controlled response, and unsupported zero-feature semantic retrieval no longer produces a 500. The golden evaluator enforces the recorded local-model thresholds and comparisons.
+INPROOM-34: PASS local retest. All original INPROOM-221/222/223 cases pass: obsolete evidence hidden before re-extraction, duplicate links removed after content divergence, and manual links remain hidden after deletion and purge.
+
+EXECUTED CHECKS
+Original independent QA files were run unchanged and explicitly: 19 passed, 0 failed, 0 errors, 0 skipped, in 8.88 seconds. Previously these same 19 cases produced 17 failures and 2 passes.
+make lint passed: Ruff lint, format check (245 files), web TypeScript.
+Web npm run gen:api:check passed, with no tracked change.
+Full regression: 1,512 passed in 354.03 seconds; OpenAPI/RBAC drift and web TypeScript checks passed.
+Expanded authorization: 435 passed; golden evaluation: 2 passed (437 total, 284.80 seconds).
+Fresh golden evaluation: hybrid recall@5=1.0, MRR=0.969, evidence=19/19, zero leaks; keyword MRR=1.0, so the gap is 0.031 and meets the amended 0.05 limit.
+Execution details and raw logs/JUnit reports are in build/qa-30-34-retest/.
+The fresh dedicated QA database was upgraded through migration 0026_revision_provider_meta.
+The linked CI run's API and Web jobs were independently checked: both completed successfully, including lint/migrate/test/contracts and typecheck/build respectively.
+CI run: https://github.com/aanaruna78/inproom/actions/runs/46015521367
+
+FIXES REVIEWED
+1be31d8, INPROOM-207/220: unusable query vectors produce no semantic candidates; undefined stored cosine distances are filtered.
+4cce076, INPROOM-208: the adapter validates object entries, dimensions, finite/nonzero numeric vectors and exact one-to-one index mappings before storage.
+7695049, INPROOM-209/219: rejected query embedding maps to 422 EMBEDDING_REJECTED for search/semantic retrieval; hybrid degrades to keyword candidates.
+a4640bb, INPROOM-210: migration 0026 stores provider metadata per revision, ingest records Confluence author/time and git commit, and historical provenance uses those recorded facts. Missing legacy historical metadata is explicit rather than borrowed from the current revision.
+aa43647, INPROOM-221: graph edge reads require the stating item's current revision.
+e82c03e, INPROOM-222: duplicate assertions are checked against both current hashes, and unchanged twins are re-extracted after a twin's content changes. The added three-document regression checks stored-row convergence and no endless requeue.
+fa96053, INPROOM-223: manual edges require both endpoints to remain shown; deletion/purge does not turn them into unresolved links.
+c08fad6, INPROOM-33: the golden gate includes the amended AC8 MRR margin.
+
+INPROOM-33 ACCEPTANCE CHANGE
+The current Jira description and retest hand-off explicitly amend AC8 on 27 November 2026:
+- hybrid meets the absolute recall@5 and MRR thresholds;
+- hybrid recall@5 is at least that of either single mode;
+- hybrid MRR is within 0.05 of the better single mode;
+- zero leaks.
+The fixture's absolute thresholds are recall@5 >= 0.9 and MRR >= 0.8, with mrr_margin=0.05. The test now checks both relative recall and MRR comparisons.
+The earlier strict requirement to beat keyword on the local hash embedder is no longer the local QA gate. This retest does not demonstrate hosted semantic improvement; no hosted model was called. See retrieval-eval.md in the evidence folder for fresh measured results.
+Jira: https://aanaruna78.atlassian.net/browse/INPROOM-33
+
+REPRODUCTION
+With the local stack healthy, from repository root:
+  make test
+  make lint
+  set -a
+  source .env
+  set +a
+  cd apps/api
+  uv run pytest tests/qa_inproom303132.py tests/qa_inproom30history.py tests/qa_inproom3334.py -v --tb=short
+
+Expanded selection (from apps/api, with environment loaded):
+  INPROOM_FULL_MATRIX=1 INPROOM_RETRIEVAL_REPORT=../../build/qa-30-34-retest/retrieval-eval.md uv run pytest tests/security/test_rbac_matrix.py tests/test_retrieval_golden_integration.py tests/test_retrieval_golden_code_integration.py -k 'provenance or policy or knowledge or graph or golden' -q
+
+The original probes remain untracked QA artifacts, separate from their newly committed equivalents in test_inproom30_qa.py, test_inproom30_history_qa.py, test_inproom31_qa.py, test_inproom32_qa.py, test_inproom33_qa.py and test_inproom34_qa.py. The committed equivalents run in the normal regression suite.
+
+SCOPE AND CLOSEOUT
+Local API retest using real PostgreSQL/pgvector and object storage, in-process HTTP clients, fake external connector transports, and local-hash-v1 embeddings. Probes and expanded checks ran in inproom_qa_3034_retest; make test used the normal dedicated test database.
+No hosted semantic-quality, production-load or live provider assessment was performed. The earlier report remains the historical failed baseline; this file records the retest.
+The previously reported QA blockers are cleared on this baseline within the stated local scope. Jira workflow statuses and comments have not been changed by this retest.

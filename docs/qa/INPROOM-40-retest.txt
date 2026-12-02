@@ -1,0 +1,96 @@
+INPROOM-40 QA retest — 2026-12-02 (Asia/Kolkata)
+Revision: main 15bf6bd, pulled with --ff-only from ff6a11d.
+Verdict: FAIL / hold sign-off for one new concurrency regression.
+
+The six original findings (INPROOM-259 through INPROOM-264) are addressed.
+All 11 original independent probes pass, including the actual SIGKILL crash
+test, cross-project reservation concurrency, fallback, stale golden report,
+date boundaries, tenant usage lines, and versions on provider errors.
+The ceiling-race probe was updated to verify the chosen serialization:
+an admin update waits for a reservation already in progress; attempts after
+the update see the lowered ceiling and are denied. Lowering a budget below
+already reserved usage is allowed; existing reservations remain accounted.
+
+New finding — P2: project-budget changes can deadlock attempt recording
+--------------------------------------------------------------------
+Locations:
+  apps/api/app/modules/settings.py:392 and :419
+  apps/api/app/modules/model_budget.py:103
+  apps/api/app/modules/models.py:425 and :427
+
+The settings endpoint locks the projects row first, then the project's
+model_usage_project row via hold_month(). The model attempt transaction
+locks model_usage_project first in reserve(), then inserts model_attempts.
+That insert checks its foreign key to projects, needing a key-share lock
+which conflicts with the settings endpoint's project FOR UPDATE lock.
+
+Reproduction:
+  1. Set a project token budget to 20000 and configure a local fake provider.
+  2. Start a model task. Pause immediately after reserve() succeeds, while
+     its transaction still owns the usage row, before model_attempts insert.
+  3. Concurrently PUT project settings, lowering the budget to 15000.
+     Pause coordination waits until settings reaches hold_month(), after it
+     has acquired the project's FOR UPDATE lock.
+  4. Resume attempt recording. The two transactions now wait on each other.
+
+Actual:
+  PostgreSQL reports psycopg.errors.DeadlockDetected. In both observed runs
+  the settings request was the victim; the task returned 200 and the settings
+  update failed. With TestClient exception propagation disabled, the update
+  returned HTTP 500, body 'Internal Server Error'.
+
+Expected:
+  Both requests complete with defined success/validation semantics and
+  without a deadlock. These limits leave sufficient room for the task.
+
+The test only coordinates transaction scheduling; it calls the actual task
+and settings HTTP endpoints, real reserve/hold/record functions, PostgreSQL
+foreign keys and application-role RLS. The application logic is unmodified.
+
+Suggested correction:
+  Use one lock order across settings changes and the complete attempt
+  transaction, including project locks taken implicitly by foreign keys.
+  Check reservation, early-release and final-settlement paths against that
+  order. Preserve serialization with tenant/project budget updates.
+
+Evidence and reproduction
+--------------------------
+apps/api/tests/qa_inproom40.py:
+  test_project_budget_update_during_attempt_recording_does_not_deadlock
+
+From repository root:
+  set -a
+  source .env
+  set +a
+  cd apps/api
+  uv run pytest -q tests/qa_inproom40.py --tb=short
+
+build/qa-inproom40-retest/independent.txt:
+  Original 11 probes: 11 passed, 2 warnings in 4.28s.
+build/qa-inproom40-retest/lock-order.txt:
+  First additional lock-order probe failed; includes PostgreSQL deadlock
+  details and SQL. TestClient initially propagated the server exception.
+build/qa-inproom40-retest/independent-final.txt:
+  11 passed, 1 failed, 2 warnings in 6.01s; confirms HTTP 500 from settings.
+build/qa-inproom40-retest/regression.txt:
+  384 passed, 1 skipped, 3 warnings in 103.56s.
+  Model/settings/RLS regressions all passed; the skip is Anthropic plain
+  JSON mode, which that adapter does not support.
+build/qa-inproom40-retest/security.txt:
+  185 passed, 2781 deselected, 1 warning in 123.97s.
+  All roles/isolation cases selected for budget/usage endpoints and route
+  policy coverage passed.
+build/qa-inproom40-retest/contracts.txt:
+  OpenAPI drift, RBAC-document drift and the current evaluation gate pass.
+
+Environment and limits
+----------------------
+make migrate succeeded; no additional migration was needed.
+make test-db recreated/migrated the isolated inproom_test database.
+API auto-reloaded the pulled code; worker restarted. /readyz returned 200
+with database and pgvector checks ok.
+Only fake model providers used. No real-model evaluation, full repository
+suite, or unrelated endpoint matrix was run. Baseline evaluation exemption
+and route rejection on use remain documented hand-off deviations.
+No application code changes, Jira writes, commits or pushes made.
+Previous QA evidence remains in docs/qa/INPROOM-40.txt and build/qa-inproom40/.

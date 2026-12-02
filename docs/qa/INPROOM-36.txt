@@ -1,0 +1,85 @@
+QA VERIFICATION: INPROOM-36 — Knowledge Explorer and graph UX
+Date: 30 November 2026 (Asia/Kolkata)
+Baseline: main a5083b98f60fae58b3e511c50b82495782a01f39
+Remote HEAD independently checked: matches this checkout.
+Story: https://aanaruna78.atlassian.net/browse/INPROOM-36
+
+VERDICT: FAIL — two independently reproduced defects block sign-off.
+INPROOM-232: saved snapshots older than the latest ten are silently inaccessible in Browse.
+INPROOM-233: trace and snapshot API failures are concealed instead of showing problem details and trace IDs.
+Both defects block INPROOM-36. INPROOM-232 relates to INPROOM-228; INPROOM-233 relates to INPROOM-228 and INPROOM-230.
+
+BASELINE AND PROCESS
+Read the live story, its QA hand-off, CONTRIBUTING.md, docs/AGENTS.md, UX-04, the Explorer guide and previous local QA reports. All four implementation subtasks were Done; the story and its INPROOM-35 dependency were In Review.
+Reviewed the four delivery commits: 95e22cb, 8c040ed, 9f19149 and a5083b9. Checked current remote HEAD and the linked CI jobs. Searched open and resolved INPROOM Bugs for Explorer/snapshot/trace, pagination and empty/outage symptoms; no duplicate was found. Filed reproducible Bugs and linked the affected story/subtasks.
+No application source was modified, committed or pushed. Existing untracked work was preserved. The additional QA browser spec and this report are local, uncommitted verification artifacts.
+
+EXECUTED CHECKS
+1. Full API regression: 1,583 passed, no test failures or skips, in 356.16 seconds. Three existing warnings: Starlette/AnyIO deprecation, pgvector reflection and Alembic computed-default reflection.
+2. Existing full browser suite: 26 passed in 3.4 minutes, including all ten Knowledge Explorer tests. Uses the production Next.js build, real API/Keycloak/PostgreSQL/object store, fake connector servers and a tenant-scoped real worker.
+3. Story-specific screenshot run plus four independent QA probes: 12 passed, 2 failed in 2.1 minutes. All ten delivered Explorer tests passed again. The two failures are INPROOM-232 and INPROOM-233; passing independent probes cover Jira-to-document traversal without JavaScript and 1920px/640px reflow with axe.
+4. Strengthened independent confirmation: 2 passed, 2 failed in 50.1 seconds. Both defects reproduced again; baseline snapshot/path and controlled 503 payloads are explicitly verified. Jira no-JavaScript and reflow/axe probes pass.
+5. Expanded graph/provenance/knowledge/memory role matrix: 530 passed, 1,840 deselected, no failures/skips, in 395.58 seconds
+6. make lint passed: Ruff lint/format (257 Python files) and TypeScript. Final separate OpenAPI/RBAC drift checks and npm run gen:api:check passed with no tracked changes.
+7. Both jobs in the hand-off CI run were independently verified completed/success, including API lint/migrate/test/contracts and web typecheck/build. Run: https://github.com/aanaruna78/inproom/actions/runs/46355836199
+
+Raw logs and screenshots: build/qa-36/.
+Independent reusable browser probes: apps/web/e2e/qa-inproom36.spec.ts.
+
+DEFECT 1 — INPROOM-232 (Medium)
+https://aanaruna78.atlassian.net/browse/INPROOM-232
+Create eleven distinct saved memory versions by adding visible knowledge and saving a snapshot after each change. GET /memory/snapshots?limit=200 confirms at least eleven records. Open the Explorer.
+Actual: the Memory snapshots section has exactly ten links (11 through 2), no Version 1 link, no older/next/more control and no truncation notice. The independent assertion receives 0 for the sum of Version 1 and paging links.
+Expected: all saved versions remain discoverable with paging or an older-versions view. Merely increasing a hard-coded limit will repeat the failure at a later threshold.
+Code: knowledge/page.tsx:40 requests limit:10; Browse.tsx renders only those returned snapshots. The API currently has no cursor, so a complete repair may need an API extension.
+Evidence: qa36-snapshot-truncation.png and test 'QA36 saved snapshots remain discoverable beyond ten versions'.
+Affected scope: saved-memory Browse and large-list paging; AC1/5/7 completion evidence.
+
+DEFECT 2 — INPROOM-233 (Medium)
+https://aanaruna78.atlassian.net/browse/INPROOM-233
+Use a local forwarding proxy to inject one server-side 503 application/problem+json response at a time, with title/detail and trace_id=qa36-fault-proof. All other requests pass through to the real API. The strengthened probe first proves a saved snapshot and a supporting-document path exist, then verifies the exact 503 payload before opening the page.
+A. Fail graph/trace only: the graph and inspector still render, but Supporting documents disappears without an error or trace ID.
+B. Fail memory/snapshots only: Browse states 'No snapshots yet.' despite the saved version; no error or trace ID appears.
+The two independent error assertions both receive [] instead of an error containing qa36-fault-proof.
+Expected: preserve usable panes while showing scoped, actionable error details and trace IDs; distinguish unavailable evidence from an empty result. Verify recovery after restoring each API.
+Code: knowledge/page.tsx maps missing snapshots.data to [] without checking snapshots.error; relate() returns trace.data and discards trace.error.
+Evidence: qa36-silent-trace-failure.png, qa36-silent-snapshots-failure.png; test 'QA36 partial API failures are reported with their trace IDs'.
+Affected scope: explicit error states, supporting-document trace and saved-memory Browse; AC3/7 completion evidence.
+
+AC-TO-EVIDENCE
+AC1 — Sources, health, data-as-of, kind browsing and inspector: delivered browse E2E passes, including revision/access/indexed time and original links. Snapshot history remains incomplete: INPROOM-232.
+AC2 — Cited search, keyword/semantic explanations, freshness and evidence verdicts: delivered search, superseded-citation, degraded-provider and freshness-filter E2Es pass.
+AC3 — Graph, equivalent table and supporting documents: delivered graph/trace E2E and API tests pass. Independent Jira story ABC-2 -> requirement-support.md journey passes with browser JavaScript disabled. Partial trace failure is hidden: INPROOM-233.
+AC4 — Unauthorized/other-tenant 404 and withheld content: delivered unauthorized browser E2E, trace visibility integration tests and regression security suites pass. Expanded role matrix is recorded above. No access-control defect was reproduced.
+AC5 — Empty and large: delivered empty-project, 31-link graph (SVG cap 24), complete paged link table and paged content list tests pass. Snapshot history is a separate unpaged list: INPROOM-232.
+AC6 — Keyboard, narrow viewport, dark mode and axe: delivered 56 state/viewport/theme combinations pass with zero serious/critical violations; narrow drawer keyboard actions, preserved selection and density toggling pass. Independent 1920px and 640px reflow/axe checks pass. Screenshots were captured and selected screenshots visually reviewed.
+AC7 — Guide, committed OpenAPI, regenerated types, tests and screenshots are present. Error-state and snapshot-history evidence reveals the blockers above. Contract/scope departures below still need reconciliation before closure.
+
+HAND-OFF DEPARTURES AND LIMITS
+The live story specifies /graph/nodes/{key}/trace with a types filter. Implementation and guide instead use /graph/trace?key= and omit types. The hand-off explicitly acknowledges both. The route move has a documented rationale (a file node key can end in /trace), but this QA run does not approve changing requirements; reconcile the story/contract and the omitted filter before Done.
+Grouping relationships (owner/commit/component/version/page tree) are deliberately excluded from supporting-document traversal and covered by API tests; they remain visible in the graph/table.
+The Jira browser gap in the developer hand-off was covered by the independent no-JavaScript journey. Browser coverage of code-file/component navigation was not added in this run; relevant API regression passes.
+1920px and half-width reflow were added; these are not visual regression baselines or an actual browser 200% zoom audit. No screen-reader user study, hosted-model quality assessment, live external-provider validation or production-load test was performed.
+All screenshots show synthetic local test content. The evidence bundle excludes .env, credentials and browser traces containing session/network state.
+An intermediate confirmation rerun hit a QA setup-only duplicate Jira connection name (409). The probe was corrected to use a unique name; this is not an application defect. The original successful Jira journey and the corrected final results remain in the logs.
+
+REPRODUCTION
+With the healthy local stack, from repository root:
+  make test
+  make lint contracts-check rbac-matrix-check
+  make e2e  # now includes the local independent spec and its two expected defect failures
+
+To run the independent browser probes (the two defect assertions are expected to fail until repaired):
+  set -a
+  source .env
+  set +a
+  export E2E_SCREENSHOT_DIR="$PWD/build/qa-36/screenshots"
+  cd apps/web
+  npx playwright test qa-inproom36.spec.ts
+
+Expanded role checks, with .env exported, from apps/api:
+  INPROOM_FULL_MATRIX=1 uv run pytest tests/security/test_rbac_matrix.py -k 'graph or provenance or knowledge or memory' -q
+
+CLOSEOUT
+INPROOM-36 returned from In Review to In Progress for remediation. Both open Bugs block it, and the affected subtasks are linked for implementation context. QA sign-off is withheld. Retest the two unchanged independent defect assertions after repair, run the affected journey/security checks, and refresh the evidence before returning the story to review. The existing In Review dependency INPROOM-35 also remains outside this QA sign-off.
+The full evidence ZIP is attached to INPROOM-36; individual defect screenshots are attached to INPROOM-232 and INPROOM-233.

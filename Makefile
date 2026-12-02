@@ -9,7 +9,7 @@ include .env
 export
 endif
 
-.PHONY: help doctor setup up down reset migrate api web test test-db test-api test-security e2e lint format contracts contracts-check rbac-matrix rbac-matrix-check test-full eval-retrieval eval-models check-models rewrap-secrets test-changed
+.PHONY: help doctor setup up down reset migrate api web test test-db test-api test-security e2e lint format contracts contracts-check rbac-matrix rbac-matrix-check test-full eval-retrieval eval-models e2e-qa check-models rewrap-secrets test-changed
 
 help: ## List available commands
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*## "}{printf "  \033[36m%-16s\033[0m %s\n",$$1,$$2}'
@@ -50,7 +50,7 @@ test-db: ## Recreate and migrate the dedicated test database (INPROOM_TEST_DATAB
 	$(API) uv run python scripts/reset_test_db.py
 
 test-changed: test-db ## Only the API tests related to what changed since origin/main (BASE=... to compare with another commit)
-	$(API) uv run pytest -q $$(uv run python scripts/affected_tests.py $(or $(BASE),origin/main))
+	$(API) uv run pytest -q -m "not slow" $$(uv run python scripts/affected_tests.py $(or $(BASE),origin/main))
 
 test-full: test-db ## Everything in `test`, plus the exhaustive role x route matrix (slow; also runs nightly in CI)
 	$(API) INPROOM_FULL_MATRIX=1 uv run pytest -q
@@ -58,6 +58,9 @@ test-full: test-db ## Everything in `test`, plus the exhaustive role x route mat
 
 eval-retrieval: test-db ## Golden retrieval set: recall@5, MRR, evidence and leaks per mode; writes apps/api/build/retrieval-eval.md
 	$(API) INPROOM_RETRIEVAL_REPORT=build/retrieval-eval.md uv run pytest -q -s tests/test_retrieval_golden_integration.py tests/test_retrieval_golden_code_integration.py
+
+e2e-qa: ## QA browser probes that need their own servers (a recording proxy in front of the API); after `make e2e`
+	$(WEB) npx playwright test -c qa-settings.config.ts
 
 eval-models: ## Optional: score each task's golden set on the REAL models in INPROOM_MODELS and write reports (costs money; never in CI)
 	$(API) uv run python -m scripts.eval_models

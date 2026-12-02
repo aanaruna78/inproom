@@ -29,3 +29,6 @@ out/
 .pytest_cache/
 apps/web/playwright-report/
 apps/web/test-results/
+
+# Editor settings (personal)
+.vscode/

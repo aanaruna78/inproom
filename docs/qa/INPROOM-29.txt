@@ -1,0 +1,163 @@
+INPROOM-29 QA validation — 25 November 2026
+
+Candidate: 55fa98a04dd8420e6a407f3be4559ba84b60433f.
+Story: https://aanaruna78.atlassian.net/browse/INPROOM-29
+CI: https://github.com/aanaruna78/inproom/actions/runs/45648598719
+CI independently verified completed/success for this exact SHA.
+
+VERDICT: FAIL — five reproduced defects block QA sign-off.
+All five bugs are filed, block INPROOM-29, and relate to their affected subtasks.
+No application implementation or Jira workflow status was changed by this QA.
+
+Evidence and scope
+==================
+
+Read the story, all four subtasks, and QA hand-off directly from Jira. Reviewed
+snapshot ingestion, symbols/projection, search/citation/ownership APIs, provider
+tree/blob behavior, filters, resilience tests and runbook.
+Tests use real local PostgreSQL/SeaweedFS and signed test identities, with fake
+GitHub HTTP transport. No live repository/provider deployment was tested.
+The scanners' documented limitations are accepted; no full-parser behavior or
+semantic code search is required by these probes. This story has no browser UI.
+
+Seven explicitly invoked acceptance probe cases reproduce the five defects:
+apps/api/tests/qa_inproom29.py
+Command, from apps/api with .env exported and stack migrated:
+  uv run pytest tests/qa_inproom29.py -v
+Result: 7 failed. These are local uncommitted QA artifacts and are deliberately
+outside default test_ collection. Copy the probe to the same path before running.
+
+Defects
+=======
+
+INPROOM-177 — High: Code citations can name commits that never contained the indexed content
+https://aanaruna78.atlassian.net/browse/INPROOM-177
+Related subtasks: INPROOM-173, INPROOM-175
+
+**Affected AC:** 1, 4, 5, 6.
+
+**Reproduction A — skipped replacement:**
+1. Index commit A with src/billing.py defining Billing.charge.
+2. At commit B, replace that path with binary bytes (or a Git LFS pointer).
+3. Sync, index, derive, then search charge.
+**Actual:** The old Python symbol/blob is returned with commit B and behind=false, even though B does not contain that code. The snapshot is marked COMPLETE while the rejected path's previous CURRENT revision remains.
+**Expected:** Do not relabel old symbols as verified at B. Withhold stale symbols or retain them with a truthful verified-commit/partial state.
+
+**Reproduction B — batch in progress:**
+1. Fully index A.
+2. At B add aaa.py defining brand_new and zzz.py defining later.
+3. Set BLOBS_PER_RUN=1, run git sync, one code batch and its derive job, leaving B RUNNING.
+4. Search brand_new.
+**Actual:** The new symbol cites completed snapshot A, where aaa.py never existed.
+**Expected:** Use per-file verified commit B or keep the previous coherent snapshot visible until the new snapshot is ready.
+
+**Locations:** app/modules/code.py _Context.citation unconditionally selects the latest completed snapshot commit when its status is COMPLETE. The catalog may contain files from a RUNNING newer snapshot or stale revisions for skipped replacements. app/content/code/snapshot.py preserves old CURRENT entries on content rejection.
+**Impact:** Source-backed citations point to a commit with different/missing content; consumers cannot trust the citation or blob-sha/commit relationship.
+**Retest:** test_skipped_replacement_never_cites_old_code_at_the_new_commit (binary and LFS); test_new_symbols_during_a_batch_never_cite_the_previous_snapshot. Also test file API citations during these transitions. All returned commit/path/blob combinations must be verifiable.
+
+INPROOM-178 — High: Code index does not restore content when a branch returns to an indexed commit
+https://aanaruna78.atlassian.net/browse/INPROOM-178
+Related subtasks: INPROOM-173, INPROOM-175
+
+**Affected AC:** 1, 4, 6.
+
+**Reproduce:**
+1. Index commit A containing src/billing.py with Billing.charge.
+2. Move main to B replacing that file with refund; sync/index/derive.
+3. Reset main back to the exact earlier commit A (model a force-push/rollback).
+4. Sync/index/derive and search charge/refund; inspect /code/snapshots.
+**Actual:** charge remains absent; the catalog/search stays on B. The existing COMPLETE snapshot row for A causes the code job to skip restoration. Latest-snapshot selection remains based on original started_at, so the snapshot also stays on B/behind even after indexing drains.
+**Expected:** The active index reflects current head A: charge restored, refund absent, citations and indexed_commit=A, behind=false. Snapshot-history deduplication must not prevent activating an older commit again.
+**Locations:** app/content/code/snapshot.py _index_branch early return for an existing non-RUNNING snapshot; app/modules/code.py _Context chooses latest by started_at.
+**Impact:** A normal branch rollback leaves the index indefinitely wrong; retries do not repair it.
+**Retest:** test_returning_to_an_already_indexed_commit_restores_that_index; exercise A->B->A and A->B->A->B without duplicate symbols or downloads of stored blobs.
+
+INPROOM-179 — Medium: Code from a deselected branch remains searchable and readable
+https://aanaruna78.atlassian.net/browse/INPROOM-179
+Related subtasks: INPROOM-173, INPROOM-175, INPROOM-176
+
+**Affected AC:** 1 (selected-branch scope); source withholding requirements.
+
+**Reproduce:**
+1. Select/index main and feature in the same repository; feature.py on feature defines feature_only.
+2. Update the selected branch list to main only.
+3. Drain sync/code/derive jobs.
+4. Search feature_only, including branch=feature, and GET /code/files?repository=acme/api&branch=feature&path=feature.py.
+**Actual:** The deselected branch's symbol is returned and files GET returns 200. Repository status remains ACTIVE, so branch-specific visibility is not checked.
+**Expected:** Branches outside the project's selected set are withheld from current code search/files, including requests explicitly naming the old branch. Preserve historical records as appropriate without exposing them as the active selected index.
+**Locations:** app/modules/code.py search filters ACTIVE repository only; file_symbols lacks membership check against repo.branches. Snapshot scheduling does not retire deselected branch items.
+**Impact:** Project source-scope changes do not take effect for indexed code. This is not a demonstrated cross-tenant leak.
+**Retest:** test_deselected_branch_is_no_longer_searchable; unfiltered and branch-filtered search, files and applicable content visibility; reselect restores intended access.
+
+INPROOM-180 — Medium: Partial snapshot returns CODEOWNERS from a different commit than its code citation
+https://aanaruna78.atlassian.net/browse/INPROOM-180
+Related subtasks: INPROOM-174, INPROOM-175
+
+**Affected AC:** 7; ownership must be evaluated at the cited commit.
+
+**Reproduce:**
+1. Fully index A with .github/CODEOWNERS assigning /src/ to @acme/payments.
+2. At B change CODEOWNERS to '* @acme/new-team'.
+3. Make the next recursive tree truncated and index B as PARTIAL.
+4. Search unchanged Billing.charge from src/billing.py.
+**Actual:** Citation correctly names A, but owners is [@acme/new-team] from partial snapshot B.
+**Expected:** Owners correspond to CODEOWNERS at citation commit A ([`@acme/payments`]), or expose explicitly separate ownership provenance. The story promises same-commit ownership.
+**Location:** app/modules/code.py _Context.owners always loads latest snapshot CODEOWNERS, independently of _Context.citation's per-file fallback commit.
+**Impact:** Historical/partially indexed code is attributed to the wrong owner, which can misroute review and responsibility.
+**Retest:** test_partial_snapshot_owners_match_the_cited_commit; cover code/files and mixed per-file commit provenance under partial snapshots.
+
+INPROOM-181 — Medium: Code citation permalinks do not escape Git paths containing URL delimiters
+https://aanaruna78.atlassian.net/browse/INPROOM-181
+Related subtasks: INPROOM-175
+
+**Affected AC:** 1.
+
+**Reproduce:**
+1. Add src/a#b.py containing 'def unusual_path():\n    pass\n' to a selected branch.
+2. Sync/index/derive and search unusual_path.
+3. Read/open citation.permalink.
+**Actual:** URL contains literal '/src/a#b.py#L1-L2'. The first # starts a fragment, so the URL no longer names the actual Git path.
+**Expected:** '/src/a%23b.py#L1-L2' with path segments URL-encoded and only the intended line fragment left literal.
+**Location:** app/modules/code.py _Context.citation interpolates path without URL encoding.
+**Impact:** Valid repository paths produce broken source citations.
+**Retest:** test_citation_permalink_encodes_the_actual_git_path; cover #, ?, percent, spaces and Unicode path segments while retaining slash separators.
+
+Verification
+============
+
+make migrate: PASS (0016 and 0017 migrations applied).
+Exhaustive role matrix for three code routes: 72 passed, 1694 deselected.
+Command, from apps/api with .env exported:
+  INPROOM_FULL_MATRIX=1 uv run pytest tests/security/test_rbac_matrix.py -k '/code/' -q
+npm run gen:api:check: PASS.
+make lint: PASS, including the added QA probe and web typecheck.
+make test: PASS, 1,269 passed in 458.68 seconds; no skipped or xfail tests.
+Includes the language/CODEOWNERS fixtures, snapshot/search/resilience suites,
+tenant isolation, forced RLS, migration upgrade/downgrade/upgrade and schema drift.
+OpenAPI and role-matrix drift checks: PASS.
+One existing Starlette/AnyIO deprecation warning was reported.
+
+Full report, executable probes and test/role/lint/type outputs are packaged in
+INPROOM-29-qa-55fa98a.zip and attached to INPROOM-29, INPROOM-173 and INPROOM-175.
+Local raw outputs: apps/api/build/qa/inproom29/{suite,probes,roles,lint,types}.txt.
+The evidence bundle preserves the unchanged candidate implementation; the probe
+and this report are local, uncommitted artifacts.
+
+Acceptance assessment
+=====================
+
+AC 1: FAIL — incorrect citation commit/path, stale scope after branch deselection.
+AC 2: PASS in existing multi-language fixture and isolated syntax-failure tests.
+AC 3: PASS in existing incremental/rename tests; no extra rename edge probe.
+AC 4: FAIL — returning to a previously indexed head does not restore its index;
+      RUNNING newer snapshots can expose data cited against an older commit.
+AC 5: FAIL — skipped binary/LFS replacements can relabel stale symbols at a commit
+      that does not contain the cited code. Existing truncation cases also run.
+AC 6: FAIL for the citation consistency of partially completed batches; existing
+      batch/crash/outage/rate-limit tests cover idempotency and eventual completion.
+AC 7: FAIL — partial-snapshot CODEOWNERS do not match the cited commit.
+AC 8: exhaustive route x role matrix PASS; existing isolation/paused/excluded-repo
+      tests are included in the full suite. Branch selection scope fails separately.
+
+Original story remains In Review with linked blockers; no QA sign-off issued.
+

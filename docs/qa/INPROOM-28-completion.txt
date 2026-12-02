@@ -1,0 +1,96 @@
+INPROOM-28 completion / INPROOM-172 remediation — 25 November 2026
+
+Story: https://aanaruna78.atlassian.net/browse/INPROOM-28
+Remaining bug: https://aanaruna78.atlassian.net/browse/INPROOM-172
+Base: 7c4a4ac3cf0dcd0daa897bb83010ca5635a0f13e.
+Published branch: INPROOM-172-completion (isolated checkout).
+Fix commit: 02dc87aef7d459ed6533ebdd1a6fed91e8c7c9bb.
+Pull request: https://github.com/aanaruna78/inproom/pull/1
+The concurrent original QA-probe commit 449ec07 is preserved, with its obsolete
+xfail removed. The isolated checkout's source, tests and runbook match the tested
+workspace; lint/format and the 15 focused checks also pass in that checkout.
+Merged on main: 93d62b11096a8a93460b2ab58a1e8063ce9e8a87 (PR #1, squash merge).
+The merged commit's full source tree is identical to the CI-validated PR head.
+QA SIGN-OFF: PASS. All acceptance criteria are covered and the final blocker is fixed.
+CI PR run: https://github.com/aanaruna78/inproom/actions/runs/45665674410 — SUCCESS.
+CI push run: https://github.com/aanaruna78/inproom/actions/runs/45665633310 — SUCCESS.
+API and web jobs passed. These runs validate source commit 02dc87a; the merge
+preserves that exact tree. No new implementation change followed validation.
+
+What remained
+=============
+
+All four original subtasks (164..167) and parser defects (168..171) were Done.
+INPROOM-172 alone blocked completion: rebuilding a revision whose parse@1 job
+was PENDING produced a valid parse@2 document but left an obsolete failure in
+the project's actionable failure list and emitted a misleading parse-failed event.
+The unchanged original reproducer failed before this fix (1 failed, 1 passed).
+
+Implementation
+==============
+
+- Invalidation retains current-version PENDING work, preserving idempotency.
+- PENDING producer versions outside the current registry become INVALIDATED
+  before replacement work is queued. Obsolete jobs cannot be completed by a
+  worker holding a stale row: its existing PENDING status guard rejects completion.
+- READY/FAILED invalidation retains its existing behavior and preserves history.
+- Actionable parse failures are restricted to the registered parser version;
+  old historical pollution cannot mark a successfully rebuilt document failed.
+- The query/update retain tenant/project scope and existing authorization/RLS.
+- The runbook documents queued-version retirement and historical failures.
+No API schema, dependency or migration change is required.
+
+Regression coverage
+===================
+
+apps/api/tests/test_parser_upgrade_integration.py (committed with the fix):
+- READY -> upgrade -> READY with correct parser version;
+- PENDING -> upgrade -> READY without obsolete UNKNOWN_PRODUCER failures/events;
+- FAILED old parser -> upgrade -> READY, preserving prior legitimate event history;
+- repeat invalidation: no restart or duplicate pending work;
+- obsolete failure pollution is hidden, while genuine current NO_TEXT_LAYER
+  failures remain actionable and a good document remains readable.
+
+Focused command, apps/api with .env exported and stack migrated:
+uv run pytest tests/qa_inproom28_upgrade.py tests/test_parser_upgrade_integration.py \
+  tests/test_content_derivatives_integration.py tests/test_document_api_integration.py -v
+Result: 15 passed.
+
+Additional story acceptance run:
+uv run pytest tests/test_inproom28_qa.py tests/test_content_parsing_unit.py \
+  tests/test_documents_integration.py tests/test_content_attachments_integration.py -q
+Result: 74 passed, including the original twelve independent parser/access probes
+now in the default regression collection.
+
+Full make test: 1,294 passed in 460.52 seconds; no skipped/xfail tests.
+OpenAPI and RBAC matrix drift, web typecheck, lint: PASS.
+Exhaustive document-route role matrix: 120 passed, 1646 deselected.
+The full suite includes migration round-trip, schema drift and tenant/RLS checks.
+
+New regression tests before the fix: 2 failed, 2 passed. After fix: all four pass.
+The original untracked QA upgrade probe is preserved unchanged and passes both cases.
+
+Story acceptance mapping
+========================
+
+AC 1: format/anchor/table parser fixtures; upload -> derive -> document integration.
+AC 2: specific failure taxonomy, visible current failures and events; upgrade
+      recovery, stale-history exclusion and unaffected good documents.
+AC 3: supported Confluence attachment storage/link/reference resolution and skips.
+AC 4: Unicode content/anchors and deterministic output tests.
+AC 5: 500 pages/1,000 sections, caps, zip bombs and heading/table budgets.
+AC 6: upload permissions/settings/type checks, tenant isolation and role matrix.
+AC 7: raw/document withholding follows restricted/excluded/deleted pages and pause.
+AC 8: parsed API scope and pending/failed NOT_PARSED contracts.
+The full suite also exercises derivatives, retention, the newer code index, RLS
+and migration/schema drift so the shared invalidation change is checked broadly.
+
+Environment and evidence
+========================
+
+Real local PostgreSQL and SeaweedFS; signed test identities; fake provider HTTP
+transports. No live customer document or external provider deployment was tested.
+No UI/E2E is required by this API-only story.
+
+The final evidence bundle includes this report, regression test, unchanged original
+upgrade probe and executed before/after, suite, role-matrix and lint outputs.

@@ -1,0 +1,144 @@
+INPROOM-40 QA — 2026-12-02 (Asia/Kolkata)
+Verdict: FAIL / hold QA sign-off.
+Revision: main ff6a11d (fast-forwarded from 86a18f1).
+Reference: https://aanaruna78.atlassian.net/browse/INPROOM-40
+Read both the story acceptance criteria and hand-off comment 10323.
+
+Setup and scope
+--------------
+Applied make migrate: 0035_model_routes and 0036_model_budgets succeeded.
+Recreated/migrated only the dedicated inproom_test database with make test-db.
+API and worker were initially stopped; started both on the new revision.
+API /readyz: 200, database and pgvector ok.
+Integration tests use PostgreSQL with the application role and forced RLS,
+real local HTTP fake providers, isolated tenants, and test authentication.
+No real provider credentials or paid model calls were used.
+No application implementation changed; no Jira writes, commits or pushes.
+
+Evidence
+--------
+build/qa-inproom40/targeted.txt:
+  334 passed, 1 skipped, 3 warnings in 116.50s.
+  Suites: model_budget, model_routes, eval, model_api, model_regions,
+  model_capacity, model_keys, model_broker, model_gateway_unit,
+  model_conformance, model_resilience, and rls integration.
+build/qa-inproom40/independent.txt:
+  7 failed, 4 passed, 2 warnings in 4.93s.
+  Seven failing parameterized cases represent six distinct findings below.
+  Reproductions: apps/api/tests/qa_inproom40.py (explicitly invoked;
+  intentionally outside normal test_*.py discovery).
+build/qa-inproom40/contracts.txt:
+  OpenAPI and RBAC documentation match; current evaluation-gate command passes.
+build/qa-inproom40/security-targeted.txt:
+  185 passed, 2781 deselected, 1 warning in 154.73s.
+  All selected full-role and tenant-isolation cases for new budget/usage
+  routes passed, along with route-policy coverage checks.
+
+Findings (suggested severity)
+-----------------------------
+1. P1 — A model skipped for capacity can block an affordable fallback.
+   AC 3/6; apps/api/app/modules/models.py:373 and :278.
+   Repro: test_busy_model_does_not_consume_the_fallback_budget.
+   Set the project budget to 8000; configure m0 then m1; occupy m0's sole
+   capacity slot. Each attempt reserves 4759 tokens in this fixture.
+   Expected: m0 sends nothing, costs zero, and m1 runs within the budget.
+   Actual: m0's reservation remains held until the whole run ends. Reserving
+   m1 fails with 429: 3241 left, 4759 required. Neither provider was called.
+   At final settlement m0 costs zero, but its temporary reservation has
+   already prevented fallback. Release/settle a definitely unsent attempt
+   before attempting its fallback, retaining atomic ledger accounting.
+
+2. P1 — CI accepts a report from an obsolete golden set.
+   AC 7; apps/api/app/models/evaluation.py:177-191.
+   Repro: test_ci_gate_rejects_a_report_for_an_obsolete_golden_set.
+   Make a passing fake report, remove the baseline exemption in the temporary
+   eval directory, then change the golden file. Expected: CI gate fails.
+   Actual: gate_problems() returns []. Runtime status() rejects the same
+   obsolete golden hash, but the CI gate checks only passing and prompt hash.
+   Apply the same golden-set validation in CI and runtime.
+
+3. P2 — A reservation can commit using a superseded tenant ceiling.
+   AC 3; apps/api/app/modules/model_budget.py:96-112.
+   Repro: test_reservation_observes_a_ceiling_lowered_before_it_commits.
+   Start with ceiling 10000. Pause reserve() immediately after it reads that
+   ceiling, before it locks counters; successfully PUT ceiling 100; resume
+   reserving 1000. Actual: reservation commits, tenant reserved=1000 with
+   current ceiling=100. No usage existed when the ceiling was lowered.
+   The test coordinates the schedule, without replacing reservation logic.
+   Limits/settings are read before counter locks; synchronize updates with
+   reservations or explicitly define and approve in-flight update semantics.
+
+4. P2 — Boundary month inputs produce HTTP 500.
+   apps/api/app/modules/model_budget.py:58 and :67.
+   Repro: test_usage_month_boundaries_return_validation_errors, both values.
+   GET /v1/projects/{id}/models/usage?month=0000-01 passes the regex and fails
+   date construction with ValueError: year 0 is out of range.
+   month=9999-12 overflows next_month with year 10000.
+   Both return 500 (tested with server exception propagation disabled).
+   Return a controlled validation error or support the requested interval.
+
+5. P2 — Tenant usage omits task/model breakdown and cost estimates.
+   Story Scope 6 and API table;
+   apps/api/app/modules/model_budget.py:274 and :367.
+   Repro: test_tenant_usage_includes_task_model_and_cost.
+   After a successful call using 150 tokens, GET /v1/tenant/model-usage
+   returns tenant counters and project counters/name/id only. No per-task,
+   per-model usage or estimated cost fields exist in TenantUsage.
+   Project usage provides these lines. Provide equivalent detail for tenant
+   reporting or revise the agreed scope explicitly.
+
+6. P2 — Failed-call responses omit versions.
+   AC 2; apps/api/app/modules/models.py:234.
+   Repro: test_failed_call_exposes_its_versions.
+   A fake provider returns 429; the API responds 503 MODEL_RATE_LIMITED with
+   call_id and attempts, but without versions, model, usage or citations.
+   The ledger does retain versions, so this is a response-contract gap.
+   Include known call versions in model-call error responses.
+
+Independent passes
+------------------
+Actual process death: forked a task-request process, held it inside provider
+I/O, and killed that process with SIGKILL. Its reservation remained counted
+in both project and tenant totals, the ledger listed it under unfinished,
+and a subsequent call was rejected without a second provider request.
+This exercises real process loss rather than suppressing _record().
+
+Tenant ceiling concurrency: 20 simultaneous reservations split across two
+projects under one tenant ceiling of 5000, requesting 1000 each; exactly
+5 succeeded and 15 were denied. Tenant reserved stayed at 5000.
+
+Known hand-off deviations, separately verified
+----------------------------------------------
+The unevaluated baseline prompt is exempt from the CI gate. No real-model
+reports are committed, so production explicit routes remain unavailable
+until evaluations are run. This is disclosed in the Jira hand-off/runbook.
+An unevaluated route allows API startup and /readyz=200, then fails on first
+use with 503 MODEL_NOT_CONFIGURED and sends nothing. The hand-off explicitly
+discloses this change from the story's startup-refusal requirement.
+Tenant usage uses audit.read (admins/auditors), also disclosed in hand-off.
+
+Reproduce
+---------
+From repository root:
+  set -a
+  source .env
+  set +a
+  cd apps/api
+  uv run pytest -q tests/qa_inproom40.py --tb=short
+  INPROOM_FULL_MATRIX=1 uv run pytest -q \
+    tests/security/test_rbac_matrix.py tests/security/test_tenant_isolation.py \
+    -k 'model-budget or model-usage or models/usage or every_route'
+
+Limits of this QA run
+----------------------
+No real/local model was configured for a real-model evaluation; provider
+behavior and production evaluation quality remain unverified. The entire
+repository suite and exhaustive matrix for unrelated endpoints were not
+completed: an initial broad security run was interrupted after 70 passes,
+then narrowed to all roles/isolation cases for the changed endpoints.
+That interrupted run is recorded in build/qa-inproom40/security.txt and is
+not counted as a completed suite. The existing model regression suite's
+single skip is the Anthropic plain-JSON-mode case, which that adapter does
+not support (test_model_conformance.py:234). Fork-based kill testing emits Python's
+multithreaded-fork deprecation warning; the child reached provider I/O and
+the assertions passed. No additional mutation-testing round was performed.

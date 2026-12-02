@@ -1,0 +1,134 @@
+QA: INPROOM-30 through INPROOM-34
+Date: 27 November 2026 (Asia/Kolkata)
+Baseline: main 14868c4b7649a97cdba8aebd9502f8e397aa066c
+The remote HEAD was independently checked and matches this checkout.
+
+VERDICTS
+INPROOM-30: FAIL. INPROOM-210 still reproduces: historical citations use current author/time and commit/permalink metadata.
+INPROOM-31: FUNCTIONAL PASS / DEPENDENCY HOLD. Its propagation/feed checks pass; its existing blocking dependency INPROOM-30 remains unresolved.
+INPROOM-32: FAIL. INPROOM-207, 208 and 209 all still reproduce.
+INPROOM-33: FAIL. Query-provider rejection returns HTTP 500 in hybrid and semantic modes; a zero-feature semantic query with include_unsupported also returns HTTP 500. The strict AC8 quality comparison is not met by the local golden evaluation.
+INPROOM-34: FAIL. Superseded graph evidence remains visible before re-extraction; duplicate links survive divergence; manual links to deleted content reappear after purge.
+
+EXECUTION RESULTS
+make test: PASS, 1,488 tests in 308.98 seconds, plus OpenAPI/RBAC drift and web TypeScript checks.
+Expanded authorization and golden evaluation: PASS, 435 authorization checks plus 2 golden tests, 437 total, in 260.24 seconds.
+See build/qa-30-34/execution-summary.txt for execution details.
+Independent probes: 19 cases, 17 failed and 2 passed, in 8.59 seconds. The 17 failures are cases, not 17 distinct bugs.
+The two passing probes validate pause/repeated-pause/restore citation privacy and gap-free limit=1 feed paging, and default unsupported-hit suppression for a zero-feature semantic query.
+make lint: passed (Ruff lint/format and web TypeScript). The new QA probe also passes Ruff lint/format.
+Web generated API types: npm run gen:api:check passed, with no tracked change.
+Fresh test databases were upgraded through migration 0025. The regression suite also contains the upgrade/downgrade/upgrade smoke test.
+
+REPRODUCTION
+Run from the repository with its local stack healthy:
+  set -a
+  source .env
+  set +a
+  cd apps/api
+  uv run pytest tests/qa_inproom303132.py tests/qa_inproom30history.py tests/qa_inproom3334.py -v --tb=short
+The probes create fresh test tenants. They do not match normal pytest test-file discovery and must be run explicitly.
+This run used an additional isolated database, inproom_qa_3034_test, for probes and expanded role checks, while make test used the repository's usual dedicated test database. Both used real local PostgreSQL/pgvector and object storage.
+
+EXISTING DEFECT RETESTS
+INPROOM-210 (High; story30 AC1/2/5):
+  Resolve a Confluence seq=1 citation, add a newer version by Grace, sync, then resolve the same old citation. The old record changes from Ada's timestamp to Grace's timestamp.
+  Resolve a git seq=1 citation, change the file at a newer commit and index it, then resolve seq=1 again. verified_ref changes to the newer commit while the revision still describes the old bytes.
+  Probes: qa_inproom303132.py::test_old_page_citation_preserves_modified_metadata and qa_inproom30history.py::test_old_code_citation_keeps_its_own_commit.
+  Expected: revision-specific facts, or explicit missing metadata; never facts borrowed from a different revision.
+  Jira: https://aanaruna78.atlassian.net/browse/INPROOM-210 (To Do when checked).
+
+INPROOM-207 (High; story32 AC3/5):
+  POST /knowledge/search with !!!, whitespace, or Chinese text in an indexed project using the default local embedder. All three return HTTP 500.
+  Probe: qa_inproom303132.py::test_zero_feature_query_does_not_crash_search.
+  The local embedder produces a zero vector; undefined cosine scores reach JSON serialization.
+  Jira: https://aanaruna78.atlassian.net/browse/INPROOM-207 (To Do when checked).
+
+INPROOM-208 (Medium; story32 AC2/5):
+  Mock successful embedding-provider responses containing NaN, Infinity, zero vectors, duplicate response indexes, or a null data member. All five fail the expected controlled-rejection probe.
+  Probe: qa_inproom303132.py::test_malformed_vectors_rejected_before_storage.
+  Expected: validate numeric suitability and one-to-one response indexes before persistence; classify malformed responses as EmbeddingRejected.
+  Jira: https://aanaruna78.atlassian.net/browse/INPROOM-208 (To Do when checked).
+
+INPROOM-209 (Medium; story32 AC5):
+  Configure the query embedder to raise EmbeddingRejected and POST a valid /knowledge/search query. Actual HTTP 500.
+  Probe: qa_inproom303132.py::test_rejected_query_has_a_controlled_api_error.
+  Jira: https://aanaruna78.atlassian.net/browse/INPROOM-209 (To Do when checked).
+
+NEWLY OBSERVED RETRIEVAL FAILURES (STORY33)
+R1: Provider rejection is unhandled in /knowledge/retrieve (Medium; AC7/error handling).
+  POST {query: architecture, mode: hybrid} or mode: semantic with an embedder raising EmbeddingRejected.
+  Actual: HTTP 500 in both modes. Expected: a controlled problem response, or documented keyword degradation for hybrid.
+  Probe: qa_inproom3334.py::test_rejected_embedding_is_a_controlled_retrieval_error (2 cases).
+  Location: apps/api/app/modules/knowledge.py:539-545 catches RateLimited and EmbeddingUnavailable only. Same exception-handling family as INPROOM-209, now confirmed on the new route.
+
+R2: Unsupported semantic results can serialize NaN (Medium; AC5/error handling).
+  Index visible content with the default local embedder, then POST /knowledge/retrieve with {query: Chinese text, mode: semantic, include_unsupported: true}.
+  Actual: HTTP 500. The same request without include_unsupported succeeds because unsupported candidates are dropped.
+  Probe: qa_inproom3334.py::test_unicode_semantic_query_does_not_crash (true fails, false passes).
+  Locations: app/content/retrieval.py::semantic_candidates, app/modules/knowledge.py::retrieve. Shares the zero-vector cause of INPROOM-207.
+
+R3: AC8 comparison remains unmet (acceptance gap, distinct from a crash).
+  The story requires hybrid recall and MRR to beat both single modes. The local evaluation reports recall@5 1.0 and MRR 0.969 for hybrid; keyword is 1.0 and 1.0. Hybrid ties keyword recall and has lower MRR.
+  The test checks absolute hybrid thresholds and recall >= each single mode. It does not assert that hybrid MRR beats keyword.
+  The hand-off acknowledges this local-model limitation. No hosted-model evaluation was performed in this QA run, so semantic improvement is not demonstrated. Acceptance must be reconciled or demonstrated with an appropriate evaluated model before full sign-off.
+
+NEW GRAPH DEFECTS (STORY34; local finding names, no new Jira keys)
+G1: Superseded graph evidence is returned between a revision commit and graph extraction (High; current-evidence visibility contract, AC1/2/4).
+  Upload notes mentioning /pages/101; drain the worker; replace the document with text containing no reference. Query /graph/edges before draining again.
+  Actual: the old mentions edge remains visible with its seq=1 citation although seq=2 is current.
+  Probe: qa_inproom3334.py::test_graph_never_returns_evidence_from_superseded_revision.
+  Location: apps/api/app/modules/graph.py::edges, _nodes and _visible_ids. Reads check object visibility but do not require graph revision_id to equal current_revision_id.
+  Expected: do not expose obsolete evidence while asynchronous projection catches up. Bind returned graph occurrences/evidence to the current visible revision.
+
+G2: A duplicate link survives after one twin changes, even after the worker finishes (Medium; AC3/current graph correctness).
+  Upload two documents with identical bytes; drain; replace one with different bytes; drain; query /graph/edges?kind=duplicates.
+  Actual: the pair still has a duplicates edge, contributed by the unchanged twin's extraction.
+  Probe: qa_inproom3334.py::test_duplicate_edge_is_removed_after_one_twin_changes.
+  Location: apps/api/app/content/graph.py::_inferred and per-item invalidation. Only the changed item is re-extracted, leaving the other item's assertion intact.
+  Expected: invalidate/revalidate duplicate assertions when either endpoint's current content hash changes.
+
+G3: Manual links to deleted content reappear after purge (Medium; AC4).
+  Upload A and B; add a manual A relates_to B edge; delete B. Verify the edge is hidden. Run the normal retention purge after the retention window, then list manual edges again.
+  Actual: the edge returns with B's document key, curator reason and actor, marked unresolved=true.
+  Probe: qa_inproom3334.py::test_purged_manual_edge_endpoint_is_not_resurrected_as_unresolved.
+  Location: apps/api/app/modules/graph.py::edges/_shown_keys. Purge removes the graph node, so the durable manual review is treated as a genuinely unknown reference rather than a known purged endpoint.
+  Expected: retain durable review data while keeping an edge hidden whenever a required endpoint is deleted/purged or otherwise invisible.
+
+AC COVERAGE
+30 AC1/2: ordinary page/section/Jira/upload/code metadata, missing fields and degraded object-store reads covered by test_provenance*; historical revision probes fail (210).
+30 AC3: defaults, If-Match, versions, idempotence, audit/outbox in test_source_policies_integration.py.
+30 AC4/6/7: masking, batches, tenant/project/RBAC/denied audits and classification/restore in provenance, policies, visibility and security suites.
+30 AC5: freshness decision tests cover current/superseded/failing/stale/branch/provider signals; historical identity remains incorrect (210).
+30 AC8: conflicts/duplicates and hidden-peer exclusion in test_provenance_freshness_integration.py.
+
+31 AC1/2/4: invalidation/restoration, shared visibility, Jira security, branch/settings/cap changes in test_knowledge_feed*, test_visibility* and test_jira_security*.
+31 AC3/5: ordered cursor paging, idempotence/rollback and independent repeated-pause/restore probe.
+31 AC6: feed privacy and security suites, plus expanded role checks.
+31 AC7/8: refresh coalescing/status/deletion verification/outage recovery in test_knowledge_ops_integration.py; runbook and contracts reviewed.
+
+32 AC1: deterministic section/symbol chunks and current citations in test_chunking_unit.py and test_knowledge_chunks*; historical provenance dependency remains open.
+32 AC2/5: normal gateway/jobs/reuse/retry/failure/recovery in embedding suites; independent malformed-response and rejected-query probes fail (207/208/209).
+32 AC3/4: ordinary relevant/current/mode-scoped search and visibility/isolation pass existing suites; zero-feature query probes fail (207).
+32 AC6/7: active-model filtering/coexistence, index/failure counts, reindex, runbook/contract in test_knowledge_search* and test_knowledge_index*; no hosted-model or large-scale HNSW quality measurement.
+
+33 AC1/2/3: RRF/explanations/citations, exact identifiers/phrases/exclusions, dedupe/also_in/caps in test_knowledge_retrieve_integration.py and test_retrieval_unit.py.
+33 AC4/5: freshness filters and evidence reasons in test_knowledge_retrieve_evidence_integration.py; independent unsupported/zero-vector case fails (R2).
+33 AC6: withheld/other-project content in three modes, golden leak checks and security matrix.
+33 AC7: normal outage/rate-limit degradation covered; provider rejection probe fails (R1).
+33 AC8: absolute local thresholds pass; required relative advantage is not established (R3).
+33 AC9: runbook, generated contracts/types and telemetry reviewed; checks pass.
+
+34 AC1: Jira parent/links/components/versions, pages/attachments, code owners/commit in test_graph_integration.py, test_graph_code_integration.py and test_graph_unit.py.
+34 AC2: inferred mentions, confidence/evidence, citation resolution and unresolved references in graph integration/API tests; superseded evidence probe fails (G1).
+34 AC3: shared nodes and initial duplicates covered; changed twin probe fails (G2).
+34 AC4: ordinary restrict/restore and tenant/RBAC tests pass; purged manual endpoint probe fails (G3), and obsolete evidence remains visible (G1).
+34 AC5: confirm/reject/correct/manual edges, immediate application, durability across rebuilds and auditing in test_graph_review_integration.py; graph curate roles in expanded matrix.
+34 AC6: repeat/re-extraction idempotence covered by existing tests; per-item transaction inspected. No process-kill stress test was performed.
+34 AC7: counts/orphans/unresolved/pending/extractor in graph API tests; runbook/contracts/types and telemetry reviewed.
+
+LIMITS AND NEXT ACTIONS
+Local API QA only, using in-process HTTP clients and fake authorized Confluence/Jira/Git transports with real local database/object storage. No live external connector credentials or paid embedding model used. These five stories are API features; their later UI is out of scope.
+This is not production/load QA. Hosted semantic quality and large-corpus approximate-index recall remain unverified.
+Fix and retest INPROOM-210 and INPROOM-207/208/209; cover the two retrieval manifestations and three graph defects with permanent regression tests. Reconcile story33 AC8 with demonstrated evaluation before closeout.
+Product source code and Jira statuses were not changed. New failures are documented here; no new Jira tickets or comments were posted as part of this QA request.
