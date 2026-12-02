@@ -1,0 +1,138 @@
+E03 / E04 epic acceptance walkthrough — 2 December 2026 (Asia/Kolkata)
+Epics: INPROOM-6 (E03) and INPROOM-7 (E04)
+Revision: 0cc5f2e700f0db1b7e91d27df6fa436d10f1ddcb (main)
+Verdict: ACCEPTED — E03 11/11 steps PASS; E04 12/12 steps PASS.
+No functional walkthrough failures or blocking Bugs remain.
+
+Scope and setup
+---------------
+Followed docs/development/epic-walkthroughs.md against the live local stack.
+git pull --ff-only: already current. make migrate: at head, no pending work.
+Restarted API, worker and web app. Worker uses the actual HTTP connectors;
+GitHub, Jira and Confluence endpoints are local test-only HTTP fakes on
+18090/18091/18092. The final browser run uses a successful Next production
+build, real Keycloak login, installed Google Chrome and the live API/worker.
+No application code was modified to make the walkthrough pass.
+
+Shared project: 225b443d-d1e8-4ef8-8a0b-228a39cb2e2e
+Name: E03 E04 accepted evidence walkthrough
+Workspace: c703d136-00a2-4da3-9c65-df3a6d6af86a
+Selected sources: Confluence ENG, Jira ABC, Git acme/api (main).
+Users: alice tenant admin; dave project_admin; erin viewer; bob tenant-b.
+Erin's membership was temporarily removed for the non-member browser case,
+then restored to viewer. Bob's own project was used to compare foreign and
+nonexistent citations without granting access to the walkthrough project.
+
+Evidence location
+-----------------
+build/epic-e03-e04/ contains the captured API responses, fixture/runner
+scripts, step results, browser logs, six screenshots, uploaded PDF and the
+automated comparison log. Request records include method, path, actor,
+status, trace ID and response; login tokens and real secrets are not saved.
+An evidence ZIP accompanies this report on the epics.
+Numbers below identify responses/NNN-E0x-yy.json in that bundle.
+
+E03 — document to trustworthy evidence
+---------------------------------------
+01 PASS — Uploaded walkthrough-spec.pdf: 201; revision-1 raw bytes exactly
+   equal the submitted PDF. Evidence 015-016; uploaded-spec.pdf retained.
+02 PASS — Worker produced parsed PDF sections with anchors. Companion
+   walkthrough-guide.md produced heading paths, anchors and a table.
+   Evidence 017-096 (includes normal PENDING polling before worker caught up).
+03 PASS — Damaged PDF appears in parse-failures with a code and diagnostic.
+   Evidence 097-099.
+04 PASS — If-Match "1" creates revision 2 with parent 1; identical bytes with
+   "2" return created=false and keep revision 2. Evidence 100-102.
+05 PASS — All three visible Confluence pages (100, 101, 102) store exact
+   provider bytes and lineage. Architecture's changed provider content adds
+   revision 2 with parent 1; both old and new raw bytes remain exact.
+   Evidence 103-109 and final-checks.log / final E03-05 response group.
+06 PASS — Searching charge returns src/billing.py, line 2, the exact indexed
+   commit/permalink and owner @acme/payments. Evidence 110.
+07 PASS — Architecture section resolves to source, revision, trust, current
+   freshness and parsed passage. Upload metadata explicitly lists unknown
+   source.url and revision.provider_version; neither is invented.
+   Evidence 154-155 (after section parsing completed).
+08 PASS — Bob receives NOT_FOUND for both Alice's citation and an invented
+   citation in Bob's own project. Access to Alice's project returns 404.
+   Evidence 112-115.
+09 PASS — Erin viewer cannot upload: HTTP 403. Evidence 116.
+10 PASS — Delete immediately withholds raw bytes with 409 / reason DELETED;
+   both revisions remain in lineage. Evidence 117-119.
+11 PASS — Change-feed pages produce each sequence once, in gap-free order;
+   reading after the head returns no items. The deletion is recorded once.
+   Evidence 120-124.
+
+E04 — search, graph and project memory
+----------------------------------------
+01 PASS — Index reports local-hash-v1, nonzero embedded chunks and no pending
+   embeddings. Evidence 125.
+02 PASS — Hybrid query ABC-2 plus the page phrase returns Jira and Confluence
+   passages with citations and explanations. Duplicate guide text is shown
+   once, with its second source in also_in. Evidence 156-161.
+03 PASS — Unsupported zebra/quantum/marmalade query explicitly reports
+   insufficient evidence and a reason. Evidence 127.
+04 PASS — Pausing Confluence immediately removes its passages from the same
+   query; source subsequently restored. Evidence 128-130.
+05 PASS — Jira nodes and validated edges are present; every returned edge
+   for ABC-2 has evidence. Evidence 131-133 and final E04-05 response group.
+06 PASS — Curator rejection takes effect immediately and survives scope
+   chunks reindex. Evidence 162-167 (original review in 134-135).
+07 PASS — ABC-2 traces to invoice-requirements.md with supporting hops.
+   Two bridge documents link through Architecture while visible; pausing
+   Confluence makes that bridge trace empty. Issue tracing still reaches its
+   direct supporting document and never traverses a hidden Confluence node.
+   Include restores Architecture. Evidence 137-144, 168-176 and 188-191.
+08 PASS — Snapshot with recognized ADR-901 decision: 201, then identical
+   inputs return 200 with the same version/hash. Initial verify reproducible.
+   Evidence 177-184.
+09 PASS — Deleting that ADR removes its snapshot line and citation and
+   increases withheld by exactly one. Evidence 185-186.
+10 PASS — Verify after deletion explicitly reports drift/non-reproducibility.
+   Evidence 187.
+11 PASS — Dave submits the web search form; results show citations and
+   keyword/semantic explanations. Opening invoice-requirements.md inspects
+   cited revision 1; graph and equivalent table show Architecture and ABC-2.
+   Erin can browse as a viewer. Screenshots E04-11-search.png,
+   E04-11-graph.png, E04-11-table.png, E04-11-viewer.png.
+12 PASS — Bob tenant-b and Erin after membership removal both see 404 /
+   Not found, with no Knowledge Explorer or Architecture evidence shown.
+   Screenshots E04-12-other-tenant.png and E04-12-nonmember.png.
+
+Comparison, documentation notes and limits
+-------------------------------------------
+The matching API suites passed: 79 tests, 1 existing TestClient/AnyIO
+deprecation warning, 60.23s. Automated comparison log and exact command are
+included in the bundle. Browser steps were independently driven on this
+same shared project rather than using another project's fixture data.
+Jira query parent in (INPROOM-6, INPROOM-7) AND statusCategory != Done returned
+no issues before closeout.
+
+Small walkthrough-document clarifications, not product failures:
+  - Step E03-02's referenced table test uses Markdown. PDF section extraction
+    and the companion Markdown table were both demonstrated here.
+  - Reindex requires a reason as well as scope: supplied an acceptance
+    reason after the illustrative scope-only payload returned validation 422.
+  - Use a recognized decision title, e.g. ADR-901, for the uploaded document
+    whose line will be removed from memory. Ordinary reference uploads are
+    correctly counted rather than asserted as facts.
+  - Wait for parsing/indexing after edits before checking section passages.
+
+Early harness attempts and their corrected reruns are retained in steps.json
+and follow-up logs. An initial probe used the wrong trace-hop field name;
+the corrected check uses edge.from_key/to_key and passed. These are harness
+corrections, not product fixes. The pre-existing development queue had older
+QA jobs; tenant-scoped workers drained it before the final checks.
+
+The development web server emitted an empty-style hydration warning; the
+same browser walkthrough passed against an optimized production build with
+no hydration warning or uncaught page exception. Development console output
+is retained separately. Functional controls passed in both runs.
+
+Real providers, OCR for scanned PDFs, hosted-embedder ranking quality and
+ADR-003 acceptance are outside this walkthrough. Only local fake providers
+were contacted. No implementation changes, commits or pushes were made.
+
+Separate task: INPROOM-40/265 already passed QA at this revision: 883 passed,
+1 skipped; see docs/qa/INPROOM-40-265-final-retest.txt. It is not a condition
+of these epic walkthroughs.

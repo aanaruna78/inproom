@@ -9,7 +9,7 @@ For the person who accepts the epics INPROOM-6 (E03) and INPROOM-7 (E04). Each s
 | # | Do | Must happen | Test |
 |---|---|---|---|
 | 1 | As admin, `POST /documents` with a PDF. Read `/content/upload/…/revisions/1/raw` | 201; the bytes are identical to the file | `test_an_uploaded_pdf_is_stored_versioned_and_parsed` |
-| 2 | Read `…/revisions/1/document` after the worker ran | Sections with anchors, and tables | `test_a_parsed_upload_is_served_with_anchors_and_tables` |
+| 2 | Read `…/revisions/1/document` after the worker ran. Tables: upload a Markdown file with a table | Sections with anchors (per page for a PDF), and tables | `test_a_parsed_upload_is_served_with_anchors_and_tables` (it uses a Markdown table) |
 | 3 | Upload a damaged PDF; read `/content/parse-failures` | Listed with a code and what is wrong | `test_failed_parses_are_visible_with_their_code_and_recover_when_fixed` |
 | 4 | `PUT /documents/{id}` with `If-Match: "1"`, then again with the same bytes and `"2"` | Revision 2 with parent 1; identical bytes add nothing | `test_replace_needs_the_current_revision_and_identical_bytes_add_nothing` |
 | 5 | Sync the Confluence space | Each page is a revision with exact bytes and lineage | `test_confluence_pages_become_revisions_with_exact_bytes_and_lineage` |
@@ -29,7 +29,7 @@ For the person who accepts the epics INPROOM-6 (E03) and INPROOM-7 (E04). Each s
 | 3 | The same with a question the project does not cover | `evidence.status` is `insufficient`, with a reason | `test_supported_hits_or_an_explicit_insufficient_verdict` |
 | 4 | Pause a source and repeat step 2 | Nothing from that source | `test_withheld_superseded_and_paused_content_is_never_retrieved` |
 | 5 | `GET /graph/nodes`, then one node | Jira issues and their edges, each with evidence | `test_jira_issues_become_nodes_and_validated_edges` |
-| 6 | Reject an edge, `POST /knowledge/reindex` `{"scope": "chunks"}`, read again | It stays rejected | `test_review_decisions_apply_at_once_and_survive_rebuilds` |
+| 6 | Reject an edge, `POST /knowledge/reindex` `{"scope": "chunks", "reason": "…"}` (a reason is required), read again | It stays rejected | `test_review_decisions_apply_at_once_and_survive_rebuilds` |
 | 7 | `GET /graph/trace` from an issue | Its supporting documents; never through hidden content | `test_an_issue_traces_to_its_supporting_documents`, `test_trace_never_passes_through_or_reaches_hidden_content` |
 | 8 | `POST /memory/snapshots` twice | 201, then 200 with the same version | `test_versions_are_created_once_and_audited` |
 | 9 | Delete a document named in the snapshot, read the snapshot | Its line is withheld and counted | `test_an_old_snapshot_never_shows_what_became_hidden` |
