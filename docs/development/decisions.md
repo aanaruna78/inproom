@@ -4,7 +4,7 @@
 |---|---|---|---|
 | ADR-001 | Generic versioned process runtime; SDLC/STLC as process packages | Proposed | Avoid domain hard-coding |
 | ADR-002 | Documents and system records canonical; vector/graph/Markdown are projections | **Accepted** 2026-12-01 ([record](#adr-002)) | Provenance, rebuildability, deletion compliance |
-| ADR-003 | Hybrid search with project/source ACL enforcement | Proposed | Accuracy and least privilege |
+| ADR-003 | Hybrid search with project/source ACL enforcement | **Accepted** 2026-12-02 ([record](#adr-003)) | Accuracy and least privilege |
 | ADR-004 | Durable workflow (Temporal suggested) | Evaluate | Resume workflows, approvals, retries |
 | ADR-005 | PostgreSQL + pgvector initially; graph projection may evolve | **Accepted** 2026-12-01 ([record](#adr-005)) | Cost, simplicity vs graph-query needs |
 | ADR-006 | Provider-neutral frontier and local LLM gateway | Proposed | Privacy, portability and budget |
@@ -27,6 +27,19 @@ Documents and system records are canonical; vector, graph and Markdown are proje
   - Every answer, node and snapshot line cites a stored revision. Visibility is decided when it is read, so withdrawn content disappears from all projections at once.
   - A purge is final: what was purged cannot be rebuilt from INPROOM.
   - Two things are stored data, not rebuildable projections: curators' graph reviews and manual edges, and published memory snapshots. Both still follow the visibility rule, and purging an item deletes its snapshot lines.
+- **Alternatives:** none is recorded as evaluated in this repository.
+
+### ADR-003
+Hybrid search with project and source access enforcement.
+
+- **Accepted:** 2 December 2026. **Approved by:** Arunachalam.
+- **Built in:** E04: hybrid retrieval, keyword plus semantic, fused by rank (INPROOM-33), on chunks and vectors (INPROOM-32). One visibility rule for every read path (INPROOM-31), also applied by code search, the graph and memory snapshots.
+- **Consequences:**
+  - A search returns only visible, current content. Restricted, deleted, paused, excluded, over-classification, other-project and other-tenant content never appears.
+  - The access filters run inside each candidate query, so withheld content cannot take a result's place or show through a ranking.
+  - Another tenant's or project's search is a 404, like every project route.
+  - Without good evidence, a search says so (`insufficient`) rather than returning weak matches. Model tasks do not answer then.
+  - Later features, such as agents (E07 to E15), must retrieve through these read paths and must not query the content tables around them.
 - **Alternatives:** none is recorded as evaluated in this repository.
 
 ### ADR-005
