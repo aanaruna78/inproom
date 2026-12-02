@@ -22,6 +22,7 @@ from app.modules.knowledge import router as knowledge_router
 from app.modules.members import router as members_router
 from app.modules.memory import router as memory_router
 from app.modules.migration import router as migration_router
+from app.modules.model_budget import router as model_budget_router
 from app.modules.model_keys import router as model_keys_router
 from app.modules.model_policy import router as model_policy_router
 from app.modules.models import router as models_router
@@ -80,6 +81,7 @@ def create_app() -> FastAPI:
     app.include_router(graph_router)
     app.include_router(memory_router)
     app.include_router(models_router)
+    app.include_router(model_budget_router)
     app.include_router(model_keys_router)
     app.include_router(model_policy_router)
     app.include_router(webhooks_router)

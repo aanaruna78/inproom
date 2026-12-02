@@ -399,6 +399,17 @@
             "title": "Attempt",
             "type": "integer"
           },
+          "budget_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Budget Version"
+          },
           "cached_input_tokens": {
             "anyOf": [
               {
@@ -414,6 +425,17 @@
             "format": "uuid",
             "title": "Call Id",
             "type": "string"
+          },
+          "charged_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Charged Tokens"
           },
           "citations": {
             "items": {
@@ -596,6 +618,17 @@
             ],
             "title": "Region"
           },
+          "reserved_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reserved Tokens"
+          },
           "route_version": {
             "anyOf": [
               {
@@ -666,7 +699,10 @@
           "prompt_sha256",
           "route_version",
           "settings_version",
-          "defaults_version"
+          "defaults_version",
+          "reserved_tokens",
+          "charged_tokens",
+          "budget_version"
         ],
         "title": "CallInfo",
         "type": "object"
@@ -1431,6 +1467,36 @@
           "count"
         ],
         "title": "Count",
+        "type": "object"
+      },
+      "Counters": {
+        "properties": {
+          "limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit"
+          },
+          "reserved": {
+            "title": "Reserved",
+            "type": "integer"
+          },
+          "used": {
+            "title": "Used",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "used",
+          "reserved",
+          "limit"
+        ],
+        "title": "Counters",
         "type": "object"
       },
       "CreateRequest": {
@@ -3754,6 +3820,102 @@
         "title": "MigrationState",
         "type": "object"
       },
+      "ModelBudget": {
+        "properties": {
+          "monthly_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monthly Tokens"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "updated_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated By"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "monthly_tokens",
+          "version",
+          "updated_by",
+          "updated_at"
+        ],
+        "title": "ModelBudget",
+        "type": "object"
+      },
+      "ModelBudgetSetting": {
+        "additionalProperties": false,
+        "description": "INPROOM-256. The tenant's ceiling applies as well, whatever is set here.",
+        "properties": {
+          "monthly_tokens": {
+            "anyOf": [
+              {
+                "maximum": 1000000000000000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Model tokens per calendar month (UTC). null: unlimited",
+            "title": "Monthly Tokens"
+          }
+        },
+        "title": "ModelBudgetSetting",
+        "type": "object"
+      },
+      "ModelBudgetUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "monthly_tokens": {
+            "anyOf": [
+              {
+                "maximum": 1000000000000000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null: unlimited",
+            "title": "Monthly Tokens"
+          }
+        },
+        "required": [
+          "monthly_tokens"
+        ],
+        "title": "ModelBudgetUpdate",
+        "type": "object"
+      },
       "ModelDefaults": {
         "properties": {
           "policy": {
@@ -5623,6 +5785,9 @@
           "approvals": {
             "$ref": "#/components/schemas/Approvals"
           },
+          "model_budget": {
+            "$ref": "#/components/schemas/ModelBudgetSetting"
+          },
           "model_policy": {
             "default": "tenant_default",
             "enum": [
@@ -5711,6 +5876,35 @@
           }
         },
         "title": "ProjectUpdate",
+        "type": "object"
+      },
+      "ProjectUsage": {
+        "properties": {
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/UsageLine"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "month": {
+            "title": "Month",
+            "type": "string"
+          },
+          "project": {
+            "$ref": "#/components/schemas/Counters"
+          },
+          "tenant": {
+            "$ref": "#/components/schemas/Counters"
+          }
+        },
+        "required": [
+          "month",
+          "project",
+          "tenant",
+          "lines"
+        ],
+        "title": "ProjectUsage",
         "type": "object"
       },
       "Readiness": {
@@ -8760,6 +8954,72 @@
         "title": "TaskResult",
         "type": "object"
       },
+      "TenantProjectUsage": {
+        "properties": {
+          "limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "project_id": {
+            "format": "uuid",
+            "title": "Project Id",
+            "type": "string"
+          },
+          "reserved": {
+            "title": "Reserved",
+            "type": "integer"
+          },
+          "used": {
+            "title": "Used",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "used",
+          "reserved",
+          "limit",
+          "project_id",
+          "name"
+        ],
+        "title": "TenantProjectUsage",
+        "type": "object"
+      },
+      "TenantUsage": {
+        "properties": {
+          "month": {
+            "title": "Month",
+            "type": "string"
+          },
+          "projects": {
+            "items": {
+              "$ref": "#/components/schemas/TenantProjectUsage"
+            },
+            "title": "Projects",
+            "type": "array"
+          },
+          "tenant": {
+            "$ref": "#/components/schemas/Counters"
+          }
+        },
+        "required": [
+          "month",
+          "tenant",
+          "projects"
+        ],
+        "title": "TenantUsage",
+        "type": "object"
+      },
       "Trace": {
         "properties": {
           "depth": {
@@ -8856,6 +9116,10 @@
             "title": "Model Name",
             "type": "string"
           },
+          "reserved_tokens": {
+            "title": "Reserved Tokens",
+            "type": "integer"
+          },
           "started_at": {
             "format": "date-time",
             "title": "Started At",
@@ -8884,7 +9148,8 @@
           "model_name",
           "actor",
           "trace_id",
-          "started_at"
+          "started_at",
+          "reserved_tokens"
         ],
         "title": "UnfinishedAttempt",
         "type": "object"
@@ -8970,6 +9235,73 @@
           "status"
         ],
         "title": "UploadedDocument",
+        "type": "object"
+      },
+      "UsageLine": {
+        "properties": {
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "charged_tokens": {
+            "title": "Charged Tokens",
+            "type": "integer"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "estimated_cost": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Cost"
+          },
+          "input_tokens": {
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "output_tokens": {
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "task": {
+            "title": "Task",
+            "type": "string"
+          },
+          "unreported": {
+            "title": "Unreported",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "task",
+          "model",
+          "attempts",
+          "input_tokens",
+          "output_tokens",
+          "charged_tokens",
+          "unreported",
+          "estimated_cost",
+          "currency"
+        ],
+        "title": "UsageLine",
         "type": "object"
       },
       "UsageOut": {
@@ -9112,6 +9444,10 @@
       },
       "VersionsOut": {
         "properties": {
+          "budget": {
+            "title": "Budget",
+            "type": "integer"
+          },
           "model_defaults": {
             "title": "Model Defaults",
             "type": "integer"
@@ -9133,7 +9469,8 @@
           "prompt_sha256",
           "route",
           "settings",
-          "model_defaults"
+          "model_defaults",
+          "budget"
         ],
         "title": "VersionsOut",
         "type": "object"
@@ -14900,6 +15237,69 @@
         ]
       }
     },
+    "/v1/projects/{project_id}/models/usage": {
+      "get": {
+        "operationId": "project_usage_v1_projects__project_id__models_usage_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "YYYY-MM; default: this month",
+            "in": "query",
+            "name": "month",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "YYYY-MM; default: this month",
+              "title": "Month"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectUsage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "problem+json"
+          },
+          "422": {
+            "description": "problem+json"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "The project's model token usage in a month (UTC), against its budget and the tenant's ceiling",
+        "tags": [
+          "models"
+        ]
+      }
+    },
     "/v1/projects/{project_id}/permissions/me": {
       "get": {
         "operationId": "my_permissions_v1_projects__project_id__permissions_me_get",
@@ -17220,6 +17620,96 @@
         ]
       }
     },
+    "/v1/tenant/model-budget": {
+      "get": {
+        "operationId": "get_model_budget_v1_tenant_model_budget_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelBudget"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "The tenant's monthly token ceiling for model calls",
+        "tags": [
+          "models"
+        ]
+      },
+      "put": {
+        "operationId": "put_model_budget_v1_tenant_model_budget_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelBudgetUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelBudget"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "problem+json"
+          },
+          "412": {
+            "description": "problem+json"
+          },
+          "422": {
+            "description": "problem+json"
+          },
+          "428": {
+            "description": "problem+json"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set the tenant's monthly token ceiling (If-Match = version). Tenant admins only",
+        "tags": [
+          "models"
+        ]
+      }
+    },
     "/v1/tenant/model-defaults": {
       "get": {
         "operationId": "get_model_defaults_v1_tenant_model_defaults_get",
@@ -17305,6 +17795,59 @@
           }
         ],
         "summary": "Set the default model policy and regions (If-Match = version). Tenant admins only",
+        "tags": [
+          "models"
+        ]
+      }
+    },
+    "/v1/tenant/model-usage": {
+      "get": {
+        "operationId": "tenant_usage_v1_tenant_model_usage_get",
+        "parameters": [
+          {
+            "description": "YYYY-MM; default: this month",
+            "in": "query",
+            "name": "month",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "YYYY-MM; default: this month",
+              "title": "Month"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantUsage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "problem+json"
+          },
+          "422": {
+            "description": "problem+json"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "The tenant's model token usage in a month (UTC), per project. Tenant admins and auditors",
         "tags": [
           "models"
         ]

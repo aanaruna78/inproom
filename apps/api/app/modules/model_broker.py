@@ -76,6 +76,7 @@ class Broker:
         self._session, self._tenant, self._project, self._trace = session, tenant_id, project_id, trace_id
         self._grants: dict[str, dict[str, Any]] = {}
         self.used: list[tuple[uuid.UUID, int] | None] = []
+        self.sent: list[bool] = []  # per attempt: did a request leave? (INPROOM-256)
         self.redacted = 0
 
     def adapters(self, models: Sequence[HttpAdapter], policy: Effective | str) -> list[Adapter]:
@@ -102,9 +103,14 @@ class Broker:
         n = attempt.number - 1
         return self.used[n] if n < len(self.used) else None
 
+    def was_sent(self, attempt: Attempt) -> bool:
+        n = attempt.number - 1
+        return self.sent[n] if n < len(self.sent) else False
+
     def complete(self, adapter: HttpAdapter, request: Request, timeout: float) -> Completion:
         deadline = time.monotonic() + timeout
         self.used.append(None)
+        self.sent.append(False)
         with self._session() as conn:
             grants = load_grants(conn, self._project)
             project = conn.execute(select(projects).where(projects.c.id == self._project)).mappings().one()
@@ -135,7 +141,7 @@ class Broker:
         rejected = sent = False
         try:
             with model_capacity.slot(adapter.ref, adapter.base_url, remaining):
-                sent = True
+                sent = self.sent[-1] = True
                 return adapter.complete(request, remaining)
         except ModelCredentialInvalid:
             rejected = True

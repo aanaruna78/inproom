@@ -108,6 +108,15 @@ class Production(BaseModel):
 Regions = Annotated[list[Annotated[str, Field(pattern=REGION)]], Field(max_length=20)]
 
 
+class ModelBudgetSetting(BaseModel):
+    """INPROOM-256. The tenant's ceiling applies as well, whatever is set here."""
+
+    model_config = ConfigDict(extra="forbid")
+    monthly_tokens: int | None = Field(
+        default=None, ge=1, le=10**15, description="Model tokens per calendar month (UTC). null: unlimited"
+    )
+
+
 class ProjectSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
     schema_version: Literal[2] = SCHEMA_VERSION
@@ -122,6 +131,7 @@ class ProjectSettings(BaseModel):
     approvals: Approvals = Field(default_factory=Approvals)
     sources: Sources = Field(default_factory=Sources)
     production: Production = Field(default_factory=Production)
+    model_budget: ModelBudgetSetting = Field(default_factory=ModelBudgetSetting)
 
     @field_validator("model_regions")
     @classmethod
@@ -400,6 +410,9 @@ def put_settings(
         if "model_regions" not in payload.settings.model_fields_set:
             # a client that does not know the setting must not lift the restriction (INPROOM-250)
             new = new.model_copy(update={"model_regions": current.settings.model_regions})
+        if "model_budget" not in payload.settings.model_fields_set:
+            # a client that does not know the setting must not lift the budget (INPROOM-256)
+            new = new.model_copy(update={"model_budget": current.settings.model_budget})
         new = keep_retention(current.settings, new)
         if content_hash(new) == content_hash(current.settings):
             response.headers["ETag"] = etag(current.version)

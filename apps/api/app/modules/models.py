@@ -47,7 +47,7 @@ from app.models.contract import (
 from app.models.contract import Request as ModelRequest
 from app.models.policy import Effective, Why, refusal
 from app.models.registry import get_models, route
-from app.modules import model_capacity
+from app.modules import model_budget, model_capacity
 from app.modules.knowledge import Citation, Evidence, RetrieveRequest, retrieve
 from app.modules.model_broker import Broker, KeyUse, key_use, load_grants
 from app.modules.model_policy import defaults, effective
@@ -67,6 +67,7 @@ class Versions:
     route: str
     settings: int
     model_defaults: int  # 0: the tenant never set them
+    budget: int  # the tenant ceiling's version; 0: never set (INPROOM-256)
 
     def columns(self) -> dict[str, Any]:
         return {
@@ -74,6 +75,7 @@ class Versions:
             "route_version": self.route,
             "settings_version": self.settings,
             "defaults_version": self.model_defaults,
+            "budget_version": self.budget,
         }
 
 
@@ -82,6 +84,7 @@ class VersionsOut(BaseModel):
     route: str  # of the models the task tries and their order
     settings: int  # the project settings version
     model_defaults: int  # the tenant model defaults version; 0: never set
+    budget: int  # the tenant ceiling's version; 0: never set. Limits are checked again at every attempt
 
 
 class CitedItem(Citation):
@@ -200,6 +203,9 @@ class CallInfo(BaseModel):
     route_version: str | None
     settings_version: int | None
     defaults_version: int | None
+    reserved_tokens: int | None  # null: recorded before INPROOM-256
+    charged_tokens: int | None  # counted against the budgets
+    budget_version: int | None
 
 
 class UnfinishedAttempt(BaseModel):
@@ -213,6 +219,7 @@ class UnfinishedAttempt(BaseModel):
     actor: str
     trace_id: str | None
     started_at: datetime
+    reserved_tokens: int  # stays counted against the budgets
 
 
 class CallList(BaseModel):
@@ -222,7 +229,8 @@ class CallList(BaseModel):
 
 
 def _api_error(exc: ModelError, call_id: uuid.UUID | None = None) -> ApiError:
-    headers = {"Retry-After": str(exc.retry_after or 30)} if exc.status == 503 and exc.retryable else {}
+    waits = (exc.status == 503 and exc.retryable) or (exc.status == 429 and exc.retry_after)
+    headers = {"Retry-After": str(exc.retry_after or 30)} if waits else {}
     extra: dict[str, Any] = {"retryable": exc.retryable, "attempts": len(exc.attempts)}
     if call_id:
         extra["call_id"] = str(call_id)
@@ -276,6 +284,7 @@ def _record(
     outcome: str,
     broker: Broker,
     versions: Versions | None = None,
+    reservations: dict[int, model_budget.Reservation] | None = None,
 ) -> None:
     """One row per attempt, in a transaction of its own: kept even when the run fails afterwards."""
     usage = attempts[-1].completion.usage if attempts and attempts[-1].completion else None
@@ -295,11 +304,24 @@ def _record(
     if not attempts:
         return
     input_sha = _sha(json.dumps([[m.role, m.text] for m in (sent.messages if sent else ())]))
-    rows = []
+    rows, settled = [], []
     for a in attempts:
         done = a.completion
         usage = done.usage if done else None
         key = broker.key_of(a)
+        held = (reservations or {}).get(a.number)
+        charged = (
+            model_budget.charge(
+                held.tokens,
+                broker.was_sent(a),
+                usage.input_tokens if usage else None,
+                usage.output_tokens if usage else None,
+            )
+            if held
+            else 0
+        )
+        if held:
+            settled.append((held, charged))
         rows.append(
             {
                 "tenant_id": principal.tenant_id,
@@ -331,9 +353,12 @@ def _record(
                 "trace_id": getattr(request.state, "trace_id", None),
             }
             | (versions.columns() if versions else {})
+            | {"reserved_tokens": held.tokens if held else 0, "charged_tokens": charged}
         )
-    with tenant_session(principal.tenant_id) as conn:
+    with tenant_session(principal.tenant_id) as conn:  # the ledger and the settlement, together
         conn.execute(insert(model_calls), rows)
+        for held, charged in settled:
+            model_budget.settle(conn, principal.tenant_id, project_id, held.month, held.tokens, charged)
 
 
 def _starter(
@@ -343,12 +368,16 @@ def _starter(
     call_id: uuid.UUID,
     task: tasks.Task,
     versions: Versions,
+    reservations: dict[int, model_budget.Reservation],
 ):
-    """Puts each attempt on record before it is sent. If that fails, the attempt is not sent."""
+    """Puts each attempt on record, with its reservation against the budgets, before it is sent. If either
+    fails, the attempt is not sent."""
 
-    def start(number: int, ref: Any) -> None:
+    def start(number: int, ref: Any, sent: ModelRequest) -> None:
+        most = gateway.estimate_tokens(sent) + sent.max_output_tokens
         try:
             with tenant_session(principal.tenant_id) as conn:
+                held = model_budget.reserve(conn, principal.tenant_id, project_id, most)
                 conn.execute(
                     insert(model_attempts).values(
                         tenant_id=principal.tenant_id,
@@ -359,9 +388,13 @@ def _starter(
                         model_name=ref.name,
                         actor=principal.user_id,
                         trace_id=getattr(request.state, "trace_id", None),
+                        reserved_tokens=most,
                         **versions.columns(),
                     )
                 )
+            reservations[number] = held
+        except model_budget.ModelBudgetExceeded:
+            raise
         except Exception:  # noqa: BLE001 - whatever failed, an attempt that is not on record is not sent
             log.error("model attempt %s of call %s could not be recorded", number, call_id)
             raise ModelLedgerUnavailable("The call could not be put on record. Retry shortly", 10) from None
@@ -393,6 +426,7 @@ def run_task(
         policy = effective(conn, principal.tenant_id, access.project)
         settings_version = access.project["settings_version"]
         defaults_version = defaults(conn, principal.tenant_id).version
+        budget_version = model_budget.ceiling(conn, principal.tenant_id)[1]
     spec = tasks.TASKS.get(task)
     if spec is None:
         raise ApiError(404, "MODEL_TASK_NOT_FOUND", "Task not found", "No such task; see GET …/models")
@@ -415,7 +449,13 @@ def run_task(
         return stored
     with complete(principal.tenant_id, idempotency_key) as store:
         body = _answer(
-            request, principal, project_id, spec, payload, policy, (settings_version, defaults_version)
+            request,
+            principal,
+            project_id,
+            spec,
+            payload,
+            policy,
+            (settings_version, defaults_version, budget_version),
         )
         with tenant_session(principal.tenant_id) as conn:
             _still_visible(conn, project_id, body["given"])
@@ -440,7 +480,7 @@ def _answer(
     task: tasks.Task,
     payload: tasks.AnswerInput,
     policy: Effective,
-    settings: tuple[int, int],
+    settings: tuple[int, int, int],
 ) -> dict[str, Any]:
     call_id = uuid.uuid4()
     trace_id = getattr(request.state, "trace_id", None)
@@ -494,8 +534,10 @@ def _answer(
             route=versions.route,
             settings=versions.settings,
             model_defaults=versions.model_defaults,
+            budget=versions.budget,
         ),
     }
+    reservations: dict[int, model_budget.Reservation] = {}
     if found.evidence.status == "sufficient":
         sent, redactions = tasks.answer_request(
             payload.question, [{"title": h.title, "context": h.context, "text": h.text} for h in found.items]
@@ -508,7 +550,7 @@ def _answer(
                 tasks.AnswerOutput,
                 timeout=task.timeout_seconds,
                 check=tasks.answer_check(len(given)),
-                on_start=_starter(request, principal, project_id, call_id, task, versions),
+                on_start=_starter(request, principal, project_id, call_id, task, versions, reservations),
             )
         except ModelError as exc:
             _record(
@@ -523,6 +565,7 @@ def _answer(
                 exc.code,
                 broker,
                 versions,
+                reservations,
             )
             raise _denied(request, principal, project_id, exc, call_id) from None
         used = [found.items[n - 1] for n in sorted(set(result.output.citations))]
@@ -541,6 +584,7 @@ def _answer(
             result.output.status,
             broker,
             versions,
+            reservations,
         )
         body |= {
             "status": result.output.status,
@@ -570,7 +614,7 @@ def _answer(
 def _denied(
     request: Request, principal: Principal, project_id: uuid.UUID, exc: ModelError, call_id: uuid.UUID
 ) -> ApiError:
-    if isinstance(exc, ModelPolicyDenied | ModelKeyUnavailable):
+    if isinstance(exc, ModelPolicyDenied | ModelKeyUnavailable | model_budget.ModelBudgetExceeded):
         audit.record_denied(
             principal,
             "model.task.run",

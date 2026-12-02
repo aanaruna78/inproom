@@ -72,6 +72,9 @@ class ModelRef:
     capabilities: Capabilities
     region: str | None = None  # the operator's label; None: not labelled
     max_concurrent: int | None = None  # None: no limit
+    price: tuple[float, float, str] | None = (
+        None  # per million input and output tokens, currency; an estimate
+    )
 
 
 class Adapter(Protocol):

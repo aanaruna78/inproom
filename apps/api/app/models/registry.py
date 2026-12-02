@@ -28,6 +28,15 @@ from app.models.tasks import TASKS
 ADAPTERS = {"openai-compatible": OpenAICompatible, "anthropic": Anthropic}
 
 
+class Price(BaseModel):
+    """For estimates only (INPROOM-256): limits are tokens."""
+
+    model_config = ConfigDict(extra="forbid")
+    input_per_mtok: float = Field(ge=0)
+    output_per_mtok: float = Field(ge=0)
+    currency: str = Field(default="USD", pattern=r"^[A-Z]{3}$")
+
+
 class ModelConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", protected_namespaces=())
     name: str = Field(pattern=r"^[a-z0-9][a-z0-9._-]{0,59}$")
@@ -41,6 +50,7 @@ class ModelConfig(BaseModel):
     max_output_tokens: int = Field(ge=100)
     region: str | None = Field(default=None, pattern=REGION)
     max_concurrent: int | None = Field(default=None, ge=1, le=10_000)
+    price: Price | None = None
 
 
 def parse(raw: str) -> list[tuple[ModelConfig, str]]:
@@ -78,7 +88,8 @@ def build(raw: str, env: dict[str, str], transport: httpx.BaseTransport | None =
         if c.api_key_env and not key:
             raise ModelNotConfigured(f"Model {c.name}: {c.api_key_env} is not set")
         caps = Capabilities(c.structured_output, c.context_tokens, c.max_output_tokens)
-        ref = ModelRef(c.name, c.adapter, c.model, c.location, caps, c.region, c.max_concurrent)
+        price = (c.price.input_per_mtok, c.price.output_per_mtok, c.price.currency) if c.price else None
+        ref = ModelRef(c.name, c.adapter, c.model, c.location, caps, c.region, c.max_concurrent, price)
         out.append(ADAPTERS[c.adapter](ref, base, key, transport))
     return out
 

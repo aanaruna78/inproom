@@ -108,12 +108,12 @@ def run(
     timeout: float,
     check: Callable[[T], None] | None = None,
     on_attempt: Callable[[Attempt], None] | None = None,
-    on_start: Callable[[int, ModelRef], None] | None = None,
+    on_start: Callable[[int, ModelRef, Request], None] | None = None,
     clock: Callable[[], float] = time.monotonic,
 ) -> Result[T]:
     """`check` raises ValueError when output of the right type is still unacceptable (for example it cites
     something it was not given); its message goes back to the model, so it must not hold anything secret.
-    `on_start(number, ref)` runs before each attempt is sent; if it raises, that attempt is not sent."""
+    `on_start(number, ref, request)` runs before each attempt is sent; if it raises, it is not sent."""
     deadline = clock() + timeout
     request = replace(request, output=output_schema(kind))
     attempts: list[Attempt] = []
@@ -123,7 +123,7 @@ def run(
         done, error, output, problem = None, None, None, ""
         try:
             if on_start:
-                on_start(len(attempts) + 1, adapter.ref)
+                on_start(len(attempts) + 1, adapter.ref, req)
             done = adapter.complete(req, seconds)
             if clock() > deadline:
                 error = ModelTimeout("The model answered after the deadline")

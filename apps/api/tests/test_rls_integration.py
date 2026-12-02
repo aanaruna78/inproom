@@ -252,6 +252,9 @@ SEED_SQL = [
     "INSERT INTO model_attempts (tenant_id, project_id, call_id, attempt, task, model_name, prompt_sha256, "
     "route_version, settings_version, defaults_version, actor) "
     "VALUES (:t, :p, gen_random_uuid(), 1, 'seed', 'm', 'x', 'r', 1, 0, 'seed')",
+    "INSERT INTO model_budgets (tenant_id, monthly_tokens, version, updated_by) VALUES (:t, 1000, 1, 'seed')",
+    "INSERT INTO model_usage_tenant (tenant_id, month) VALUES (:t, date '2026-12-01')",
+    "INSERT INTO model_usage_project (tenant_id, project_id, month) VALUES (:t, :p, date '2026-12-01')",
     "INSERT INTO model_keys (id, tenant_id, name, adapter, base_url, origin, status, verified, key_hash, "
     "created_by) VALUES (:y, :t, 'seed', 'anthropic', 'https://x', 'https://x', 'REVOKED', false, 'x', 's')",
     "INSERT INTO model_key_grants (tenant_id, project_id, model_name, key_id, granted_by) "

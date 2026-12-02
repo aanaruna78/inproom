@@ -1210,6 +1210,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{project_id}/models/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The project's model token usage in a month (UTC), against its budget and the tenant's ceiling */
+        get: operations["project_usage_v1_projects__project_id__models_usage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects/{project_id}/permissions/me": {
         parameters: {
             query?: never;
@@ -1674,6 +1691,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenant/model-budget": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tenant's monthly token ceiling for model calls */
+        get: operations["get_model_budget_v1_tenant_model_budget_get"];
+        /** Set the tenant's monthly token ceiling (If-Match = version). Tenant admins only */
+        put: operations["put_model_budget_v1_tenant_model_budget_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenant/model-defaults": {
         parameters: {
             query?: never;
@@ -1685,6 +1720,23 @@ export interface paths {
         get: operations["get_model_defaults_v1_tenant_model_defaults_get"];
         /** Set the default model policy and regions (If-Match = version). Tenant admins only */
         put: operations["put_model_defaults_v1_tenant_model_defaults_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenant/model-usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tenant's model token usage in a month (UTC), per project. Tenant admins and auditors */
+        get: operations["tenant_usage_v1_tenant_model_usage_get"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -1902,6 +1954,8 @@ export interface components {
             adapter: string;
             /** Attempt */
             attempt: number;
+            /** Budget Version */
+            budget_version: number | null;
             /** Cached Input Tokens */
             cached_input_tokens: number | null;
             /**
@@ -1909,6 +1963,8 @@ export interface components {
              * Format: uuid
              */
             call_id: string;
+            /** Charged Tokens */
+            charged_tokens: number | null;
             /** Citations */
             citations: components["schemas"]["app__modules__knowledge__Citation"][];
             /** Citations Withheld */
@@ -1958,6 +2014,8 @@ export interface components {
             reasoning_tokens: number | null;
             /** Region */
             region: string | null;
+            /** Reserved Tokens */
+            reserved_tokens: number | null;
             /** Route Version */
             route_version: string | null;
             /** Settings Version */
@@ -2264,6 +2322,15 @@ export interface components {
             count: number;
             /** Name */
             name: string;
+        };
+        /** Counters */
+        Counters: {
+            /** Limit */
+            limit: number | null;
+            /** Reserved */
+            reserved: number;
+            /** Used */
+            used: number;
         };
         /** CreateRequest */
         CreateRequest: {
@@ -3123,6 +3190,36 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** ModelBudget */
+        ModelBudget: {
+            /** Monthly Tokens */
+            monthly_tokens: number | null;
+            /** Updated At */
+            updated_at: string | null;
+            /** Updated By */
+            updated_by: string | null;
+            /** Version */
+            version: number;
+        };
+        /**
+         * ModelBudgetSetting
+         * @description INPROOM-256. The tenant's ceiling applies as well, whatever is set here.
+         */
+        ModelBudgetSetting: {
+            /**
+             * Monthly Tokens
+             * @description Model tokens per calendar month (UTC). null: unlimited
+             */
+            monthly_tokens?: number | null;
+        };
+        /** ModelBudgetUpdate */
+        ModelBudgetUpdate: {
+            /**
+             * Monthly Tokens
+             * @description null: unlimited
+             */
+            monthly_tokens: number | null;
+        };
         /** ModelDefaults */
         ModelDefaults: {
             /**
@@ -3827,6 +3924,7 @@ export interface components {
         /** ProjectSettings */
         ProjectSettings: {
             approvals?: components["schemas"]["Approvals"];
+            model_budget?: components["schemas"]["ModelBudgetSetting"];
             /**
              * Model Policy
              * @default tenant_default
@@ -3864,6 +3962,15 @@ export interface components {
             description?: string | null;
             /** Name */
             name?: string | null;
+        };
+        /** ProjectUsage */
+        ProjectUsage: {
+            /** Lines */
+            lines: components["schemas"]["UsageLine"][];
+            /** Month */
+            month: string;
+            project: components["schemas"]["Counters"];
+            tenant: components["schemas"]["Counters"];
         };
         /** Readiness */
         Readiness: {
@@ -4993,6 +5100,30 @@ export interface components {
             usage: components["schemas"]["UsageOut"] | null;
             versions: components["schemas"]["VersionsOut"] | null;
         };
+        /** TenantProjectUsage */
+        TenantProjectUsage: {
+            /** Limit */
+            limit: number | null;
+            /** Name */
+            name: string;
+            /**
+             * Project Id
+             * Format: uuid
+             */
+            project_id: string;
+            /** Reserved */
+            reserved: number;
+            /** Used */
+            used: number;
+        };
+        /** TenantUsage */
+        TenantUsage: {
+            /** Month */
+            month: string;
+            /** Projects */
+            projects: components["schemas"]["TenantProjectUsage"][];
+            tenant: components["schemas"]["Counters"];
+        };
         /** Trace */
         Trace: {
             /** Depth */
@@ -5037,6 +5168,8 @@ export interface components {
             call_id: string;
             /** Model Name */
             model_name: string;
+            /** Reserved Tokens */
+            reserved_tokens: number;
             /**
              * Started At
              * Format: date-time
@@ -5076,6 +5209,27 @@ export interface components {
             status: string;
             /** Title */
             title: string;
+        };
+        /** UsageLine */
+        UsageLine: {
+            /** Attempts */
+            attempts: number;
+            /** Charged Tokens */
+            charged_tokens: number;
+            /** Currency */
+            currency: string | null;
+            /** Estimated Cost */
+            estimated_cost: number | null;
+            /** Input Tokens */
+            input_tokens: number;
+            /** Model */
+            model: string;
+            /** Output Tokens */
+            output_tokens: number;
+            /** Task */
+            task: string;
+            /** Unreported */
+            unreported: number;
         };
         /**
          * UsageOut
@@ -5121,6 +5275,8 @@ export interface components {
         };
         /** VersionsOut */
         VersionsOut: {
+            /** Budget */
+            budget: number;
             /** Model Defaults */
             model_defaults: number;
             /** Prompt Sha256 */
@@ -8933,6 +9089,45 @@ export interface operations {
             };
         };
     };
+    project_usage_v1_projects__project_id__models_usage_get: {
+        parameters: {
+            query?: {
+                /** @description YYYY-MM; default: this month */
+                month?: string | null;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectUsage"];
+                };
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     my_permissions_v1_projects__project_id__permissions_me_get: {
         parameters: {
             query?: never;
@@ -10554,6 +10749,80 @@ export interface operations {
             };
         };
     };
+    get_model_budget_v1_tenant_model_budget_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelBudget"];
+                };
+            };
+        };
+    };
+    put_model_budget_v1_tenant_model_budget_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelBudgetUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelBudget"];
+                };
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     get_model_defaults_v1_tenant_model_defaults_get: {
         parameters: {
             query?: never;
@@ -10621,6 +10890,43 @@ export interface operations {
             };
             /** @description problem+json */
             428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    tenant_usage_v1_tenant_model_usage_get: {
+        parameters: {
+            query?: {
+                /** @description YYYY-MM; default: this month */
+                month?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantUsage"];
+                };
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

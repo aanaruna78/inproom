@@ -77,6 +77,9 @@ TENANT_SCOPED_TABLES = (
     "memory_snapshot_entries",
     "model_calls",
     "model_attempts",
+    "model_budgets",
+    "model_usage_tenant",
+    "model_usage_project",
     "model_keys",
     "model_key_grants",
     "tenant_model_defaults",
@@ -1169,6 +1172,9 @@ model_calls = Table(
     Column("route_version", Text),
     Column("settings_version", Integer),
     Column("defaults_version", Integer),
+    Column("reserved_tokens", BigInteger),  # INPROOM-256; null: recorded before it
+    Column("charged_tokens", BigInteger),  # counted against the budgets: what was used, or the reservation
+    Column("budget_version", Integer),
     CheckConstraint("(key_id IS NULL) = (key_version IS NULL)", name="ck_model_calls_key"),
     ForeignKeyConstraint(
         ["tenant_id", "key_id"], ["model_keys.tenant_id", "model_keys.id"], name="fk_model_calls_key"
@@ -1198,12 +1204,50 @@ model_attempts = Table(
     Column("actor", Text, nullable=False),
     Column("trace_id", Text),
     Column("started_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("reserved_tokens", BigInteger, nullable=False, server_default="0"),  # INPROOM-256
+    Column("budget_version", Integer, nullable=False, server_default="0"),
     UniqueConstraint("call_id", "attempt", name="uq_model_attempts_attempt"),
     ForeignKeyConstraint(
         ["tenant_id", "project_id"], ["projects.tenant_id", "projects.id"], name="fk_model_attempts_project"
     ),
 )
 Index("ix_model_attempts_project", model_attempts.c.project_id, model_attempts.c.id)
+
+# Token budgets (INPROOM-256): the tenant's monthly ceiling; usage per calendar month (UTC).
+model_budgets = Table(
+    "model_budgets",
+    metadata,
+    Column("tenant_id", UUID(as_uuid=True), ForeignKey("tenants.id"), primary_key=True),
+    Column("monthly_tokens", BigInteger),  # null: unlimited
+    Column("version", Integer, nullable=False),
+    Column("updated_by", Text, nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    CheckConstraint("monthly_tokens > 0", name="ck_model_budgets_positive"),
+)
+model_usage_tenant = Table(
+    "model_usage_tenant",
+    metadata,
+    Column("tenant_id", UUID(as_uuid=True), ForeignKey("tenants.id"), nullable=False),
+    Column("month", Date, nullable=False),
+    Column("used", BigInteger, nullable=False, server_default="0"),
+    Column("reserved", BigInteger, nullable=False, server_default="0"),
+    PrimaryKeyConstraint("tenant_id", "month", name="pk_model_usage_tenant"),
+)
+model_usage_project = Table(
+    "model_usage_project",
+    metadata,
+    Column("tenant_id", UUID(as_uuid=True), nullable=False),
+    Column("project_id", UUID(as_uuid=True), nullable=False),
+    Column("month", Date, nullable=False),
+    Column("used", BigInteger, nullable=False, server_default="0"),
+    Column("reserved", BigInteger, nullable=False, server_default="0"),
+    PrimaryKeyConstraint("project_id", "month", name="pk_model_usage_project"),
+    ForeignKeyConstraint(
+        ["tenant_id", "project_id"],
+        ["projects.tenant_id", "projects.id"],
+        name="fk_model_usage_project_project",
+    ),
+)
 
 Index("ix_audit_events_tenant_time", audit_events.c.tenant_id, audit_events.c.occurred_at)
 Index("ix_outbox_unpublished", outbox_events.c.created_at, postgresql_where=text("published_at IS NULL"))

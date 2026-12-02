@@ -33,6 +33,7 @@ TENANT_EXPECTED = {
     "tenant.connection.manage": {"tenant_admin"},
     "tenant.model_key.manage": {"tenant_admin"},
     "tenant.model_policy.manage": {"tenant_admin"},
+    "audit.read": {"tenant_admin", "auditor"},  # INPROOM-256: tenant-wide model usage
 }
 AUDITOR_CAP = {"project.read", "audit.read"}
 # Agreed project rules for tenant roles without membership.
@@ -216,6 +217,10 @@ ROUTE_RULES: dict[tuple[str, str], tuple[str, str | None]] = {
     ("GET", "/v1/connections/attention"): ("tenant", "tenant.connection.manage"),
     ("GET", "/v1/tenant/model-defaults"): ("tenant", "tenant.read"),  # INPROOM-250
     ("PUT", "/v1/tenant/model-defaults"): ("tenant", "tenant.model_policy.manage"),
+    ("GET", "/v1/tenant/model-budget"): ("tenant", "tenant.read"),  # INPROOM-256
+    ("PUT", "/v1/tenant/model-budget"): ("tenant", "tenant.model_policy.manage"),
+    ("GET", "/v1/tenant/model-usage"): ("tenant", "audit.read"),
+    ("GET", "/v1/projects/{project_id}/models/usage"): ("project", "project.read"),
     # INPROOM-240
     ("POST", "/v1/model-keys"): ("tenant", "tenant.model_key.manage"),
     ("GET", "/v1/model-keys"): ("tenant", "tenant.model_key.manage"),
@@ -567,6 +572,9 @@ def _call(client, method, path, world: World, headers):
         kwargs["json"] = {"display_name": f"c-{uuid.uuid4().hex[:8]}", "token": VALID_TOKEN}
     elif method == "PUT" and path == "/v1/tenant/model-defaults":
         kwargs["json"] = {"policy": "cloud_allowed"}
+        kwargs["headers"]["If-Match"] = '"0"'
+    elif method == "PUT" and path == "/v1/tenant/model-budget":
+        kwargs["json"] = {"monthly_tokens": 1000}
         kwargs["headers"]["If-Match"] = '"0"'
     elif method == "POST" and path == "/v1/model-keys":
         kwargs["json"] = KEY_BODY | {"name": f"k-{uuid.uuid4().hex[:8]}"}
