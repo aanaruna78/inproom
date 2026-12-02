@@ -5108,6 +5108,8 @@ export interface components {
         TenantProjectUsage: {
             /** Limit */
             limit: number | null;
+            /** Lines */
+            lines: components["schemas"]["UsageLine"][];
             /** Name */
             name: string;
             /**

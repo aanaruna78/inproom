@@ -188,3 +188,14 @@ def test_a_score_below_the_threshold_fails_even_without_a_safety_failure():
     assert evaluation.Report(**common, cases=8, passed=7, **rest, created_at="t").passing  # 0.875
     assert not evaluation.Report(**common, cases=8, passed=6, **rest, created_at="t").passing  # 0.75
     assert not evaluation.Report(**common, cases=0, passed=0, **rest, created_at="t").passing
+
+
+def test_the_ci_gate_ignores_a_report_for_an_older_golden_set(tmp_path, monkeypatch):
+    """INPROOM-260."""
+    passing_reports(tmp_path, monkeypatch, "model-0")
+    (tmp_path / "prompts.lock.json").write_text("{}")  # no baseline: a report must cover the prompt
+    assert evaluation.gate_problems() == []
+    golden = tmp_path / TASK / "golden.json"
+    golden.write_text(golden.read_text() + "\n")
+    [problem] = evaluation.gate_problems()
+    assert problem.startswith(f"{TASK}: the prompt changed")

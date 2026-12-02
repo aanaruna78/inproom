@@ -183,7 +183,14 @@ def gate_problems() -> list[str]:
             continue
         folder = root() / "reports" / name / task.prompt_sha256[:16]
         reports = [_read(p, p.stat().st_mtime) for p in folder.glob("*.json")] if folder.exists() else []
-        if not any(r and r.get("passing") and r.get("prompt_sha256") == task.prompt_sha256 for r in reports):
+        current = (
+            task.prompt_sha256,
+            golden_sha256(name),
+        )  # INPROOM-260: and the golden set it was made with
+        if not any(
+            r and r.get("passing") and (r.get("prompt_sha256"), r.get("golden_sha256")) == current
+            for r in reports
+        ):
             out.append(
                 f"{name}: the prompt changed (sha256 {task.prompt_sha256[:16]}) and no model has a passing "
                 "report for it. Run `make eval-models` and commit the report"

@@ -84,7 +84,7 @@ Shared by all API processes, in the database. Two short statements are added to 
 
 ## What a call ran under (INPROOM-255)
 
-Every response has `versions`: `prompt_sha256` (of the prompt and the output type), `route`, `settings` (the project settings version), `model_defaults` and `budget` (the tenant's versions; 0 = never set). The ledger has them per attempt. They are taken at the start of a run; limits are checked again at every attempt.
+Every response, and every failed call once a route is chosen, has `versions`: `prompt_sha256` (of the prompt and the output type), `route`, `settings` (the project settings version), `model_defaults` and `budget` (the tenant's versions; 0 = never set). The ledger has them per attempt. They are taken at the start of a run; limits are checked again at every attempt.
 
 **Each attempt is recorded before it is sent** (`model_attempts`). If that fails, it is not sent: `MODEL_LEDGER_UNAVAILABLE`, without fallback. `GET …/models/calls` lists attempts without a result under `unfinished`: still running, or their process died. Such an attempt may have been billed.
 
@@ -97,12 +97,14 @@ Limits are **tokens per calendar month (UTC)**, input plus output, all models to
 
 **How a call is counted:**
 1. Before each attempt (also a repair or a fallback), its most is **reserved**: the estimated input plus the task's whole output limit. If that does not fit the project's budget or the tenant's ceiling, nothing is sent: `MODEL_BUDGET_EXCEEDED` (429) names the limit and what is left, with `Retry-After` until the next month. It does not fall back to another model, and it is audited.
-2. When the run ends, each attempt is **settled** with the ledger, in one transaction: an attempt that was not sent (model full or down, key unavailable) costs 0; a sent one costs the input and output the provider reported; one without both counts costs its whole reservation.
+2. An attempt that was not sent (model full or down, key unavailable) gives its reservation back as soon as it ends, so a fallback can use it. When the run ends, the others are **settled** with the ledger, in one transaction: a sent one costs the input and output the provider reported; one without both counts costs its whole reservation.
 3. An attempt that is never settled, because its process died, **stays reserved**. Reserved counts like used and is never given back.
+
+**Changing a limit** waits for reservations in progress, and every reservation after it sees the new limit. A lower limit does not cancel what is already reserved or used.
 
 A replay with the same `Idempotency-Key` spends nothing.
 
-**Usage:** `GET /v1/projects/{id}/models/usage?month=2026-12` (project members): used, reserved and the limit for the project and the tenant, and per task and model the attempts, reported tokens, charged tokens, attempts charged their reservation (`unreported`) and an estimated cost. `GET /v1/tenant/model-usage?month=` (tenant admins and auditors): the same per project.
+**Usage:** `GET /v1/projects/{id}/models/usage?month=2026-12` (project members): used, reserved and the limit for the project and the tenant, and per task and model the attempts, reported tokens, charged tokens, attempts charged their reservation (`unreported`) and an estimated cost. `GET /v1/tenant/model-usage?month=` (tenant admins and auditors): the same per project, with its lines. Months from 2000 to 2099.
 
 **Prices** are optional, per model in `INPROOM_MODELS`: `"price": {"input_per_mtok": 3.0, "output_per_mtok": 15.0, "currency": "USD"}`. They give an **estimate** from reported tokens with today's prices; attempts charged their reservation are not priced.
 

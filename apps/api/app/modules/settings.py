@@ -413,6 +413,10 @@ def put_settings(
         if "model_budget" not in payload.settings.model_fields_set:
             # a client that does not know the setting must not lift the budget (INPROOM-256)
             new = new.model_copy(update={"model_budget": current.settings.model_budget})
+        elif new.model_budget != current.settings.model_budget:
+            from app.modules.model_budget import hold_month  # late: model_budget -> settings
+
+            hold_month(conn, principal.tenant_id, project_id)  # INPROOM-261
         new = keep_retention(current.settings, new)
         if content_hash(new) == content_hash(current.settings):
             response.headers["ETag"] = etag(current.version)

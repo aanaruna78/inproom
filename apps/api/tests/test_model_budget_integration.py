@@ -200,3 +200,133 @@ def test_the_run_log_line_says_what_was_charged_and_what_it_ran_under(e, fake, c
     logged = json.loads(line.split(" ", 3)[3])
     assert logged["charged"] == USED and logged["route"] == body["versions"]["route"]
     assert logged["prompt"] == body["versions"]["prompt_sha256"][:12]
+
+
+# ---------------------------------------------------------------- QA findings on INPROOM-40
+
+
+def test_a_skipped_busy_model_gives_its_reservation_back_to_the_fallback(e, pair, monkeypatch):
+    """INPROOM-259: a budget that fits one call still pays for the fallback of a full model."""
+    cap.limit(monkeypatch, 1, None)
+    budget(e, 8000)  # fits one reservation, not two
+    pair[1].script[:] = [answer(1)]
+    m = get_models()[0]
+    with mc.slot(m.ref, m.base_url, 20):
+        r = ask(e)
+    assert r.status_code == 200, r.text
+    assert pair[0].requests == [] and len(pair[1].requests) == 1
+    assert counters(e)[0] == (USED, 0)
+
+
+def _paused(monkeypatch, module, name, thread):
+    """Pause `module.name` once it has run, in the thread called `thread` (None: the first call, whatever
+    thread: requests run on the test client's worker threads); returns (reached, go)."""
+    reached, go, real = threading.Event(), threading.Event(), getattr(module, name)
+
+    def wrapper(*a, **k):
+        out = real(*a, **k)
+        if (thread is None and not reached.is_set()) or threading.current_thread().name == thread:
+            reached.set()
+            assert go.wait(10)
+        return out
+
+    monkeypatch.setattr(module, name, wrapper)
+    return reached, go
+
+
+def _in_thread(name, fn, out):
+    def run():
+        try:
+            out.append(fn())
+        except mb.ModelBudgetExceeded:
+            out.append("denied")
+
+    t = threading.Thread(target=run, name=name)
+    t.start()
+    return t
+
+
+def _reserve(e, tokens=1000):
+    with tenant_session(e.tenant) as conn:
+        mb.reserve(conn, e.tenant, uuid.UUID(e.pid), tokens)
+    return "reserved"
+
+
+def test_a_ceiling_change_waits_for_a_reservation_in_progress(e, monkeypatch):
+    """INPROOM-261: the reservation holds the tenant's row; the change commits after it."""
+    assert ceiling(e, 10_000, 0).status_code == 200
+    reached, go = _paused(monkeypatch, mb, "ceiling", "reserving")
+    got, put = [], []
+    t1 = _in_thread("reserving", lambda: _reserve(e), got)
+    assert reached.wait(10)
+    t2 = _in_thread("changing", lambda: ceiling(e, 100, 1).status_code, put)
+    t2.join(1)
+    assert t2.is_alive() and put == []  # waits for the reservation
+    go.set()
+    t1.join(10)
+    t2.join(10)
+    assert (got, put) == (["reserved"], [200])
+    assert _in_thread("after", lambda: _reserve(e), got).join(10) is None and got[-1] == "denied"
+
+
+@pytest.mark.parametrize("limit", ["ceiling", "project budget"])
+def test_a_reservation_during_a_limit_change_sees_the_new_limit(e, monkeypatch, limit):
+    """INPROOM-261: a reservation that starts while a limit is being lowered waits, then sees it."""
+    if limit == "ceiling":
+        assert ceiling(e, 10_000, 0).status_code == 200
+        reached, go = _paused(monkeypatch, mb, "hold_month", None)
+        change = lambda: ceiling(e, 100, 1).status_code  # noqa: E731
+    else:
+        budget(e, 10_000)
+        reached, go = _paused(monkeypatch, mb, "hold_month", None)
+        change = lambda: budget(e, 100) and 200  # noqa: E731
+    put, got = [], []
+    t1 = _in_thread("changing", change, put)
+    assert reached.wait(10)
+    t2 = _in_thread("reserving", lambda: _reserve(e), got)
+    t2.join(1)
+    assert t2.is_alive()  # waits for the change
+    go.set()
+    t1.join(10)
+    t2.join(10)
+    assert (put, got) == ([200], ["denied"])
+    assert counters(e) == ((0, 0), (0, 0))
+
+
+@pytest.mark.parametrize(
+    ("month", "status"), [("0000-01", 422), ("9999-12", 422), ("1999-12", 422), ("2099-12", 200)]
+)
+def test_usage_months_outside_the_range_are_refused_not_failed(e, month, status):
+    """INPROOM-262."""
+    for url in (f"/v1/projects/{e.pid}/models/usage?month={month}", f"/v1/tenant/model-usage?month={month}"):
+        assert e.client.get(url, headers=e.h()).status_code == status, url
+
+
+def test_tenant_usage_has_each_projects_lines_and_costs(e, fake, monkeypatch):
+    """INPROOM-263."""
+    entries = json.loads(get_settings().models)
+    entries[0]["price"] = {"input_per_mtok": 3.0, "output_per_mtok": 15.0}
+    monkeypatch.setenv("INPROOM_MODELS", json.dumps(entries))
+    get_settings.cache_clear()
+    get_models.cache_clear()
+    fake.script[:] = [answer(1)]
+    ask(e)
+    [project] = e.client.get("/v1/tenant/model-usage", headers=e.h()).json()["projects"]
+    [line] = project["lines"]
+    assert (line["task"], line["model"], line["charged_tokens"], line["estimated_cost"]) == (
+        "knowledge.answer@1",
+        "m0",
+        USED,
+        0.00081,
+    )
+
+
+def test_a_failed_call_says_what_it_ran_under(e, fake):
+    """INPROOM-264: a provider failure and a refusal by policy both carry the versions."""
+    fake.script[:] = [{"status": 429}]
+    r = ask(e)
+    assert r.status_code == 503 and r.json()["versions"]["prompt_sha256"]
+    api.policy(e, "local_only")  # the fake is a cloud model
+    r = ask(e)
+    assert (r.status_code, r.json()["code"]) == (403, "MODEL_POLICY_DENIED")
+    assert r.json()["versions"]["settings"] == 2

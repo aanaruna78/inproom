@@ -69,6 +69,15 @@ class Versions:
     model_defaults: int  # 0: the tenant never set them
     budget: int  # the tenant ceiling's version; 0: never set (INPROOM-256)
 
+    def out(self) -> "VersionsOut":
+        return VersionsOut(
+            prompt_sha256=self.prompt_sha256,
+            route=self.route,
+            settings=self.settings,
+            model_defaults=self.model_defaults,
+            budget=self.budget,
+        )
+
     def columns(self) -> dict[str, Any]:
         return {
             "prompt_sha256": self.prompt_sha256,
@@ -231,12 +240,16 @@ class CallList(BaseModel):
     unfinished: list[UnfinishedAttempt]  # the newest 100, on the first page only
 
 
-def _api_error(exc: ModelError, call_id: uuid.UUID | None = None) -> ApiError:
+def _api_error(
+    exc: ModelError, call_id: uuid.UUID | None = None, versions: "Versions | None" = None
+) -> ApiError:
     waits = (exc.status == 503 and exc.retryable) or (exc.status == 429 and exc.retry_after)
     headers = {"Retry-After": str(exc.retry_after or 30)} if waits else {}
     extra: dict[str, Any] = {"retryable": exc.retryable, "attempts": len(exc.attempts)}
     if call_id:
         extra["call_id"] = str(call_id)
+    if versions:  # INPROOM-264: what the failed call ran under
+        extra["versions"] = versions.out().model_dump(mode="json")
     return ApiError(exc.status, exc.code, "Model call failed", exc.detail, headers=headers, **extra)
 
 
@@ -370,6 +383,29 @@ def _charge(a: Attempt, broker: Broker, reservations: dict[int, model_budget.Res
     )
 
 
+def _releaser(
+    principal: Principal,
+    project_id: uuid.UUID,
+    broker: Broker,
+    reservations: dict[int, model_budget.Reservation],
+):
+    """An attempt that was not sent (model full or down, key unavailable) gives its reservation back at once,
+    so a fallback can use it (INPROOM-259). Sent attempts settle with the ledger when the run ends."""
+
+    def end(a: Attempt) -> None:
+        held = reservations.get(a.number)
+        if held is None or broker.was_sent(a):
+            return
+        try:
+            with tenant_session(principal.tenant_id) as conn:
+                model_budget.settle(conn, principal.tenant_id, project_id, held.month, held.tokens, 0)
+            reservations[a.number] = model_budget.Reservation(0, held.month)  # nothing left to settle
+        except Exception:  # noqa: BLE001 - it is settled with the ledger instead
+            log.warning("could not release the reservation of attempt %s", a.number)
+
+    return end
+
+
 def _starter(
     request: Request,
     principal: Principal,
@@ -494,17 +530,18 @@ def _answer(
     call_id = uuid.uuid4()
     trace_id = getattr(request.state, "trace_id", None)
     broker = Broker(partial(tenant_session, principal.tenant_id), principal.tenant_id, project_id, trace_id)
+    versions: Versions | None = None
     try:
         models = get_models()
         if not models:
             raise ModelNotConfigured("No model is configured for this deployment")
         models, route_version = route(task.name, models)
+        versions = Versions(task.prompt_sha256, route_version, *settings)
         if not any(gateway.allowed(policy, m.ref) for m in models):
             raise ModelPolicyDenied(gateway.denial(models, policy))
         mine = broker.adapters(models, policy)
     except ModelError as exc:
-        raise _denied(request, principal, project_id, exc, call_id) from None
-    versions = Versions(task.prompt_sha256, route_version, *settings)
+        raise _denied(request, principal, project_id, exc, call_id, versions) from None
     question, _ = tasks.scrub(payload.question)  # the embedding provider does not get secrets either
     # A remote embedder is a model too (INPROOM-238). It is also on the deployment's account: a project with
     # its own key sends the question to the built-in one only.
@@ -538,13 +575,7 @@ def _answer(
         "usage": None,
         "latency_ms": 0,
         "attempts": [],
-        "versions": VersionsOut(
-            prompt_sha256=versions.prompt_sha256,
-            route=versions.route,
-            settings=versions.settings,
-            model_defaults=versions.model_defaults,
-            budget=versions.budget,
-        ),
+        "versions": versions.out(),
     }
     reservations: dict[int, model_budget.Reservation] = {}
     if found.evidence.status == "sufficient":
@@ -560,6 +591,7 @@ def _answer(
                 timeout=task.timeout_seconds,
                 check=tasks.answer_check(len(given)),
                 on_start=_starter(request, principal, project_id, call_id, task, versions, reservations),
+                on_attempt=_releaser(principal, project_id, broker, reservations),
             )
         except ModelError as exc:
             _record(
@@ -576,7 +608,7 @@ def _answer(
                 versions,
                 reservations,
             )
-            raise _denied(request, principal, project_id, exc, call_id) from None
+            raise _denied(request, principal, project_id, exc, call_id, versions) from None
         used = [found.items[n - 1] for n in sorted(set(result.output.citations))]
         if broker.redacted:
             redactions["MODEL_KEY"] = broker.redacted
@@ -621,7 +653,12 @@ def _answer(
 
 
 def _denied(
-    request: Request, principal: Principal, project_id: uuid.UUID, exc: ModelError, call_id: uuid.UUID
+    request: Request,
+    principal: Principal,
+    project_id: uuid.UUID,
+    exc: ModelError,
+    call_id: uuid.UUID,
+    versions: "Versions | None" = None,
 ) -> ApiError:
     if isinstance(exc, ModelPolicyDenied | ModelKeyUnavailable | model_budget.ModelBudgetExceeded):
         audit.record_denied(
@@ -633,7 +670,7 @@ def _denied(
             reason=exc.detail,
             project_id=project_id,
         )
-    return _api_error(exc, call_id)
+    return _api_error(exc, call_id, versions)
 
 
 def _state(m: Any, states: dict[str, tuple[int, bool]]) -> Literal["ready", "busy", "down"]:

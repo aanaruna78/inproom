@@ -8980,6 +8980,13 @@
             ],
             "title": "Limit"
           },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/UsageLine"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -9003,7 +9010,8 @@
           "reserved",
           "limit",
           "project_id",
-          "name"
+          "name",
+          "lines"
         ],
         "title": "TenantProjectUsage",
         "type": "object"
@@ -15272,7 +15280,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+                  "pattern": "^20\\d{2}-(0[1-9]|1[0-2])$",
                   "type": "string"
                 },
                 {
@@ -17825,7 +17833,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+                  "pattern": "^20\\d{2}-(0[1-9]|1[0-2])$",
                   "type": "string"
                 },
                 {

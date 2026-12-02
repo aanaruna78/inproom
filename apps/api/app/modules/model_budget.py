@@ -5,7 +5,9 @@ project's budget and the tenant's ceiling for the calendar month (UTC), in the t
 attempt on record. Settling moves what the attempt used from `reserved` to `used`. An attempt that was not
 sent costs nothing; one whose usage is not fully reported costs its whole reservation; one that is never
 settled (its process died) stays reserved, which counts like used. A limit is never passed: concurrent
-attempts take the same rows in the same order (tenant, then project).
+attempts take the same rows in the same order (tenant, then project), and read the limits only once they
+hold them; a change of a limit takes the same row first, so it waits for a reservation in progress, and every
+reservation after it sees the new limit (INPROOM-261).
 
 Unset limits are unlimited. Limits are tokens; prices only give an estimate.
 """
@@ -41,7 +43,7 @@ router = APIRouter(tags=["models"])
 PROBLEM = {"description": "problem+json"}
 PATH = "/v1/tenant/model-budget"
 PERMISSION = "tenant.model_policy.manage"
-MONTH = r"^\d{4}-(0[1-9]|1[0-2])$"
+MONTH = r"^20\d{2}-(0[1-9]|1[0-2])$"  # INPROOM-262: years Python's dates can always step through
 
 
 class ModelBudgetExceeded(ModelError):
@@ -98,13 +100,14 @@ def reserve(conn: Connection, tenant_id: uuid.UUID, project_id: uuid.UUID, token
     that records the attempt, so the reservation and the record exist together or not at all."""
     now = datetime.now(UTC)
     month = month_of(now)
-    limit, _ = ceiling(conn, tenant_id)
-    project = conn.execute(select(projects).where(projects.c.id == project_id)).mappings().one()
-    budget = current_settings(conn, tenant_id, dict(project)).settings.model_budget.monthly_tokens
     tenant_row = _locked(conn, model_usage_tenant, {"tenant_id": tenant_id, "month": month})
     project_row = _locked(
         conn, model_usage_project, {"tenant_id": tenant_id, "project_id": project_id, "month": month}
     )
+    # only now: a change of either limit holds one of these rows until it commits (INPROOM-261)
+    limit, _ = ceiling(conn, tenant_id)
+    project = conn.execute(select(projects).where(projects.c.id == project_id)).mappings().one()
+    budget = current_settings(conn, tenant_id, dict(project)).settings.model_budget.monthly_tokens
     for name, cap, row in (
         ("tenant's monthly ceiling", limit, tenant_row),
         ("project's monthly budget", budget, project_row),
@@ -123,6 +126,16 @@ def reserve(conn: Connection, tenant_id: uuid.UUID, project_id: uuid.UUID, token
             update(table).where(where, table.c.month == month).values(reserved=table.c.reserved + tokens)
         )
     return Reservation(tokens, month)
+
+
+def hold_month(conn: Connection, tenant_id: uuid.UUID, project_id: uuid.UUID | None = None) -> None:
+    """Before changing a limit: wait for reservations in progress of this month, and keep new ones waiting
+    until the change commits (the tenant's row for the ceiling, the project's row for its budget)."""
+    month = month_of(datetime.now(UTC))
+    if project_id is None:
+        _locked(conn, model_usage_tenant, {"tenant_id": tenant_id, "month": month})
+    else:
+        _locked(conn, model_usage_project, {"tenant_id": tenant_id, "project_id": project_id, "month": month})
 
 
 def charge(reserved: int, sent: bool, input_tokens: int | None, output_tokens: int | None) -> int:
@@ -203,6 +216,10 @@ def put_model_budget(
     stale = precondition_failed("The ceiling was changed meanwhile; read it again")
     b, tenant = model_budgets, principal.tenant_id
     with tenant_session(tenant) as conn:
+        from app.modules.workspaces import ensure_tenant
+
+        ensure_tenant(conn, principal)  # the usage row refers to the tenant
+        hold_month(conn, tenant)
         before = _budget(conn, tenant)
         if before.version != expected:
             raise stale
@@ -222,9 +239,6 @@ def put_model_budget(
                     if done.rowcount != 1:
                         raise stale
                 else:
-                    from app.modules.workspaces import ensure_tenant
-
-                    ensure_tenant(conn, principal)
                     conn.execute(insert(b).values(tenant_id=tenant, **values))
             except IntegrityError:
                 raise stale from None
@@ -274,6 +288,7 @@ class ProjectUsage(BaseModel):
 class TenantProjectUsage(Counters):
     project_id: uuid.UUID
     name: str
+    lines: list[UsageLine]  # by task and model, with estimated costs (INPROOM-263)
 
 
 class TenantUsage(BaseModel):
@@ -385,7 +400,12 @@ def tenant_usage(
             budget = current_settings(conn, principal.tenant_id, dict(r)).settings.model_budget.monthly_tokens
             rows.append(
                 TenantProjectUsage(
-                    project_id=r["id"], name=r["name"], used=r["used"], reserved=r["reserved"], limit=budget
+                    project_id=r["id"],
+                    name=r["name"],
+                    used=r["used"],
+                    reserved=r["reserved"],
+                    limit=budget,
+                    lines=_lines(conn, r["id"], when),
                 )
             )
     return TenantUsage(
