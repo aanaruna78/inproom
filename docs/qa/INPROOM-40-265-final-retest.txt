@@ -1,0 +1,100 @@
+INPROOM-40 / INPROOM-265 final QA retest — 2026-12-02 (Asia/Kolkata)
+Revision: main 0cc5f2e; deadlock fix f13a128.
+Verdict: PASS for the tested scope; no outstanding findings reproduced.
+Completed results: 883 passed, 1 skipped across the four test runs.
+This report supersedes the FAIL verdicts in INPROOM-40.txt and
+INPROOM-40-retest.txt for this revision. Historical reports are preserved.
+
+Setup
+-----
+git pull --ff-only advanced 15bf6bd to 0cc5f2e.
+Stopped the prior API and started make api; /readyz returned HTTP 200 with
+database and pgvector checks ok. Restarted the worker as requested in Jira's
+hand-off. No migration was required by these commits.
+make test-db recreated/migrated the dedicated inproom_test database.
+Read INPROOM-265 and the INPROOM-40 hand-off/retest comments in Jira.
+All integrations used application-role PostgreSQL/RLS, isolated test tenants,
+test authentication, and HTTP fake model providers.
+
+INPROOM-265 result
+-------------------
+The exact independent deadlock reproduction now passes unchanged:
+  tests/test_qa_inproom40.py::
+    test_project_budget_update_during_attempt_recording_does_not_deadlock
+It pauses after a reservation, lets a concurrent settings update reach its
+usage-row lock, then resumes the attempt's foreign-key-backed ledger insert.
+The model task and project-budget update both return 200; no deadlock/500.
+
+Both delivered ordering cases pass as part of the regression run:
+  tests/test_model_budget_integration.py::
+    test_a_budget_change_and_a_call_being_recorded_never_deadlock
+Cases cover the call starting first and the budget change starting first.
+
+The implemented change uses FOR NO KEY UPDATE for project settings, letting
+the ledger insert's foreign-key key-share lock proceed while settings writers
+still serialize. The independent follow-up test added in this QA run confirms
+that two concurrent budget updates with the same ETag return one 200 and one
+412, create only one settings version, and produce one settings-update audit
+event. The winning budget is retained:
+  tests/test_qa_inproom265.py::
+    test_concurrent_budget_writers_with_the_same_etag_do_not_overwrite_each_other
+
+INPROOM-40 result
+------------------
+All original findings remain resolved:
+  - Busy/skipped model gives its reservation back before fallback.
+  - CI rejects reports for an obsolete golden set.
+  - Ceiling changes serialize with existing reservations; later attempts
+    see the lowered ceiling. Project-budget serialization cases pass too.
+  - Invalid boundary months return controlled validation responses.
+  - Tenant usage includes per-project task/model lines and estimated costs.
+  - Failed model calls include versions when routing has been determined.
+
+The rest of the QA probes pass, including an actual SIGKILL during provider
+I/O (unfinished attempt and reservation remain counted), and 20 concurrent
+reservations split across two projects under one tenant ceiling (5 accepted,
+15 denied, no overspend). Routing, repairs, fallback, model keys, regions,
+capacity, resilience, model conformance, settings and RLS regressions pass.
+
+Evidence
+--------
+build/qa-inproom40-final/independent.txt:
+  12 passed, 2 warnings in 4.94s. Original probes, including deadlock case.
+build/qa-inproom40-final/concurrent-settings.txt:
+  1 passed, 1 warning in 0.25s. Additional concurrent-ETag writer check.
+build/qa-inproom40-final/regression.txt:
+  584 passed, 1 skipped, 3 warnings in 106.28s.
+  Model, settings, RLS and authorization-policy suites. Slow tests included.
+  The skip is the unsupported Anthropic plain-JSON-mode case.
+build/qa-inproom40-final/security.txt:
+  286 passed, 2680 deselected, 1 warning in 195.06s.
+  Full role and tenant-isolation cases selected for model-budget, model-usage,
+  models/usage and settings, plus route-policy coverage checks.
+build/qa-inproom40-final/contracts.txt:
+  OpenAPI contract and RBAC-document drift checks pass.
+  Current prompt-evaluation gate passes. API /readyz is healthy.
+The new test passes Ruff lint and format checks.
+
+Reproduce
+---------
+From repository root:
+  set -a
+  source .env
+  set +a
+  cd apps/api
+  uv run pytest -q tests/test_qa_inproom40.py tests/test_qa_inproom265.py
+  INPROOM_FULL_MATRIX=1 uv run pytest -q \
+    tests/security/test_rbac_matrix.py tests/security/test_tenant_isolation.py \
+    -k 'model-budget or model-usage or models/usage or settings or every_route'
+
+Limits and remaining known deviations
+--------------------------------------
+No paid or real/local model evaluation was performed. Real-provider behavior
+and production evaluation quality remain unverified. The baseline prompt is
+still explicitly unevaluated and exempt from CI's changed-prompt gate; routes
+need passing reports. Invalid routes fail on use rather than API startup.
+These are the existing disclosed hand-off deviations, not new findings.
+The full repository suite and unrelated endpoint matrix were not run.
+Warnings are the existing TestClient/AnyIO deprecation, multithreaded-fork
+warning in the actual-kill probe, and Alembic computed-column comparison.
+No application code changes, Jira writes, commits or pushes made.
