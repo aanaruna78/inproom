@@ -97,8 +97,8 @@ class Broker:
         return bool(self._grants)
 
     def key_of(self, attempt: Attempt) -> tuple[uuid.UUID, int] | None:
-        # An attempt that could not be put on record never reached the broker; it always ends the run, so it is
-        # the last one and the numbering of the others holds (INPROOM-255).
+        # An attempt that could not be put on record never reached the broker. It always ends the run, so it
+        # is the last one, and the numbering of the others holds (INPROOM-255).
         n = attempt.number - 1
         return self.used[n] if n < len(self.used) else None
 
