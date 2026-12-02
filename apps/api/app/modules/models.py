@@ -291,6 +291,7 @@ def _record(
 ) -> None:
     """One row per attempt, in a transaction of its own: kept even when the run fails afterwards."""
     usage = attempts[-1].completion.usage if attempts and attempts[-1].completion else None
+    charges = {a.number: _charge(a, broker, reservations) for a in attempts}
     summary = {  # telemetry (INPROOM-237): never the question, the evidence or the answer
         "call_id": str(call_id),
         "task": task.name,
@@ -302,6 +303,7 @@ def _record(
         "ms": sum(a.latency_ms for a in attempts),
         "prompt": versions.prompt_sha256[:12] if versions else None,
         "route": versions.route if versions else None,
+        "charged": sum(charges.values()),  # tokens counted against the budgets (INPROOM-256)
     }
     log.info("model task project=%s %s", project_id, json.dumps(summary))
     if not attempts:
@@ -313,16 +315,7 @@ def _record(
         usage = done.usage if done else None
         key = broker.key_of(a)
         held = (reservations or {}).get(a.number)
-        charged = (
-            model_budget.charge(
-                held.tokens,
-                broker.was_sent(a),
-                usage.input_tokens if usage else None,
-                usage.output_tokens if usage else None,
-            )
-            if held
-            else 0
-        )
+        charged = charges[a.number]
         if held:
             settled.append((held, charged))
         rows.append(
@@ -362,6 +355,19 @@ def _record(
         conn.execute(insert(model_calls), rows)
         for held, charged in settled:
             model_budget.settle(conn, principal.tenant_id, project_id, held.month, held.tokens, charged)
+
+
+def _charge(a: Attempt, broker: Broker, reservations: dict[int, model_budget.Reservation] | None) -> int:
+    held = (reservations or {}).get(a.number)
+    if not held:
+        return 0
+    usage = a.completion.usage if a.completion else None
+    return model_budget.charge(
+        held.tokens,
+        broker.was_sent(a),
+        usage.input_tokens if usage else None,
+        usage.output_tokens if usage else None,
+    )
 
 
 def _starter(

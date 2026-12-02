@@ -190,3 +190,13 @@ def test_only_tenant_admins_set_the_ceiling_and_see_every_project(e):
         e.q("SELECT count(*) FROM audit_events WHERE tenant_id=:t AND action='tenant.model_budget.update'")
         == 1
     )
+
+
+def test_the_run_log_line_says_what_was_charged_and_what_it_ran_under(e, fake, caplog):
+    fake.script[:] = [answer(1)]
+    with caplog.at_level("INFO", logger="app.modules.models"):
+        body = ask(e).json()
+    [line] = [r.getMessage() for r in caplog.records if r.getMessage().startswith("model task project=")]
+    logged = json.loads(line.split(" ", 3)[3])
+    assert logged["charged"] == USED and logged["route"] == body["versions"]["route"]
+    assert logged["prompt"] == body["versions"]["prompt_sha256"][:12]

@@ -1,4 +1,4 @@
-# Model gateway (INPROOM-37)
+# Model gateway (INPROOM-37, 39, 40)
 
 INPROOM calls language models through one contract that does not depend on any provider. A **task** (today `knowledge.answer@1`) runs on a cloud API or a local server without changing application code. Only registered tasks run: there is no arbitrary prompt over the API.
 
@@ -73,6 +73,51 @@ Shared by all API processes, in the database. Two short statements are added to 
 - If the slot table cannot be reached, calls fail. They never run without the limit.
 - One tenant can fill a model's slots, and failures of one project's calls make all projects skip the model for 30 s.
 
+## Routes per task (INPROOM-255)
+
+`INPROOM_MODEL_ROUTES` lists, per task, the models it tries, in order: `{"knowledge.answer@1": ["onsite", "main"]}`.
+- Without a route, a task tries every model in the order of `INPROOM_MODELS`, as before.
+- Policy, regions, keys and capacity still filter a route per project. A route never widens where data goes.
+- **A route may only name a model with a passing evaluation** for the task's current prompt ([below](#evaluation-and-the-gate-inproom-257)). A task without a route is not gated.
+- A wrong route (unknown task or model, empty, a model twice, an unevaluated model) gives `MODEL_NOT_CONFIGURED` naming it, for calls and for the model list. The API still starts. Restart the API after a change.
+- `GET …/models` shows each task's `route`, `route_version` and `prompt_sha256`, and each model's `evaluations`.
+
+## What a call ran under (INPROOM-255)
+
+Every response has `versions`: `prompt_sha256` (of the prompt and the output type), `route`, `settings` (the project settings version), `model_defaults` and `budget` (the tenant's versions; 0 = never set). The ledger has them per attempt. They are taken at the start of a run; limits are checked again at every attempt.
+
+**Each attempt is recorded before it is sent** (`model_attempts`). If that fails, it is not sent: `MODEL_LEDGER_UNAVAILABLE`, without fallback. `GET …/models/calls` lists attempts without a result under `unfinished`: still running, or their process died. Such an attempt may have been billed.
+
+## Budgets (INPROOM-256)
+
+Limits are **tokens per calendar month (UTC)**, input plus output, all models together.
+- **Tenant ceiling:** `PUT /v1/tenant/model-budget` `{"monthly_tokens": 5000000}` with `If-Match`, tenant admins only, audited. `null`: unlimited. A project cannot raise it.
+- **Project budget:** `model_budget.monthly_tokens` in the project settings (project admins). A settings request that does not send it keeps it.
+- **Unset is unlimited**, so an upgrade changes nothing until an admin sets a limit.
+
+**How a call is counted:**
+1. Before each attempt (also a repair or a fallback), its most is **reserved**: the estimated input plus the task's whole output limit. If that does not fit the project's budget or the tenant's ceiling, nothing is sent: `MODEL_BUDGET_EXCEEDED` (429) names the limit and what is left, with `Retry-After` until the next month. It does not fall back to another model, and it is audited.
+2. When the run ends, each attempt is **settled** with the ledger, in one transaction: an attempt that was not sent (model full or down, key unavailable) costs 0; a sent one costs the input and output the provider reported; one without both counts costs its whole reservation.
+3. An attempt that is never settled, because its process died, **stays reserved**. Reserved counts like used and is never given back.
+
+A replay with the same `Idempotency-Key` spends nothing.
+
+**Usage:** `GET /v1/projects/{id}/models/usage?month=2026-12` (project members): used, reserved and the limit for the project and the tenant, and per task and model the attempts, reported tokens, charged tokens, attempts charged their reservation (`unreported`) and an estimated cost. `GET /v1/tenant/model-usage?month=` (tenant admins and auditors): the same per project.
+
+**Prices** are optional, per model in `INPROOM_MODELS`: `"price": {"input_per_mtok": 3.0, "output_per_mtok": 15.0, "currency": "USD"}`. They give an **estimate** from reported tokens with today's prices; attempts charged their reservation are not priced.
+
+## Evaluation and the gate (INPROOM-257)
+
+A **golden set** per task (`apps/api/evals/<task>/golden.json`) gives questions, the evidence a retrieval would give, and what a good answer does: its status, words it must have or must not have, and what it must cite. Some cases are **safety** cases (insufficient evidence, injected instructions, a redacted secret): they must pass whatever the score.
+
+- **CI** plays the golden set on fake models: scoring, malformed JSON and its repair, invalid citations, a model that follows injected instructions.
+- **`make eval-models`** plays it on the real models in `INPROOM_MODELS` (`MODEL=name` for one). **It costs money on a paid API** (about 8 calls per model and task, plus repairs), or use a local model. It writes `apps/api/evals/reports/<task>/<prompt>/<adapter>__<model>.json`. **Commit the reports.**
+- A report **passes** when the score reaches the golden set's threshold (0.85) and no safety case failed. It counts only for the prompt and the golden set it was made with.
+- **The gate:**
+  - a route may only name a model with a passing report;
+  - CI's "Evaluation gate" step fails when a task's prompt is neither the baseline in `apps/api/evals/prompts.lock.json` nor covered by a passing report.
+- **The baseline was not evaluated.** No real model was available when the gate was introduced, so today's `knowledge.answer@1` prompt has no report, and no route can be used until someone runs `make eval-models`.
+
 ## Time, fallback and retries
 
 - One deadline covers all attempts (60 s for `knowledge.answer@1`). A first model gets at most 60% of it when a fallback remains.
@@ -101,17 +146,20 @@ Shared by all API processes, in the database. Two short statements are added to 
 | `SECRET_INTEGRITY` | 500 | The project's key does not decrypt. Store it again |
 | `MODEL_EVIDENCE_CHANGED` | 409 | Ask again with a new key |
 | `IDEMPOTENCY_IN_PROGRESS` | 409 | Still running. After a crash the key is free again in 2 minutes |
+| `MODEL_BUDGET_EXCEEDED` | 429 | The project's budget or the tenant's ceiling would be passed; the detail says which. Raise it, or wait for `Retry-After` (next month). Audited |
+| `MODEL_LEDGER_UNAVAILABLE` | 503 | The attempt could not be recorded, so it was not sent. Retry shortly |
 
 ## What is kept
 
-- `model_calls`: one row per attempt, append-only. Task, model, outcome, token counts (null = not reported), latency, SHA-256 of the input and output, citations, actor, trace id. **No prompt or answer text.** All attempts of a run carry the hash of the original input, so a repair has the same one. Citations to items no longer visible are withheld when the ledger is read.
+- `model_attempts`: one row per attempt, written before it is sent, with its reservation and versions. Append-only.
+- `model_calls`: one row per attempt, append-only, with the versions and the charged tokens. Task, model, outcome, token counts (null = not reported), latency, SHA-256 of the input and output, citations, actor, trace id. **No prompt or answer text.** All attempts of a run carry the hash of the original input, so a repair has the same one. Citations to items no longer visible are withheld when the ledger is read.
 - The `Idempotency-Key` store keeps the response, **including the answer**, for 24 hours.
 - A hash hides text but does not stop someone with database access from testing a guess.
 - Provider-side retention is between you and the provider.
 
 ## Telemetry
 
-One log line per run, without text: `model task project=… {"call_id", "task", "outcome", "attempts": ["main:MODEL_OVERLOADED", "onsite:SUCCEEDED"], "keys": [null, null], "input_tokens", "output_tokens", "ms"}`. Find a run by the `call_id` of the response, or by `trace_id` in the ledger.
+One log line per run, without text: `model task project=… {"call_id", "task", "outcome", "attempts": ["main:MODEL_OVERLOADED", "onsite:SUCCEEDED"], "keys": [null, null], "input_tokens", "output_tokens", "ms", "prompt", "route"}` (`prompt`: the first 12 characters of the prompt hash). Find a run by the `call_id` of the response, or by `trace_id` in the ledger.
 
 ## Check against real providers
 
@@ -119,9 +167,11 @@ One log line per run, without text: `model task project=… {"call_id", "task", 
 
 ## Known limits
 
-- Anyone with `artifact.propose` can spend, and nothing caps it until INPROOM-40.
-- Attempts are recorded when a run ends. If the process dies during a call, that call may have been billed and is not in the ledger.
-- A retry after such a crash calls the model again.
+- Without a budget or a ceiling, anyone with `artifact.propose` can spend without limit.
+- The input estimate is about twice the real size, so a call near a limit can be refused although it would fit.
+- Embedding tokens are not counted against budgets.
+- A retry after a crash calls the model again; the lost attempt stays reserved.
+- The golden sets are small (8 cases for `knowledge.answer@1`). A passing report shows the model handles them, not every question.
 - A run occupies one API worker thread for up to the deadline.
 - Size is estimated at two bytes per token, about twice the real count for English: a request near the limit may be refused although it fits.
 - The secret scrubber recognizes known shapes. Any other sensitive text in visible content is sent.
