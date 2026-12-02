@@ -7,7 +7,9 @@ sent costs nothing; one whose usage is not fully reported costs its whole reserv
 settled (its process died) stays reserved, which counts like used. A limit is never passed: concurrent
 attempts take the same rows in the same order (tenant, then project), and read the limits only once they
 hold them; a change of a limit takes the same row first, so it waits for a reservation in progress, and every
-reservation after it sees the new limit (INPROOM-261).
+reservation after it sees the new limit (INPROOM-261). A project budget change locks the project row FOR
+NO KEY UPDATE, which lets an attempt's record (its foreign key to the project) through: no deadlock
+(INPROOM-265).
 
 Unset limits are unlimited. Limits are tokens; prices only give an estimate.
 """

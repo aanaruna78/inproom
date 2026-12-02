@@ -330,3 +330,25 @@ def test_a_failed_call_says_what_it_ran_under(e, fake):
     r = ask(e)
     assert (r.status_code, r.json()["code"]) == (403, "MODEL_POLICY_DENIED")
     assert r.json()["versions"]["settings"] == 2
+
+
+@pytest.mark.parametrize("first", ["the call", "the budget change"])
+def test_a_budget_change_and_a_call_being_recorded_never_deadlock(e, fake, monkeypatch, first):
+    """INPROOM-265: whichever starts first, both finish: one lock order (project row, then usage rows)."""
+    budget(e, 20_000)
+    fake.script[:] = [answer(1)]
+    monkeypatch.setattr(e.client._transport, "raise_server_exceptions", False)
+    target = (mb, "reserve") if first == "the call" else (mb, "hold_month")
+    reached, go = _paused(monkeypatch, *target, None)
+    calls, changes = [], []
+    caller = threading.Thread(target=lambda: calls.append(ask(e).status_code))
+    changer = threading.Thread(target=lambda: changes.append(budget(e, 15_000) and 200))
+    one, other = (caller, changer) if first == "the call" else (changer, caller)
+    one.start()
+    assert reached.wait(10)
+    other.start()
+    other.join(1)  # it gets as far as it can
+    go.set()
+    for t in (caller, changer):
+        t.join(15)
+    assert (calls, changes) == ([200], [200])

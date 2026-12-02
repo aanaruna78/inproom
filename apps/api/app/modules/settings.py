@@ -389,7 +389,8 @@ def put_settings(
             422, "SETTINGS_INVALID", "Invalid settings", "Settings break a project rule", errors=errors
         )
     with tenant_session(principal.tenant_id) as conn:
-        access = authorize(conn, principal, request, "project.settings.update", project_id, lock=True)
+        # no key changes here: model calls recording attempts must not wait for this lock (INPROOM-265)
+        access = authorize(conn, principal, request, "project.settings.update", project_id, lock="no_key")
         project = access.project
         if project["status"] == "ARCHIVED":
             raise conflict("PROJECT_ARCHIVED", "Archived projects are read-only; restore the project first")

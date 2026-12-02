@@ -4,7 +4,7 @@ transaction, so the audit survives the failing request."""
 
 import uuid
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import Request
 from sqlalchemy import Connection, select
@@ -114,7 +114,7 @@ def authorize(
     *,
     scope: str | None = None,
     proposer_id: str | None = None,
-    lock: bool = False,
+    lock: bool | Literal["no_key"] = False,
 ) -> ProjectAccess:
     """Load the project and the caller's membership inside `conn` (tenant-filtered, under RLS) and decide.
 
@@ -122,9 +122,13 @@ def authorize(
     - visible but not permitted (role, approval scope)    -> DENIED audit + 403 FORBIDDEN
     - proposer deciding their own approval                 -> DENIED audit + 403 SELF_APPROVAL_FORBIDDEN
     `lock=True` takes FOR UPDATE on the project row so callers can serialize changes per project.
+    `lock="no_key"` takes FOR NO KEY UPDATE: it serializes changes the same way, for callers that change no
+    key of the row, and does not block inserts of rows that refer to the project (INPROOM-265).
     """
     stmt = select(projects).where(projects.c.tenant_id == principal.tenant_id, projects.c.id == project_id)
-    if lock:
+    if lock == "no_key":
+        stmt = stmt.with_for_update(key_share=True)  # FOR NO KEY UPDATE
+    elif lock:
         stmt = stmt.with_for_update()
     row = conn.execute(stmt).mappings().first()
     mine = member_roles(conn, principal.tenant_id, project_id, principal.user_id) if row else frozenset()
