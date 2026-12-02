@@ -172,6 +172,7 @@ def test_create_project_atomically_writes_owner_settings_audit_outbox(api, owner
             "retention": {"keep_revisions": 10, "superseded_days": 90, "deleted_days": 30},  # INPROOM-160
         },
         "production": {"actions_enabled": False, "environments": [], "enabled_by": None, "enabled_at": None},
+        "model_budget": {"monthly_tokens": None},  # INPROOM-256: unlimited until set
     }
     pid, t = p["id"], api.tenant
     assert (
