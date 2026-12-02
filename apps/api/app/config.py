@@ -73,6 +73,7 @@ class Settings(BaseSettings):
     # Model gateway (INPROOM-37; app/models/registry.py). Nothing is sent unless models are configured.
     models: str = ""
     model_routes: str = ""  # {"task": ["model name", ...]}: which models a task tries, in order (INPROOM-255)
+    eval_dir: str = ""  # golden sets, reports and the prompt lock (INPROOM-257); default: apps/api/evals
     model_allowed_hosts: str = "api.openai.com,api.anthropic.com"  # for models declared `cloud`
     model_local_allowed_hosts: str = ""  # for models declared `local`, e.g. http://localhost:11434
     # Source sync worker (INPROOM-141): incremental reconcile interval, full reconcile interval, job lease.

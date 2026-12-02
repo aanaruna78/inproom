@@ -35,7 +35,7 @@ from app.idempotency import (
     request_fingerprint,
     validate_key,
 )
-from app.models import gateway, tasks
+from app.models import evaluation, gateway, tasks
 from app.models.contract import (
     Attempt,
     ModelError,
@@ -160,6 +160,9 @@ class ModelInfo(BaseModel):
     max_concurrent: int | None
     state: Literal["ready", "busy", "down"]  # now, across all API processes
     key: KeyUse  # which key this project's calls to it use; `unavailable`: it cannot run
+    evaluations: dict[
+        str, Literal["passed", "failed", "none"]
+    ]  # per task, for its current prompt (INPROOM-257)
 
 
 class ModelList(BaseModel):
@@ -685,6 +688,7 @@ def list_models(request: Request, principal: CurrentPrincipal, project_id: uuid.
                 max_concurrent=r.max_concurrent,
                 state=_state(m, states),
                 key=key_use(m, grants),
+                evaluations={t: evaluation.status(t, r) for t in tasks.TASKS},
             )
             for m in models
             for r in [m.ref]

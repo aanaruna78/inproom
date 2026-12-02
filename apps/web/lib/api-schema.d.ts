@@ -3257,6 +3257,10 @@ export interface components {
             allowed: boolean;
             /** Context Tokens */
             context_tokens: number;
+            /** Evaluations */
+            evaluations: {
+                [key: string]: "passed" | "failed" | "none";
+            };
             /**
              * Key
              * @enum {string}

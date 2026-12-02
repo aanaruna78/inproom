@@ -9,6 +9,7 @@ from sqlalchemy import Column, MetaData, Table, text
 from app.config import get_settings
 from app.modules import models as models_module
 from tests import test_confluence_sources_integration as conf
+from tests import test_eval_integration as evals
 from tests import test_model_api_integration as api
 from tests import test_model_regions_integration as regions
 
@@ -17,6 +18,12 @@ env, e, fake, pair = conf.env, api.e, api.fake, api.pair
 ask, answer, rows = api.ask, api.answer, api.rows
 TASK = "knowledge.answer@1"
 DOWN = {"status": 503}
+
+
+@pytest.fixture(autouse=True)
+def evaluated(tmp_path, monkeypatch):
+    """The fakes' models have passing reports: routes may name them (INPROOM-257)."""
+    evals.passing_reports(tmp_path, monkeypatch, "model-0", "model-1")
 
 
 def routes(monkeypatch, value):

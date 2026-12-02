@@ -4013,6 +4013,18 @@
             "title": "Context Tokens",
             "type": "integer"
           },
+          "evaluations": {
+            "additionalProperties": {
+              "enum": [
+                "passed",
+                "failed",
+                "none"
+              ],
+              "type": "string"
+            },
+            "title": "Evaluations",
+            "type": "object"
+          },
           "key": {
             "enum": [
               "customer",
@@ -4107,7 +4119,8 @@
           "reason",
           "max_concurrent",
           "state",
-          "key"
+          "key",
+          "evaluations"
         ],
         "title": "ModelInfo",
         "type": "object"

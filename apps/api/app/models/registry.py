@@ -129,6 +129,15 @@ def route(task: str, models: Sequence[Adapter]) -> tuple[list[Adapter], str]:
     routes = _routes(get_settings().model_routes, tuple(m.ref.name for m in models))
     by_name = {m.ref.name: m for m in models}
     chosen = [by_name[n] for n in routes[task]] if task in routes else list(models)
+    if task in routes:  # the gate (INPROOM-257): only models that passed this task's evaluation
+        from app.models import evaluation
+
+        for m in chosen:
+            if evaluation.status(task, m.ref) != "passed":
+                raise ModelNotConfigured(
+                    f"INPROOM_MODEL_ROUTES: {task} routes to {m.ref.name}, which has no passing evaluation "
+                    "for the task's current prompt (make eval-models)"
+                )
     what = [[m.ref.name, m.ref.adapter, m.ref.model, m.ref.location, m.ref.region, _base(m)] for m in chosen]
     return chosen, "r-" + hashlib.sha256(json.dumps(what).encode()).hexdigest()[:16]
 

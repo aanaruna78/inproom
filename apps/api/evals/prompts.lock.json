@@ -1,0 +1,6 @@
+{
+  "knowledge.answer@1": {
+    "prompt_sha256": "16abde17cae15d54062101a06562b17776f784094e98ed5252908f7b873055d2",
+    "note": "Baseline recorded when the gate was introduced (INPROOM-257, 2026-12-02). Not evaluated on a real model: none was available. A prompt change needs a passing report from make eval-models."
+  }
+}
