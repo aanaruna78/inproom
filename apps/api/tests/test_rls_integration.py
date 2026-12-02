@@ -249,6 +249,9 @@ SEED_SQL = [
     "INSERT INTO model_calls (tenant_id, project_id, call_id, attempt, task, prompt_version, model_name, "
     "adapter, location, model_requested, outcome, latency_ms, input_sha256, actor) "
     "VALUES (:t, :p, gen_random_uuid(), 1, 'seed', '1', 'm', 'a', 'local', 'm', 'SUCCEEDED', 1, 'x', 'seed')",
+    "INSERT INTO model_attempts (tenant_id, project_id, call_id, attempt, task, model_name, prompt_sha256, "
+    "route_version, settings_version, defaults_version, actor) "
+    "VALUES (:t, :p, gen_random_uuid(), 1, 'seed', 'm', 'x', 'r', 1, 0, 'seed')",
     "INSERT INTO model_keys (id, tenant_id, name, adapter, base_url, origin, status, verified, key_hash, "
     "created_by) VALUES (:y, :t, 'seed', 'anthropic', 'https://x', 'https://x', 'REVOKED', false, 'x', 's')",
     "INSERT INTO model_key_grants (tenant_id, project_id, model_name, key_id, granted_by) "

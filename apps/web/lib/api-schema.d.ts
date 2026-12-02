@@ -1918,6 +1918,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Defaults Version */
+            defaults_version: number | null;
             /** Finish Reason */
             finish_reason: string | null;
             /** Id */
@@ -1946,6 +1948,8 @@ export interface components {
             output_sha256: string | null;
             /** Output Tokens */
             output_tokens: number | null;
+            /** Prompt Sha256 */
+            prompt_sha256: string | null;
             /** Prompt Version */
             prompt_version: string;
             /** Provider Request Id */
@@ -1954,6 +1958,10 @@ export interface components {
             reasoning_tokens: number | null;
             /** Region */
             region: string | null;
+            /** Route Version */
+            route_version: string | null;
+            /** Settings Version */
+            settings_version: number | null;
             /** Task */
             task: string;
             /** Trace Id */
@@ -1965,6 +1973,8 @@ export interface components {
             items: components["schemas"]["CallInfo"][];
             /** Next */
             next: number | null;
+            /** Unfinished */
+            unfinished: components["schemas"]["UnfinishedAttempt"][];
         };
         /** Change */
         Change: {
@@ -4931,10 +4941,16 @@ export interface components {
             max_output_tokens: number;
             /** Name */
             name: string;
+            /** Prompt Sha256 */
+            prompt_sha256: string;
             /** Prompt Version */
             prompt_version: string;
             /** Requires */
             requires: string[];
+            /** Route */
+            route: string[];
+            /** Route Version */
+            route_version: string;
             /** Timeout Seconds */
             timeout_seconds: number;
         };
@@ -4975,6 +4991,7 @@ export interface components {
             /** Task */
             task: string;
             usage: components["schemas"]["UsageOut"] | null;
+            versions: components["schemas"]["VersionsOut"] | null;
         };
         /** Trace */
         Trace: {
@@ -5002,6 +5019,33 @@ export interface components {
             label: string;
             /** Type */
             type: string;
+        };
+        /**
+         * UnfinishedAttempt
+         * @description Sent, or about to be, with no result on record: still running, or its process stopped. A stopped one
+         *     may have been billed.
+         */
+        UnfinishedAttempt: {
+            /** Actor */
+            actor: string;
+            /** Attempt */
+            attempt: number;
+            /**
+             * Call Id
+             * Format: uuid
+             */
+            call_id: string;
+            /** Model Name */
+            model_name: string;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Task */
+            task: string;
+            /** Trace Id */
+            trace_id: string | null;
         };
         /** Unresolved */
         Unresolved: {
@@ -5074,6 +5118,17 @@ export interface components {
             version: number;
             /** Withheld */
             withheld: number;
+        };
+        /** VersionsOut */
+        VersionsOut: {
+            /** Model Defaults */
+            model_defaults: number;
+            /** Prompt Sha256 */
+            prompt_sha256: string;
+            /** Route */
+            route: string;
+            /** Settings */
+            settings: number;
         };
         /**
          * WebhookSecret

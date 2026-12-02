@@ -431,6 +431,17 @@
             "title": "Created At",
             "type": "string"
           },
+          "defaults_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Defaults Version"
+          },
           "finish_reason": {
             "anyOf": [
               {
@@ -537,6 +548,17 @@
             ],
             "title": "Output Tokens"
           },
+          "prompt_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Sha256"
+          },
           "prompt_version": {
             "title": "Prompt Version",
             "type": "string"
@@ -573,6 +595,28 @@
               }
             ],
             "title": "Region"
+          },
+          "route_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Route Version"
+          },
+          "settings_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Settings Version"
           },
           "task": {
             "title": "Task",
@@ -618,7 +662,11 @@
           "key_version",
           "actor",
           "trace_id",
-          "created_at"
+          "created_at",
+          "prompt_sha256",
+          "route_version",
+          "settings_version",
+          "defaults_version"
         ],
         "title": "CallInfo",
         "type": "object"
@@ -642,11 +690,19 @@
               }
             ],
             "title": "Next"
+          },
+          "unfinished": {
+            "items": {
+              "$ref": "#/components/schemas/UnfinishedAttempt"
+            },
+            "title": "Unfinished",
+            "type": "array"
           }
         },
         "required": [
           "items",
-          "next"
+          "next",
+          "unfinished"
         ],
         "title": "CallList",
         "type": "object"
@@ -8520,6 +8576,10 @@
             "title": "Name",
             "type": "string"
           },
+          "prompt_sha256": {
+            "title": "Prompt Sha256",
+            "type": "string"
+          },
           "prompt_version": {
             "title": "Prompt Version",
             "type": "string"
@@ -8530,6 +8590,17 @@
             },
             "title": "Requires",
             "type": "array"
+          },
+          "route": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Route",
+            "type": "array"
+          },
+          "route_version": {
+            "title": "Route Version",
+            "type": "string"
           },
           "timeout_seconds": {
             "title": "Timeout Seconds",
@@ -8542,7 +8613,10 @@
           "description",
           "requires",
           "max_output_tokens",
-          "timeout_seconds"
+          "timeout_seconds",
+          "prompt_sha256",
+          "route",
+          "route_version"
         ],
         "title": "TaskInfo",
         "type": "object"
@@ -8653,6 +8727,16 @@
                 "type": "null"
               }
             ]
+          },
+          "versions": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VersionsOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -8670,7 +8754,8 @@
           "model",
           "usage",
           "latency_ms",
-          "attempts"
+          "attempts",
+          "versions"
         ],
         "title": "TaskResult",
         "type": "object"
@@ -8749,6 +8834,59 @@
           "hops"
         ],
         "title": "TracePath",
+        "type": "object"
+      },
+      "UnfinishedAttempt": {
+        "description": "Sent, or about to be, with no result on record: still running, or its process stopped. A stopped one\nmay have been billed.",
+        "properties": {
+          "actor": {
+            "title": "Actor",
+            "type": "string"
+          },
+          "attempt": {
+            "title": "Attempt",
+            "type": "integer"
+          },
+          "call_id": {
+            "format": "uuid",
+            "title": "Call Id",
+            "type": "string"
+          },
+          "model_name": {
+            "title": "Model Name",
+            "type": "string"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "task": {
+            "title": "Task",
+            "type": "string"
+          },
+          "trace_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trace Id"
+          }
+        },
+        "required": [
+          "call_id",
+          "attempt",
+          "task",
+          "model_name",
+          "actor",
+          "trace_id",
+          "started_at"
+        ],
+        "title": "UnfinishedAttempt",
         "type": "object"
       },
       "Unresolved": {
@@ -8970,6 +9108,34 @@
           "drift"
         ],
         "title": "VerifyResult",
+        "type": "object"
+      },
+      "VersionsOut": {
+        "properties": {
+          "model_defaults": {
+            "title": "Model Defaults",
+            "type": "integer"
+          },
+          "prompt_sha256": {
+            "title": "Prompt Sha256",
+            "type": "string"
+          },
+          "route": {
+            "title": "Route",
+            "type": "string"
+          },
+          "settings": {
+            "title": "Settings",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "prompt_sha256",
+          "route",
+          "settings",
+          "model_defaults"
+        ],
+        "title": "VersionsOut",
         "type": "object"
       },
       "WebhookSecret": {

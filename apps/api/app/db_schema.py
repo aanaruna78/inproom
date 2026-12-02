@@ -76,6 +76,7 @@ TENANT_SCOPED_TABLES = (
     "memory_snapshots",
     "memory_snapshot_entries",
     "model_calls",
+    "model_attempts",
     "model_keys",
     "model_key_grants",
     "tenant_model_defaults",
@@ -1164,6 +1165,10 @@ model_calls = Table(
     Column("region", Text),  # the model's label at the time (INPROOM-250)
     Column("key_id", UUID(as_uuid=True)),  # the customer key used, if any (INPROOM-241)
     Column("key_version", Integer),
+    Column("prompt_sha256", Text),  # what the attempt ran under (INPROOM-255); null: recorded before it
+    Column("route_version", Text),
+    Column("settings_version", Integer),
+    Column("defaults_version", Integer),
     CheckConstraint("(key_id IS NULL) = (key_version IS NULL)", name="ck_model_calls_key"),
     ForeignKeyConstraint(
         ["tenant_id", "key_id"], ["model_keys.tenant_id", "model_keys.id"], name="fk_model_calls_key"
@@ -1174,6 +1179,31 @@ model_calls = Table(
     ),
 )
 Index("ix_model_calls_project", model_calls.c.project_id, model_calls.c.id)
+
+# Written before an attempt is sent (INPROOM-255): an attempt whose process died is still on record.
+model_attempts = Table(
+    "model_attempts",
+    metadata,
+    Column("id", BigInteger, Identity(), primary_key=True),
+    Column("tenant_id", UUID(as_uuid=True), nullable=False),
+    Column("project_id", UUID(as_uuid=True), nullable=False),
+    Column("call_id", UUID(as_uuid=True), nullable=False),
+    Column("attempt", Integer, nullable=False),
+    Column("task", Text, nullable=False),
+    Column("model_name", Text, nullable=False),
+    Column("prompt_sha256", Text, nullable=False),
+    Column("route_version", Text, nullable=False),
+    Column("settings_version", Integer, nullable=False),
+    Column("defaults_version", Integer, nullable=False),
+    Column("actor", Text, nullable=False),
+    Column("trace_id", Text),
+    Column("started_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    UniqueConstraint("call_id", "attempt", name="uq_model_attempts_attempt"),
+    ForeignKeyConstraint(
+        ["tenant_id", "project_id"], ["projects.tenant_id", "projects.id"], name="fk_model_attempts_project"
+    ),
+)
+Index("ix_model_attempts_project", model_attempts.c.project_id, model_attempts.c.id)
 
 Index("ix_audit_events_tenant_time", audit_events.c.tenant_id, audit_events.c.occurred_at)
 Index("ix_outbox_unpublished", outbox_events.c.created_at, postgresql_where=text("published_at IS NULL"))

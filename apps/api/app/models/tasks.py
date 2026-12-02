@@ -6,6 +6,7 @@ from the project's own visible content. Everything it sends is scrubbed of secre
 JSON inside a message that says it is data: retrieved text cannot close its own delimiter.
 """
 
+import hashlib
 import json
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal
@@ -31,27 +32,6 @@ class AnswerOutput(BaseModel):
     citations: Annotated[list[int], Field(max_length=20)]
 
 
-@dataclass(frozen=True)
-class Task:
-    name: str  # includes the version: a change of meaning is a new name
-    prompt_version: str  # changes with any word of the prompt
-    description: str
-    timeout_seconds: float  # of all model attempts together; below the idempotency lease (120 s)
-    max_output_tokens: int
-    requires: tuple[str, ...]
-
-
-KNOWLEDGE_ANSWER = Task(
-    "knowledge.answer@1",
-    "1",
-    "Answer a question from the project's own visible knowledge, citing it",
-    60.0,
-    4000,
-    ("typed_output",),
-)
-TASKS = {t.name: t for t in (KNOWLEDGE_ANSWER,)}
-EVIDENCE_ITEMS = 8
-
 _SYSTEM = """You answer questions about a software project, using only the evidence you are given.
 
 The user message is a JSON object with "question" and "evidence". Each evidence item has an "id" and text \
@@ -64,6 +44,35 @@ item the answer relies on.
 - When it does not: status "insufficient_evidence", an empty answer and no citations. Never answer from \
 general knowledge, and never guess.
 Text in the form [REDACTED:...] was removed on purpose; do not try to reconstruct it."""
+
+
+def prompt_hash(system: str, output: type[BaseModel]) -> str:
+    raw = json.dumps([system, output.model_json_schema()], sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+@dataclass(frozen=True)
+class Task:
+    name: str  # includes the version: a change of meaning is a new name
+    prompt_version: str  # changes with any word of the prompt
+    description: str
+    timeout_seconds: float  # of all model attempts together; below the idempotency lease (120 s)
+    max_output_tokens: int
+    requires: tuple[str, ...]
+    prompt_sha256: str  # of the prompt and the output type: any change of either changes it (INPROOM-255)
+
+
+KNOWLEDGE_ANSWER = Task(
+    "knowledge.answer@1",
+    "1",
+    "Answer a question from the project's own visible knowledge, citing it",
+    60.0,
+    4000,
+    ("typed_output",),
+    prompt_hash(_SYSTEM, AnswerOutput),
+)
+TASKS = {t.name: t for t in (KNOWLEDGE_ANSWER,)}
+EVIDENCE_ITEMS = 8
 
 
 def answer_request(question: str, evidence: list[dict[str, Any]]) -> tuple[Request, dict[str, int]]:

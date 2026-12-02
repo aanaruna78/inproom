@@ -149,6 +149,12 @@ class ModelSecretUnreadable(ModelError):
     code, status = "SECRET_INTEGRITY", 500
 
 
+class ModelLedgerUnavailable(ModelError):
+    """The attempt could not be put on record, so it was not sent (INPROOM-255)."""
+
+    code, status, retryable = "MODEL_LEDGER_UNAVAILABLE", 503, True
+
+
 class ModelRateLimited(ModelError):
     code, status, retryable = "MODEL_RATE_LIMITED", 503, True
 

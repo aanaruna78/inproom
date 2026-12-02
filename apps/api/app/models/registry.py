@@ -8,7 +8,10 @@ Keys are named, never written there. `location` decides what `local_only` projec
 just a label: cloud and local models have separate egress allowlists, and the local one is empty by default.
 """
 
+import hashlib
+import json
 import os
+from collections.abc import Sequence
 from functools import lru_cache
 from typing import Literal
 
@@ -20,6 +23,7 @@ from app.connectors.egress import EgressDenied, validate_base_url
 from app.models.adapters import Anthropic, OpenAICompatible
 from app.models.contract import Adapter, Capabilities, ModelNotConfigured, ModelRef
 from app.models.policy import REGION
+from app.models.tasks import TASKS
 
 ADAPTERS = {"openai-compatible": OpenAICompatible, "anthropic": Anthropic}
 
@@ -82,3 +86,41 @@ def build(raw: str, env: dict[str, str], transport: httpx.BaseTransport | None =
 @lru_cache
 def get_models() -> list[Adapter]:
     return build(get_settings().models, dict(os.environ))
+
+
+# ---------------------------------------------------------------- routes (INPROOM-255)
+
+
+@lru_cache
+def _routes(raw: str, names: tuple[str, ...]) -> dict[str, tuple[str, ...]]:
+    if not raw.strip():
+        return {}
+    try:
+        routes = TypeAdapter(dict[str, list[str]]).validate_json(raw)
+    except ValidationError:
+        raise ModelNotConfigured(
+            "INPROOM_MODEL_ROUTES is not valid: a JSON object of model name lists"
+        ) from None
+    for task, route in routes.items():
+        if task not in TASKS:
+            raise ModelNotConfigured(f"INPROOM_MODEL_ROUTES: unknown task {task[:80]}")
+        if not route or len(set(route)) != len(route):
+            raise ModelNotConfigured(f"INPROOM_MODEL_ROUTES: {task} needs at least one model, each once")
+        unknown = [n for n in route if n not in names]
+        if unknown:
+            raise ModelNotConfigured(f"INPROOM_MODEL_ROUTES: {task} names an unknown model {unknown[0][:60]}")
+    return {task: tuple(route) for task, route in routes.items()}
+
+
+def route(task: str, models: Sequence[Adapter]) -> tuple[list[Adapter], str]:
+    """The models `task` tries, in order, and the version of that routing. Without a route: every model, in
+    the order of INPROOM_MODELS. The version changes with the route and with any model behind it."""
+    routes = _routes(get_settings().model_routes, tuple(m.ref.name for m in models))
+    by_name = {m.ref.name: m for m in models}
+    chosen = [by_name[n] for n in routes[task]] if task in routes else list(models)
+    what = [[m.ref.name, m.ref.adapter, m.ref.model, m.ref.location, m.ref.region, _base(m)] for m in chosen]
+    return chosen, "r-" + hashlib.sha256(json.dumps(what).encode()).hexdigest()[:16]
+
+
+def _base(m: Adapter) -> str | None:
+    return getattr(m, "base_url", None)

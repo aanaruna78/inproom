@@ -11,6 +11,7 @@ import hashlib
 import json
 import logging
 import uuid
+from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
 from typing import Annotated, Any, Literal
@@ -27,7 +28,7 @@ from app.authz import authorize
 from app.config import get_settings
 from app.content.embeddings import embedder_allowed
 from app.db import tenant_session
-from app.db_schema import model_calls, source_objects, source_revisions
+from app.db_schema import model_attempts, model_calls, source_objects, source_revisions
 from app.idempotency import (
     complete,
     replay_or_claim,
@@ -39,22 +40,48 @@ from app.models.contract import (
     Attempt,
     ModelError,
     ModelKeyUnavailable,
+    ModelLedgerUnavailable,
     ModelNotConfigured,
     ModelPolicyDenied,
 )
 from app.models.contract import Request as ModelRequest
 from app.models.policy import Effective, Why, refusal
-from app.models.registry import get_models
+from app.models.registry import get_models, route
 from app.modules import model_capacity
 from app.modules.knowledge import Citation, Evidence, RetrieveRequest, retrieve
 from app.modules.model_broker import Broker, KeyUse, key_use, load_grants
-from app.modules.model_policy import effective
+from app.modules.model_policy import defaults, effective
 from app.modules.settings import current_settings
 
 router = APIRouter(tags=["models"])
 log = logging.getLogger(__name__)
 PROBLEM = {"description": "problem+json"}
 BASE = "/v1/projects/{project_id}/models"
+
+
+@dataclass(frozen=True)
+class Versions:
+    """What a call ran under (INPROOM-255)."""
+
+    prompt_sha256: str
+    route: str
+    settings: int
+    model_defaults: int  # 0: the tenant never set them
+
+    def columns(self) -> dict[str, Any]:
+        return {
+            "prompt_sha256": self.prompt_sha256,
+            "route_version": self.route,
+            "settings_version": self.settings,
+            "defaults_version": self.model_defaults,
+        }
+
+
+class VersionsOut(BaseModel):
+    prompt_sha256: str  # of the task's prompt and output type
+    route: str  # of the models the task tries and their order
+    settings: int  # the project settings version
+    model_defaults: int  # the tenant model defaults version; 0: never set
 
 
 class CitedItem(Citation):
@@ -101,6 +128,7 @@ class TaskResult(BaseModel):
     usage: UsageOut | None  # of the answering attempt
     latency_ms: int  # of all attempts
     attempts: list[AttemptOut]
+    versions: VersionsOut | None  # null when the call was refused before a model was chosen
 
 
 class TaskInfo(BaseModel):
@@ -110,6 +138,9 @@ class TaskInfo(BaseModel):
     requires: list[str]
     max_output_tokens: int
     timeout_seconds: float
+    prompt_sha256: str
+    route: list[str]  # the models it tries, in order, before policy, regions and keys (INPROOM-255)
+    route_version: str
 
 
 class ModelInfo(BaseModel):
@@ -165,11 +196,29 @@ class CallInfo(BaseModel):
     actor: str
     trace_id: str | None
     created_at: datetime
+    prompt_sha256: str | None  # null: recorded before INPROOM-255
+    route_version: str | None
+    settings_version: int | None
+    defaults_version: int | None
+
+
+class UnfinishedAttempt(BaseModel):
+    """Sent, or about to be, with no result on record: still running, or its process stopped. A stopped one
+    may have been billed."""
+
+    call_id: uuid.UUID
+    attempt: int
+    task: str
+    model_name: str
+    actor: str
+    trace_id: str | None
+    started_at: datetime
 
 
 class CallList(BaseModel):
     items: list[CallInfo]
     next: int | None  # pass as ?before= for older calls
+    unfinished: list[UnfinishedAttempt]  # the newest 100, on the first page only
 
 
 def _api_error(exc: ModelError, call_id: uuid.UUID | None = None) -> ApiError:
@@ -226,6 +275,7 @@ def _record(
     citations: list[dict[str, Any]],
     outcome: str,
     broker: Broker,
+    versions: Versions | None = None,
 ) -> None:
     """One row per attempt, in a transaction of its own: kept even when the run fails afterwards."""
     usage = attempts[-1].completion.usage if attempts and attempts[-1].completion else None
@@ -238,6 +288,8 @@ def _record(
         "input_tokens": usage.input_tokens if usage else None,
         "output_tokens": usage.output_tokens if usage else None,
         "ms": sum(a.latency_ms for a in attempts),
+        "prompt": versions.prompt_sha256[:12] if versions else None,
+        "route": versions.route if versions else None,
     }
     log.info("model task project=%s %s", project_id, json.dumps(summary))
     if not attempts:
@@ -278,9 +330,43 @@ def _record(
                 "actor": principal.user_id,
                 "trace_id": getattr(request.state, "trace_id", None),
             }
+            | (versions.columns() if versions else {})
         )
     with tenant_session(principal.tenant_id) as conn:
         conn.execute(insert(model_calls), rows)
+
+
+def _starter(
+    request: Request,
+    principal: Principal,
+    project_id: uuid.UUID,
+    call_id: uuid.UUID,
+    task: tasks.Task,
+    versions: Versions,
+):
+    """Puts each attempt on record before it is sent. If that fails, the attempt is not sent."""
+
+    def start(number: int, ref: Any) -> None:
+        try:
+            with tenant_session(principal.tenant_id) as conn:
+                conn.execute(
+                    insert(model_attempts).values(
+                        tenant_id=principal.tenant_id,
+                        project_id=project_id,
+                        call_id=call_id,
+                        attempt=number,
+                        task=task.name,
+                        model_name=ref.name,
+                        actor=principal.user_id,
+                        trace_id=getattr(request.state, "trace_id", None),
+                        **versions.columns(),
+                    )
+                )
+        except Exception:  # noqa: BLE001 - whatever failed, an attempt that is not on record is not sent
+            log.error("model attempt %s of call %s could not be recorded", number, call_id)
+            raise ModelLedgerUnavailable("The call could not be put on record. Retry shortly", 10) from None
+
+    return start
 
 
 @router.post(
@@ -305,6 +391,8 @@ def run_task(
         if access.project["status"] == "ARCHIVED":
             raise conflict("PROJECT_ARCHIVED", "Archived projects are read-only; restore the project first")
         policy = effective(conn, principal.tenant_id, access.project)
+        settings_version = access.project["settings_version"]
+        defaults_version = defaults(conn, principal.tenant_id).version
     spec = tasks.TASKS.get(task)
     if spec is None:
         raise ApiError(404, "MODEL_TASK_NOT_FOUND", "Task not found", "No such task; see GET …/models")
@@ -326,7 +414,9 @@ def run_task(
             _still_visible(conn, project_id, json.loads(stored.body)["given"])
         return stored
     with complete(principal.tenant_id, idempotency_key) as store:
-        body = _answer(request, principal, project_id, spec, payload, policy)
+        body = _answer(
+            request, principal, project_id, spec, payload, policy, (settings_version, defaults_version)
+        )
         with tenant_session(principal.tenant_id) as conn:
             _still_visible(conn, project_id, body["given"])
             audit.record(
@@ -350,6 +440,7 @@ def _answer(
     task: tasks.Task,
     payload: tasks.AnswerInput,
     policy: Effective,
+    settings: tuple[int, int],
 ) -> dict[str, Any]:
     call_id = uuid.uuid4()
     trace_id = getattr(request.state, "trace_id", None)
@@ -358,11 +449,13 @@ def _answer(
         models = get_models()
         if not models:
             raise ModelNotConfigured("No model is configured for this deployment")
+        models, route_version = route(task.name, models)
         if not any(gateway.allowed(policy, m.ref) for m in models):
             raise ModelPolicyDenied(gateway.denial(models, policy))
         mine = broker.adapters(models, policy)
     except ModelError as exc:
         raise _denied(request, principal, project_id, exc, call_id) from None
+    versions = Versions(task.prompt_sha256, route_version, *settings)
     question, _ = tasks.scrub(payload.question)  # the embedding provider does not get secrets either
     # A remote embedder is a model too (INPROOM-238). It is also on the deployment's account: a project with
     # its own key sends the question to the built-in one only.
@@ -396,6 +489,12 @@ def _answer(
         "usage": None,
         "latency_ms": 0,
         "attempts": [],
+        "versions": VersionsOut(
+            prompt_sha256=versions.prompt_sha256,
+            route=versions.route,
+            settings=versions.settings,
+            model_defaults=versions.model_defaults,
+        ),
     }
     if found.evidence.status == "sufficient":
         sent, redactions = tasks.answer_request(
@@ -409,9 +508,22 @@ def _answer(
                 tasks.AnswerOutput,
                 timeout=task.timeout_seconds,
                 check=tasks.answer_check(len(given)),
+                on_start=_starter(request, principal, project_id, call_id, task, versions),
             )
         except ModelError as exc:
-            _record(request, principal, project_id, call_id, task, sent, exc.attempts, [], exc.code, broker)
+            _record(
+                request,
+                principal,
+                project_id,
+                call_id,
+                task,
+                sent,
+                exc.attempts,
+                [],
+                exc.code,
+                broker,
+                versions,
+            )
             raise _denied(request, principal, project_id, exc, call_id) from None
         used = [found.items[n - 1] for n in sorted(set(result.output.citations))]
         if broker.redacted:
@@ -428,6 +540,7 @@ def _answer(
             cited,
             result.output.status,
             broker,
+            versions,
         )
         body |= {
             "status": result.output.status,
@@ -450,7 +563,7 @@ def _answer(
             ],
         }
     else:
-        _record(request, principal, project_id, call_id, task, None, (), [], body["status"], broker)
+        _record(request, principal, project_id, call_id, task, None, (), [], body["status"], broker, versions)
     return TaskResult(**body).model_dump(mode="json")
 
 
@@ -491,6 +604,7 @@ def list_models(request: Request, principal: CurrentPrincipal, project_id: uuid.
         grants = load_grants(conn, project_id)
     try:
         models = get_models()
+        routes = {t.name: route(t.name, models) for t in tasks.TASKS.values()}
     except ModelError as exc:
         raise _api_error(exc) from None
     states = model_capacity.states()
@@ -506,6 +620,9 @@ def list_models(request: Request, principal: CurrentPrincipal, project_id: uuid.
                 requires=list(t.requires),
                 max_output_tokens=t.max_output_tokens,
                 timeout_seconds=t.timeout_seconds,
+                prompt_sha256=t.prompt_sha256,
+                route=[m.ref.name for m in routes[t.name][0]],
+                route_version=routes[t.name][1],
             )
             for t in tasks.TASKS.values()
         ],
@@ -551,10 +668,18 @@ def list_calls(
         rows = [dict(r) for r in conn.execute(stmt.order_by(m.c.id.desc()).limit(limit + 1)).mappings()]
         more, rows = len(rows) > limit, rows[:limit]
         shown = _shown(conn, project_id, [c for r in rows for c in r["citations"]])
+        unfinished = [] if before else _unfinished(conn, project_id)
     visible = {json.dumps(_ref(c), sort_keys=True) for c in shown}
     items = []
     for r in rows:
         cited = [c for c in r["citations"] if json.dumps(_ref(c), sort_keys=True) in visible]
         withheld = len(r["citations"]) - len(cited)
         items.append(CallInfo(**r | {"citations": cited, "citations_withheld": withheld}))
-    return CallList(items=items, next=rows[-1]["id"] if more else None)
+    return CallList(items=items, next=rows[-1]["id"] if more else None, unfinished=unfinished)
+
+
+def _unfinished(conn: Connection, project_id: uuid.UUID) -> list[UnfinishedAttempt]:
+    a, m = model_attempts, model_calls
+    done = select(m.c.id).where(m.c.call_id == a.c.call_id, m.c.attempt == a.c.attempt).exists()
+    stmt = select(a).where(a.c.project_id == project_id, ~done).order_by(a.c.id.desc()).limit(100)
+    return [UnfinishedAttempt(**r) for r in conn.execute(stmt).mappings()]
