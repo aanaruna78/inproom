@@ -26,6 +26,7 @@ from app.modules.model_budget import router as model_budget_router
 from app.modules.model_keys import router as model_keys_router
 from app.modules.model_policy import router as model_policy_router
 from app.modules.models import router as models_router
+from app.modules.processes import router as processes_router
 from app.modules.projects import router as projects_router
 from app.modules.provenance import router as provenance_router
 from app.modules.settings import router as settings_router
@@ -83,6 +84,7 @@ def create_app() -> FastAPI:
     app.include_router(models_router)
     app.include_router(model_budget_router)
     app.include_router(model_keys_router)
+    app.include_router(processes_router)
     app.include_router(model_policy_router)
     app.include_router(webhooks_router)
     return app

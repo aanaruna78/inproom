@@ -153,6 +153,12 @@ ROUTES: dict[tuple[str, str], str] = {
         "/v1/projects/{project_id}/content/{kind}/{source_id}/{external_id}/revisions/{seq}/derivatives",
     ): ("project_scoped"),
     ("POST", "/v1/projects/{project_id}/content/invalidate"): "project_scoped",
+    # INPROOM-274: process definitions (built-ins are shared; tenant versions are the tenant's)
+    ("GET", "/v1/process-definitions"): "tenant_collection",
+    ("GET", "/v1/process-definitions/schema"): "tenant_collection",
+    ("GET", "/v1/process-definitions/{key}/versions/{version}"): "tenant_collection",
+    ("POST", "/v1/process-definitions/validate"): "tenant_collection",
+    ("POST", "/v1/process-definitions"): "tenant_collection",
     # INPROOM-240: customer model keys
     ("POST", "/v1/model-keys"): "tenant_collection",
     ("GET", "/v1/model-keys"): "tenant_collection",

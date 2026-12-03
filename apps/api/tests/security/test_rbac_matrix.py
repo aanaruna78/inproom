@@ -8,6 +8,7 @@ Every API route must appear in ROUTE_RULES, or test_every_route_has_an_rbac_rule
 cannot ship without RBAC cases.
 """
 
+import json
 import os
 import uuid
 from dataclasses import dataclass, replace
@@ -33,6 +34,7 @@ TENANT_EXPECTED = {
     "tenant.connection.manage": {"tenant_admin"},
     "tenant.model_key.manage": {"tenant_admin"},
     "tenant.model_policy.manage": {"tenant_admin"},
+    "tenant.process.manage": {"tenant_admin"},  # INPROOM-274
     "audit.read": {"tenant_admin", "auditor"},  # INPROOM-256: tenant-wide model usage
 }
 AUDITOR_CAP = {"project.read", "audit.read"}
@@ -223,6 +225,11 @@ ROUTE_RULES: dict[tuple[str, str], tuple[str, str | None]] = {
     ("GET", "/v1/projects/{project_id}/models/usage"): ("project", "project.read"),
     # INPROOM-240
     ("POST", "/v1/model-keys"): ("tenant", "tenant.model_key.manage"),
+    ("GET", "/v1/process-definitions"): ("tenant", "tenant.read"),  # INPROOM-274
+    ("GET", "/v1/process-definitions/schema"): ("tenant", "tenant.read"),
+    ("GET", "/v1/process-definitions/{key}/versions/{version}"): ("tenant", "tenant.read"),
+    ("POST", "/v1/process-definitions/validate"): ("tenant", "tenant.read"),
+    ("POST", "/v1/process-definitions"): ("tenant", "tenant.process.manage"),
     ("GET", "/v1/model-keys"): ("tenant", "tenant.model_key.manage"),
     ("GET", "/v1/model-keys/{key_id}"): ("connection", "tenant.model_key.manage"),
     ("PUT", "/v1/model-keys/{key_id}/secret"): ("connection", "tenant.model_key.manage"),
@@ -260,6 +267,8 @@ CREATED = {
     ("POST", "/v1/projects/{project_id}/graph/edges"),
     ("POST", "/v1/projects/{project_id}/memory/snapshots"),
 }
+# Tenant POSTs that create nothing: success is 200 (INPROOM-274 validation).
+CHECKS = {("POST", "/v1/process-definitions/validate")}
 # Idempotent creates (INPROOM-225): once created, an identical repeat returns 200 with the existing resource.
 IDEMPOTENT_CREATE = {("POST", "/v1/projects/{project_id}/memory/snapshots")}
 # Authorized callers reach a business rule instead of success: adopt needs a REVOKED same-site connection,
@@ -550,7 +559,7 @@ def _call(client, method, path, world: World, headers):
         external_id="101",
         seq=1,
         document_id=world.document["document_id"],
-        key=f"doc:{world.document['document_id']}",
+        key="sdlc" if path.startswith("/v1/process-definitions/") else f"doc:{world.document['document_id']}",
         edge_id=world.edge_id,
         task="knowledge.answer@1",
         key_id=world.model_key,
@@ -576,6 +585,14 @@ def _call(client, method, path, world: World, headers):
     elif method == "PUT" and path == "/v1/tenant/model-budget":
         kwargs["json"] = {"monthly_tokens": 1000}
         kwargs["headers"]["If-Match"] = '"0"'
+    elif method == "POST" and path.startswith("/v1/process-definitions"):  # INPROOM-274: a new key each time
+        from tests.test_process_definitions_unit import MINIMAL
+
+        kwargs["json"] = {
+            "source": json.dumps(MINIMAL | {"key": f"m-{uuid.uuid4().hex[:8]}"}),
+            "format": "json",
+        }
+        kwargs["headers"]["Idempotency-Key"] = uuid.uuid4().hex
     elif method == "POST" and path == "/v1/model-keys":
         kwargs["json"] = KEY_BODY | {"name": f"k-{uuid.uuid4().hex[:8]}"}
         kwargs["headers"]["Idempotency-Key"] = uuid.uuid4().hex
@@ -697,6 +714,8 @@ def test_route_x_role(db_client, tokens, world, owner_engine, method, path, acto
         expected = "201"
     if expected == "200" and (method, path) in ACCEPTED:
         expected = "202"
+    if expected == "201" and (method, path) in CHECKS:
+        expected = "200"
     business = expected in ("200", "201") and (method, path) in BUSINESS_RULE
     if business:
         expected = BUSINESS_RULE[(method, path)]

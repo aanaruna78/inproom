@@ -261,6 +261,8 @@ SEED_SQL = [
     "VALUES (:t, :p, 'main', :y, 'seed')",
     "INSERT INTO tenant_model_defaults (tenant_id, policy, version, updated_by) "
     "VALUES (:t, 'cloud_allowed', 1, 'seed')",
+    "INSERT INTO process_definitions (tenant_id, key, version, name, source, format, definition, sha256, "
+    "published_by) VALUES (:t, 'seed', 1, 'Seed', 'x', 'yaml', '{}', 'x', 'seed')",
 ]
 
 

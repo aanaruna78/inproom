@@ -82,6 +82,7 @@ TENANT_SCOPED_TABLES = (
     "model_usage_project",
     "model_keys",
     "model_key_grants",
+    "process_definitions",
     "tenant_model_defaults",
 )
 
@@ -1410,4 +1411,24 @@ model_health = Table(
     Column("failures", Integer, nullable=False, server_default="0"),
     Column("down_until", DateTime(timezone=True)),
     Column("probe", UUID(as_uuid=True)),  # lease of the recovery probe (INPROOM-254)
+)
+
+
+process_definitions = Table(  # INPROOM-274: tenant process versions, immutable
+    "process_definitions",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")),
+    Column("tenant_id", UUID(as_uuid=True), ForeignKey("tenants.id"), nullable=False),
+    Column("key", Text, nullable=False),
+    Column("version", Integer, nullable=False),
+    Column("name", Text, nullable=False),
+    Column("source", Text, nullable=False),
+    Column("format", Text, nullable=False),
+    Column("definition", JSONB, nullable=False),
+    Column("sha256", Text, nullable=False),
+    Column("published_by", Text, nullable=False),
+    Column("published_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    UniqueConstraint("tenant_id", "key", "version", name="uq_process_definitions_version"),
+    CheckConstraint("version >= 1", name="ck_process_definitions_version"),
+    CheckConstraint("format IN ('yaml','json')", name="ck_process_definitions_format"),
 )
