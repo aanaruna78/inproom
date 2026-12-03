@@ -77,8 +77,11 @@ export function SearchResults({ projectId, state, result }: { projectId: string;
         <p className="alert warning" role="status" data-testid="search-degraded">
           {degraded_reason === "policy"
             ? "Semantic search is off for this project: its model policy does not allow the configured embedder."
-            : "Semantic search is unavailable right now;"}{" "}
-          {degraded_reason === "policy" ? "These results come from" : "these results come from"} keyword matching only.
+            : degraded_reason === "key"
+              ? "Semantic search is off for this project: it uses its own model keys, and none is granted for the embedding model."
+              : "Semantic search is unavailable right now;"}{" "}
+          {degraded_reason === "policy" || degraded_reason === "key" ? "These results come from" : "these results come from"}{" "}
+          keyword matching only.
         </p>
       )}
       {evidence.status === "insufficient" && (

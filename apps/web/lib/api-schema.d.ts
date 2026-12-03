@@ -2527,6 +2527,29 @@ export interface components {
             /** Next */
             next: number | null;
         };
+        /**
+         * EmbedderInfo
+         * @description The deployment's one embedder, for this project (INPROOM-267).
+         */
+        EmbedderInfo: {
+            /** Allowed */
+            allowed: boolean;
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "customer" | "deployment" | "none" | "unavailable";
+            /** Location */
+            location: string;
+            /** Model */
+            model: string;
+            /** Provider */
+            provider: string;
+            /** Reason */
+            reason: ("policy" | "region" | "key") | null;
+            /** Region */
+            region: string | null;
+        };
         /** Evidence */
         Evidence: {
             /** Detail */
@@ -2564,7 +2587,7 @@ export interface components {
         GrantRequest: {
             /**
              * Models
-             * @description Exactly the models this project may use with this key
+             * @description Exactly the models this project may use with this key, the embedding model included
              */
             models: string[];
             /**
@@ -2694,6 +2717,11 @@ export interface components {
             dimensions: number;
             /** Embedded */
             embedded: number;
+            /**
+             * Embedding Key
+             * @enum {string}
+             */
+            embedding_key: "customer" | "deployment" | "none" | "unavailable";
             /** Failed */
             failed: number;
             /** Model */
@@ -2702,6 +2730,10 @@ export interface components {
             model_version: string;
             /** Models */
             models: components["schemas"]["ModelVectors"][];
+            /** Paused */
+            paused: ("policy" | "key") | null;
+            /** Paused Reason */
+            paused_reason: string | null;
             /** Pending */
             pending: number;
             /**
@@ -3384,6 +3416,7 @@ export interface components {
             effective_policy: string;
             /** Effective Regions */
             effective_regions: string[];
+            embedder: components["schemas"]["EmbedderInfo"];
             /** Model Policy */
             model_policy: string;
             /** Models */
@@ -4248,7 +4281,7 @@ export interface components {
             /** Degraded */
             degraded: string[];
             /** Degraded Reason */
-            degraded_reason?: ("policy" | "unavailable") | null;
+            degraded_reason?: ("policy" | "key" | "unavailable") | null;
             evidence: components["schemas"]["Evidence"];
             /** Excluded Terms */
             excluded_terms: string[];
