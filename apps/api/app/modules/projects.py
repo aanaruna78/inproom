@@ -34,7 +34,12 @@ class ProjectCreate(BaseModel):
     name: str = Field(min_length=3, max_length=120, examples=["INPROOM platform"])
     description: str | None = Field(default=None, max_length=2000)
     mode: Literal["NEW", "MIGRATION"] = "NEW"
-    process_package: Literal["sdlc@1", "stlc@1"] = "sdlc@1"
+    process_package: str = Field(
+        default="sdlc@1",
+        pattern=r"^[a-z][a-z0-9-]{1,39}@[1-9][0-9]{0,5}$",
+        description="The project's main process, key@version: a built-in (sdlc@1, stlc@1) or one of the "
+        "tenant's published processes (INPROOM-275). It is pinned with the built-ins",
+    )
 
 
 class ProjectUpdate(BaseModel):
@@ -133,6 +138,11 @@ def create_project(
             if active >= limit:
                 raise unprocessable("PROJECT_LIMIT_REACHED", f"Workspace already has {limit} active projects")
 
+            from app.modules.processes import find  # late: processes -> settings -> projects
+
+            key, version = settings_module.split_ref(payload.process_package)
+            if find(conn, key, version) is None:
+                raise unprocessable("PROCESS_NOT_FOUND", f"No process definition {payload.process_package}")
             status = "PENDING_SOURCES" if payload.mode == "MIGRATION" else "ACTIVE"
             row = (
                 conn.execute(

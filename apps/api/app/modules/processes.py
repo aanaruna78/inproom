@@ -8,6 +8,7 @@ Validation is the same as for the built-ins and can run without storing anything
 
 import hashlib
 import json
+import uuid
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
@@ -20,7 +21,7 @@ from sqlalchemy.exc import IntegrityError
 from app import audit
 from app.api_errors import ApiError, conflict
 from app.auth import CurrentPrincipal, Principal
-from app.authz import require_tenant
+from app.authz import authorize, require_tenant
 from app.db import tenant_session
 from app.db_schema import outbox_events, process_definitions
 from app.idempotency import complete, replay_or_claim, request_fingerprint, validate_key
@@ -334,3 +335,45 @@ def publish(
             body = _info(row).model_dump(mode="json")
             store(conn, 201, body)
     return JSONResponse(body, status_code=201)
+
+
+class PinnedProcess(BaseModel):
+    key: str
+    version: int
+    main: bool  # the project's main process (settings.process_package)
+    builtin: bool
+    name: str
+    definition: dict[str, Any]
+
+
+@router.get(
+    "/v1/projects/{project_id}/processes",
+    response_model=list[PinnedProcess],
+    summary="The process versions the project follows (INPROOM-275)",
+    responses={404: PROBLEM},
+)
+def project_processes(
+    request: Request, principal: CurrentPrincipal, project_id: uuid.UUID
+) -> list[PinnedProcess]:
+    from app.modules.settings import current_settings, split_ref  # late: settings -> processes
+
+    with tenant_session(principal.tenant_id) as conn:
+        access = authorize(conn, principal, request, "project.read", project_id)
+        settings = current_settings(conn, principal.tenant_id, access.project).settings
+        main = split_ref(settings.process_package)[0]
+        out = []
+        for key, version in sorted(settings.processes.items()):
+            d = find(conn, key, version)
+            if d is None:  # pins are checked when set; a missing one is reported, never invented
+                raise not_found(key, version)
+            out.append(
+                PinnedProcess(
+                    key=key,
+                    version=version,
+                    main=key == main,
+                    builtin=(key, version) in builtin.builtins(),
+                    name=d.name,
+                    definition=d.model_dump(mode="json", by_alias=True),
+                )
+            )
+    return out

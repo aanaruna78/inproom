@@ -230,6 +230,7 @@ ROUTE_RULES: dict[tuple[str, str], tuple[str, str | None]] = {
     ("GET", "/v1/process-definitions/{key}/versions/{version}"): ("tenant", "tenant.read"),
     ("POST", "/v1/process-definitions/validate"): ("tenant", "tenant.read"),
     ("POST", "/v1/process-definitions"): ("tenant", "tenant.process.manage"),
+    ("GET", "/v1/projects/{project_id}/processes"): ("project", "project.read"),  # INPROOM-275
     ("GET", "/v1/model-keys"): ("tenant", "tenant.model_key.manage"),
     ("GET", "/v1/model-keys/{key_id}"): ("connection", "tenant.model_key.manage"),
     ("PUT", "/v1/model-keys/{key_id}/secret"): ("connection", "tenant.model_key.manage"),

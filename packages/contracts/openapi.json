@@ -5367,6 +5367,45 @@
         "title": "ParsedDocument",
         "type": "object"
       },
+      "PinnedProcess": {
+        "properties": {
+          "builtin": {
+            "title": "Builtin",
+            "type": "boolean"
+          },
+          "definition": {
+            "additionalProperties": true,
+            "title": "Definition",
+            "type": "object"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "main": {
+            "title": "Main",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "version",
+          "main",
+          "builtin",
+          "name",
+          "definition"
+        ],
+        "title": "PinnedProcess",
+        "type": "object"
+      },
       "PlanRequest": {
         "properties": {
           "history_since": {
@@ -5748,10 +5787,8 @@
           },
           "process_package": {
             "default": "sdlc@1",
-            "enum": [
-              "sdlc@1",
-              "stlc@1"
-            ],
+            "description": "The project's main process, key@version: a built-in (sdlc@1, stlc@1) or one of the tenant's published processes (INPROOM-275). It is pinned with the built-ins",
+            "pattern": "^[a-z][a-z0-9-]{1,39}@[1-9][0-9]{0,5}$",
             "title": "Process Package",
             "type": "string"
           }
@@ -5999,6 +6036,18 @@
             "pattern": "^[a-z][a-z0-9-]*@\\d+$",
             "title": "Process Package",
             "type": "string"
+          },
+          "processes": {
+            "description": "INPROOM-275: the pinned version of each process the project follows (key -> version). process_package names the main one and always carries its pinned version. A pin moves only to a newer version that declares how the pinned one's stages move (migrates_from)",
+            "maxProperties": 20,
+            "patternProperties": {
+              "^[a-z][a-z0-9-]{1,39}$": {
+                "minimum": 1.0,
+                "type": "integer"
+              }
+            },
+            "title": "Processes",
+            "type": "object"
           },
           "production": {
             "$ref": "#/components/schemas/Production"
@@ -15969,6 +16018,61 @@
         "summary": "The caller's effective roles, permissions and approval scopes on a project",
         "tags": [
           "members"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/processes": {
+      "get": {
+        "operationId": "project_processes_v1_projects__project_id__processes_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PinnedProcess"
+                  },
+                  "title": "Response Project Processes V1 Projects  Project Id  Processes Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "problem+json"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "The process versions the project follows (INPROOM-275)",
+        "tags": [
+          "processes"
         ]
       }
     },

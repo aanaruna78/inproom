@@ -173,6 +173,7 @@ def test_create_project_atomically_writes_owner_settings_audit_outbox(api, owner
         },
         "production": {"actions_enabled": False, "environments": [], "enabled_by": None, "enabled_at": None},
         "model_budget": {"monthly_tokens": None},  # INPROOM-256: unlimited until set
+        "processes": {"sdlc": 1, "stlc": 1},  # INPROOM-275: the built-in processes pinned
     }
     pid, t = p["id"], api.tenant
     assert (

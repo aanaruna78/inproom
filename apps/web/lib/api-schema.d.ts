@@ -1313,6 +1313,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{project_id}/processes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The process versions the project follows (INPROOM-275) */
+        get: operations["project_processes_v1_projects__project_id__processes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects/{project_id}/provenance/resolve": {
         parameters: {
             query?: never;
@@ -3793,6 +3810,23 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** PinnedProcess */
+        PinnedProcess: {
+            /** Builtin */
+            builtin: boolean;
+            /** Definition */
+            definition: {
+                [key: string]: unknown;
+            };
+            /** Key */
+            key: string;
+            /** Main */
+            main: boolean;
+            /** Name */
+            name: string;
+            /** Version */
+            version: number;
+        };
         /** PlanRequest */
         PlanRequest: {
             /**
@@ -3954,10 +3988,10 @@ export interface components {
             name: string;
             /**
              * Process Package
+             * @description The project's main process, key@version: a built-in (sdlc@1, stlc@1) or one of the tenant's published processes (INPROOM-275). It is pinned with the built-ins
              * @default sdlc@1
-             * @enum {string}
              */
-            process_package: "sdlc@1" | "stlc@1";
+            process_package: string;
         };
         /** ProjectDetail */
         ProjectDetail: {
@@ -4067,6 +4101,11 @@ export interface components {
              * @default sdlc@1
              */
             process_package: string;
+            /**
+             * Processes
+             * @description INPROOM-275: the pinned version of each process the project follows (key -> version). process_package names the main one and always carries its pinned version. A pin moves only to a newer version that declares how the pinned one's stages move (migrates_from)
+             */
+            processes?: Record<string, never>;
             production?: components["schemas"]["Production"];
             /**
              * Schema Version
@@ -9509,6 +9548,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MyPermissions"];
+                };
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    project_processes_v1_projects__project_id__processes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PinnedProcess"][];
                 };
             };
             /** @description problem+json */

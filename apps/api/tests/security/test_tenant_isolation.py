@@ -159,6 +159,7 @@ ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/v1/process-definitions/{key}/versions/{version}"): "tenant_collection",
     ("POST", "/v1/process-definitions/validate"): "tenant_collection",
     ("POST", "/v1/process-definitions"): "tenant_collection",
+    ("GET", "/v1/projects/{project_id}/processes"): "project_scoped",  # INPROOM-275
     # INPROOM-240: customer model keys
     ("POST", "/v1/model-keys"): "tenant_collection",
     ("GET", "/v1/model-keys"): "tenant_collection",

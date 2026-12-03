@@ -34,7 +34,8 @@ router = APIRouter(tags=["settings"])
 PROBLEM = {"description": "problem+json"}
 
 SCHEMA_VERSION = 2
-KNOWN_PROCESS_PACKAGES = ("sdlc@1", "stlc@1")
+DEFAULT_PROCESSES = {"sdlc": 1, "stlc": 1}  # the built-in packages (INPROOM-275)
+PROCESS_KEY = r"^[a-z][a-z0-9-]{1,39}$"
 APPROVAL_SCOPES = ("requirement", "plan", "impact", "test", "release")
 SOURCE_KINDS = ("git", "jira", "confluence", "upload")
 
@@ -132,6 +133,13 @@ class ProjectSettings(BaseModel):
     sources: Sources = Field(default_factory=Sources)
     production: Production = Field(default_factory=Production)
     model_budget: ModelBudgetSetting = Field(default_factory=ModelBudgetSetting)
+    processes: dict[Annotated[str, Field(pattern=PROCESS_KEY)], Annotated[int, Field(ge=1)]] = Field(
+        default_factory=lambda: dict(DEFAULT_PROCESSES),
+        max_length=20,
+        description="INPROOM-275: the pinned version of each process the project follows (key -> version). "
+        "process_package names the main one and always carries its pinned version. A pin moves only to a "
+        "newer version that declares how the pinned one's stages move (migrates_from)",
+    )
 
     @field_validator("model_regions")
     @classmethod
@@ -172,8 +180,14 @@ class SettingsVersionDetail(SettingsVersion):
 # ---------------------------------------------------------------- pure helpers
 
 
+def split_ref(ref: str) -> tuple[str, int]:
+    key, _, version = ref.partition("@")
+    return key, int(version)
+
+
 def default_settings(process_package: str = "sdlc@1") -> ProjectSettings:
-    return ProjectSettings(process_package=process_package)
+    key, version = split_ref(process_package)
+    return ProjectSettings(process_package=process_package, processes=DEFAULT_PROCESSES | {key: version})
 
 
 def upgrade(stored: dict[str, Any]) -> ProjectSettings:
@@ -235,8 +249,8 @@ def rule_errors(settings: ProjectSettings) -> list[dict[str, Any]]:
     def err(loc: tuple[str, ...], msg: str) -> None:
         errors.append({"loc": ["body", "settings", *loc], "msg": msg, "type": "settings_rule"})
 
-    if settings.process_package not in KNOWN_PROCESS_PACKAGES:
-        err(("process_package",), f"unknown process package; known: {', '.join(KNOWN_PROCESS_PACKAGES)}")
+    if split_ref(settings.process_package)[0] not in settings.processes:
+        err(("process_package",), "the main process must be one of the pinned processes")
     if settings.write_mode == "approved_writes" and not settings.approvals.required_scopes:
         err(("approvals", "required_scopes"), "approved_writes needs at least one required approval scope")
     if settings.production.actions_enabled:
@@ -276,6 +290,65 @@ def stamp_production(old: ProjectSettings, new: ProjectSettings, principal: Prin
 
 
 # ---------------------------------------------------------------- persistence helpers
+
+
+def _check_pins(conn: Connection, current: ProjectSettings, new: ProjectSettings) -> ProjectSettings:
+    """INPROOM-275: every pin names a definition the tenant can use, and a pin moves only forward along
+    declared stage mappings, one version at a time. process_package then carries its key's pinned version."""
+    from app.modules.processes import find  # late: processes -> settings
+    from app.processes.validate import check_migration
+
+    key, _ = split_ref(new.process_package)
+    if key not in new.processes:
+        raise _invalid([(("process_package",), "the main process must be one of the pinned processes")])
+    unknown = [
+        (("processes", k), f"no process definition {k}@{v}")
+        for k, v in sorted(new.processes.items())
+        if find(conn, k, v) is None
+    ]
+    if unknown:
+        raise _invalid(unknown)
+    problems = []
+    for k, v in sorted(new.processes.items()):
+        old = current.processes.get(k)
+        if old is None or old == v:
+            continue
+        if v < old:
+            problems.append(
+                {"path": f"processes.{k}", "message": f"{k} is pinned at {old}; pins only move forward"}
+            )
+            continue
+        for step in range(old, v):
+            before, after = find(conn, k, step), find(conn, k, step + 1)
+            if before is None or after is None:
+                problems.append({"path": f"processes.{k}", "message": f"{k}@{step + 1} does not exist"})
+                break
+            if found := check_migration(before, after):
+                problems += [
+                    {"path": f"processes.{k}", "message": f"{after.ref}: {p.message}"} for p in found
+                ]
+                break
+    if problems:
+        raise ApiError(
+            422,
+            "PROCESS_MIGRATION_MISSING",
+            "A pin cannot move to this version",
+            "; ".join(p["message"] for p in problems)[:500],
+            errors=problems,
+        )
+    return new.model_copy(update={"process_package": f"{key}@{new.processes[key]}"})
+
+
+def _invalid(errors: list[tuple[tuple[str, ...], str]]) -> ApiError:
+    return ApiError(
+        422,
+        "SETTINGS_INVALID",
+        "Invalid settings",
+        "Settings break a project rule",
+        errors=[
+            {"loc": ["body", "settings", *loc], "msg": msg, "type": "settings_rule"} for loc, msg in errors
+        ],
+    )
 
 
 def etag(version: int) -> str:
@@ -418,6 +491,11 @@ def put_settings(
             from app.modules.model_budget import hold_month  # late: model_budget -> settings
 
             hold_month(conn, principal.tenant_id, project_id)  # INPROOM-261
+        if "processes" not in payload.settings.model_fields_set:
+            new = new.model_copy(update={"processes": current.settings.processes})
+        if "process_package" not in payload.settings.model_fields_set:  # nor change the main process
+            new = new.model_copy(update={"process_package": current.settings.process_package})
+        new = _check_pins(conn, current.settings, new)
         new = keep_retention(current.settings, new)
         if content_hash(new) == content_hash(current.settings):
             response.headers["ETag"] = etag(current.version)
