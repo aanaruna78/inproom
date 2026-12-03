@@ -168,3 +168,28 @@ class FakeAnthropic(FakeModelServer):
 
     def authorized(self, headers):
         return headers.get("x-api-key") == self.KEY and headers.get("anthropic-version") == "2026-10-21"
+
+
+class FakeEmbeddings(FakeModelServer):
+    """An OpenAI-compatible embeddings endpoint (INPROOM-266). Its vectors are the built-in embedder's, so
+    semantic search still finds what it should."""
+
+    ADAPTER, PATH, REQUEST_ID = "openai-compatible", "/v1/embeddings", "x-request-id"
+    KEY = "sk-canary-embed-deployment-0001"
+
+    def success(self, s, body):
+        from app.content.embeddings import LocalEmbedder
+
+        vectors = LocalEmbedder().embed(body["input"])
+        return {"data": [{"index": i, "embedding": v} for i, v in enumerate(vectors)]}
+
+    def error(self, s):
+        return {"error": {"message": "rejected", "type": "x"}}
+
+    def sent(self):
+        """(key, texts) of every embeddings request, in order."""
+        return [
+            (headers.get("Authorization", "").removeprefix("Bearer "), body["input"])
+            for path, headers, body in self.requests
+            if path.endswith("/embeddings")
+        ]

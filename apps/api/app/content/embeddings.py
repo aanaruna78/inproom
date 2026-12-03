@@ -14,6 +14,7 @@ Errors are classified for the embed job:
   isolates the offending chunk and records it as failed, with the reason.
 """
 
+import copy
 import hashlib
 import math
 import re
@@ -101,10 +102,26 @@ class OpenAICompatibleEmbedder:
         self.dimensions = dimensions
         self.batch_size = batch_size
         self.input_type = input_type
-        base = validate_base_url(base_url, allowed_hosts, "Embedding provider")
+        self._base = validate_base_url(base_url, allowed_hosts, "Embedding provider")
+        self._timeout, self._transport = timeout, transport
+        self._http = self._client(api_key)
+
+    def _client(self, api_key: str | None) -> ProviderHttp:
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
-        self._http = ProviderHttp("embedding provider", base, headers, transport=transport, max_attempts=2)
-        self._http._client.timeout = httpx.Timeout(timeout, connect=5.0)
+        http = ProviderHttp(
+            "embedding provider", self._base, headers, transport=self._transport, max_attempts=2
+        )
+        http._client.timeout = httpx.Timeout(self._timeout, connect=5.0)
+        return http
+
+    def with_key(self, key: str) -> "OpenAICompatibleEmbedder":
+        """The same embedder with a project's own key, for one use; close it after (INPROOM-266)."""
+        other = copy.copy(self)
+        other._http = self._client(key)
+        return other
+
+    def close(self) -> None:
+        self._http.close()
 
     def embed(self, texts: list[str], purpose: Purpose = "document") -> list[list[float]]:
         body: dict = {"model": self.model, "input": texts}

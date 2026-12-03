@@ -74,7 +74,9 @@ class ModelKeyRotate(_Secret):
 class GrantRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     models: list[Annotated[str, Field(max_length=60)]] = Field(
-        min_length=1, max_length=20, description="Exactly the models this project may use with this key"
+        min_length=1,
+        max_length=20,
+        description="Exactly the models this project may use with this key, the embedding model included",
     )
     replace: bool = Field(
         default=False,
@@ -527,14 +529,15 @@ def put_grant(
 
 
 def _check_models(key: dict[str, Any], wanted: list[str]) -> None:
+    s = get_settings()
     try:
-        configured = {
-            c.name: (c.adapter, origin_of(base)) for c, base in registry.parse(get_settings().models)
-        }
+        configured = {c.name: (c.adapter, origin_of(base)) for c, base in registry.parse(s.models)}
     except ModelNotConfigured:
         raise ApiError(
             503, "MODEL_NOT_CONFIGURED", "Models not configured", "The deployment's model list is not valid"
         ) from None
+    if s.embedding_provider == "openai-compatible" and s.embedding_base_url:  # the embedder (INPROOM-266)
+        configured.setdefault(s.embedding_model, ("openai-compatible", origin_of(s.embedding_base_url)))
     if unknown := [m for m in wanted if m not in configured]:
         raise unprocessable("MODEL_UNKNOWN", f"No such model in this deployment: {', '.join(unknown)}")
     if wrong := [m for m in wanted if configured[m] != (key["adapter"], key["origin"])]:

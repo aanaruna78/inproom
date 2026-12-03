@@ -369,8 +369,10 @@ def search(
     payload: Annotated[SearchRequest, Body()],
 ) -> SearchResult:
     from app.connectors.base import RateLimited
-    from app.content.embeddings import EmbeddingRejected, EmbeddingUnavailable, get_embedder
+    from app.content.embeddings import EmbeddingRejected, EmbeddingUnavailable
     from app.content.retrieval import scope, semantic_candidates
+    from app.models.contract import ModelError
+    from app.modules.embedding_keys import embed
 
     with tenant_session(principal.tenant_id) as conn:
         access = authorize(conn, principal, request, "project.read", project_id)
@@ -378,8 +380,11 @@ def search(
     if not may_embed:
         raise _policy_denied(request, principal, project_id, "knowledge.search")
     try:  # outside any transaction: the provider call can take seconds
-        embedder = get_embedder()
-        vector = embedder.embed([payload.query], "query")[0]
+        trace = getattr(request.state, "trace_id", None)
+        embedder, vectors, _ = embed(principal.tenant_id, project_id, [payload.query], "query", trace)
+        vector = vectors[0]
+    except ModelError as exc:  # the project's own key (INPROOM-266)
+        raise _key_error(request, principal, project_id, "knowledge.search", exc) from exc
     except (RateLimited, EmbeddingUnavailable, EmbeddingRejected) as exc:
         raise _embedding_unavailable(exc) from exc
     dims = int(embedder.dimensions)
@@ -460,9 +465,8 @@ class RetrieveResult(BaseModel):
     evidence: Evidence
     model: str | None  # the embedding model of the semantic candidates; None when none were used
     degraded: list[str]  # parts that could not run, e.g. ["semantic"] during an embedding outage
-    degraded_reason: Literal["policy", "unavailable"] | None = (
-        None  # policy: the project forbids the embedder
-    )
+    # policy: the project forbids the embedder; key: the project's own key for it is missing or revoked
+    degraded_reason: Literal["policy", "key", "unavailable"] | None = None
     query_terms: list[str]  # how the query was understood: the words and phrases searched for
     excluded_terms: list[str]
     ignored_terms: list[str]  # stop words only: they would match almost everything
@@ -491,6 +495,29 @@ def _policy_denied(request: Request, principal: Principal, project_id: uuid.UUID
         project_id=project_id,
     )
     return ApiError(403, "EMBEDDING_POLICY_DENIED", "Not allowed by the model policy", detail)
+
+
+def _key_error(
+    request: Request, principal: Principal, project_id: uuid.UUID, action: str, exc: Any
+) -> ApiError:
+    """A ModelError from the project's own embedding key (INPROOM-266): no usable key is a denial, audited;
+    the secret store being down is transient."""
+    from app.models.contract import ModelKeyUnavailable
+
+    if isinstance(exc, ModelKeyUnavailable):
+        audit.record_denied(
+            principal,
+            action,
+            "project",
+            str(project_id),
+            trace_id=getattr(request.state, "trace_id", None),
+            reason=exc.detail,
+            project_id=project_id,
+        )
+    headers = {"Retry-After": str(exc.retry_after or 30)} if exc.retryable else {}
+    return ApiError(
+        exc.status, exc.code, "The project's embedding key cannot be used", exc.detail, headers=headers
+    )
 
 
 def _embedding_unavailable(exc: Exception) -> ApiError:
@@ -550,7 +577,7 @@ def retrieve(
     from app.config import get_settings
     from app.connectors.base import RateLimited
     from app.content import provenance
-    from app.content.embeddings import EmbeddingRejected, EmbeddingUnavailable, get_embedder
+    from app.content.embeddings import EmbeddingRejected, EmbeddingUnavailable
     from app.content.retrieval import (
         evidence,
         fuse,
@@ -561,6 +588,8 @@ def retrieve(
         supported,
         without_stop_words,
     )
+    from app.models.contract import ModelError
+    from app.modules.embedding_keys import embed
 
     started = time.monotonic()
     parsed = parse_query(payload.query)
@@ -582,8 +611,15 @@ def retrieve(
         degraded, degraded_reason = ["semantic"], "policy"
     elif payload.mode != "keyword":
         try:  # outside any transaction: the provider call can take seconds
-            embedder = get_embedder()
-            vector = embedder.embed([" ".join(parsed.units)], "query")[0]
+            trace = getattr(request.state, "trace_id", None)
+            words = " ".join(parsed.units)
+            embedder, vectors, _ = embed(principal.tenant_id, project_id, [words], "query", trace)
+            vector = vectors[0]
+        except ModelError as exc:  # the project's own key (INPROOM-266)
+            if payload.mode == "semantic":
+                raise _key_error(request, principal, project_id, "knowledge.retrieve", exc) from exc
+            embedder, degraded = None, ["semantic"]
+            degraded_reason = "unavailable" if exc.retryable else "key"
         except (RateLimited, EmbeddingUnavailable, EmbeddingRejected) as exc:
             if payload.mode == "semantic":
                 raise _embedding_unavailable(exc) from exc
@@ -892,6 +928,8 @@ def reindex(
     from app.content.embed import queue_embed
     from app.content.embeddings import get_embedder
     from app.db_schema import chunk_embedding_failures as f
+    from app.models.contract import ModelKeyUnavailable
+    from app.modules.embedding_keys import choose
 
     model = get_embedder().model
     with tenant_session(principal.tenant_id) as conn:
@@ -900,6 +938,9 @@ def reindex(
             raise conflict("PROJECT_ARCHIVED", "Archived projects are read-only; restore the project first")
         if payload.scope == "embeddings" and not _may_embed(conn, principal, access.project):
             raise _policy_denied(request, principal, project_id, "knowledge.reindex")
+        if payload.scope == "embeddings" and (key := choose(conn, project_id)).use == "unavailable":
+            unavailable = ModelKeyUnavailable(key.reason or "No key for the embedding model")
+            raise _key_error(request, principal, project_id, "knowledge.reindex", unavailable)
         cleared = conn.execute(delete(f).where(f.c.project_id == project_id, f.c.model == model)).rowcount
         invalidated = 0
         if payload.scope == "chunks":

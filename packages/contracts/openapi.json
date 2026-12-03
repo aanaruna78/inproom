@@ -2135,7 +2135,7 @@
         "additionalProperties": false,
         "properties": {
           "models": {
-            "description": "Exactly the models this project may use with this key",
+            "description": "Exactly the models this project may use with this key, the embedding model included",
             "items": {
               "maxLength": 60,
               "type": "string"
@@ -6625,6 +6625,7 @@
               {
                 "enum": [
                   "policy",
+                  "key",
                   "unavailable"
                 ],
                 "type": "string"

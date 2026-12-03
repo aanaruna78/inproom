@@ -25,7 +25,6 @@ from app import audit
 from app.api_errors import ApiError, conflict
 from app.auth import CurrentPrincipal, Principal
 from app.authz import authorize
-from app.config import get_settings
 from app.content.embeddings import embedder_allowed
 from app.db import tenant_session
 from app.db_schema import model_attempts, model_calls, source_objects, source_revisions
@@ -543,10 +542,9 @@ def _answer(
     except ModelError as exc:
         raise _denied(request, principal, project_id, exc, call_id, versions) from None
     question, _ = tasks.scrub(payload.question)  # the embedding provider does not get secrets either
-    # A remote embedder is a model too (INPROOM-238). It is also on the deployment's account: a project with
-    # its own key sends the question to the built-in one only.
-    builtin = get_settings().embedding_provider == "local"
-    local = embedder_allowed(policy) and (builtin or not broker.customer)
+    # A remote embedder is a model too (INPROOM-238). Retrieval embeds the question on the project's own key,
+    # or falls back to keywords (INPROOM-266).
+    local = embedder_allowed(policy)
     found = retrieve(
         request,
         principal,

@@ -10,6 +10,7 @@ from sqlalchemy import text
 
 from app.config import get_settings
 from app.connectors import kms
+from app.content import embeddings
 from app.db import get_engine, tenant_session
 from app.models.contract import Message, ModelTimeout, Request
 from app.models.registry import get_models
@@ -319,19 +320,23 @@ def test_a_key_is_not_sent_after_its_model_moved_to_another_address(granted, fak
 
 @pytest.mark.parametrize("provider", ["openai-compatible", "local"])
 def test_the_question_of_a_granted_project_goes_to_no_remote_embedder(granted, fake, monkeypatch, provider):
+    # Since INPROOM-266 retrieval applies the key rule itself (tests/test_embedding_keys_integration.py): no
+    # key for the embedding model, so the cloud embedder is never asked and the answer uses keywords.
     asked = []
     real = models_module.retrieve
 
     def spy(request, principal, project_id, payload):
         asked.append(payload.mode)
-        return real(request, principal, project_id, payload.model_copy(update={"mode": "keyword"}))
+        return real(request, principal, project_id, payload)
 
     monkeypatch.setattr("app.modules.models.retrieve", spy)
     monkeypatch.setenv("INPROOM_EMBEDDING_PROVIDER", provider)
     get_settings.cache_clear()
+    embeddings.get_embedder.cache_clear()
     r = ask(granted)
+    embeddings.get_embedder.cache_clear()
     assert r.status_code == 200, r.text
-    assert asked == (["hybrid"] if provider == "local" else ["keyword"])
+    assert asked == ["hybrid"]
     assert ("semantic" in r.json()["degraded"]) == (provider != "local")
 
 
