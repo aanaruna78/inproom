@@ -120,7 +120,7 @@ A project with any customer model grant never sends text to a cloud embedder on 
 | Embedder | Project has a key granted for `INPROOM_EMBEDDING_MODEL` | Project has other grants only |
 |---|---|---|
 | Built in (`local` provider) | No key needed | No key needed |
-| On-site (`INPROOM_EMBEDDING_LOCATION=local`) | The customer key | The deployment's on-site credentials |
+| On-site (`INPROOM_EMBEDDING_LOCATION=local`) | The customer key; if it is revoked, nothing is sent (no fallback to the on-site credentials) | The deployment's on-site credentials |
 | Cloud | The customer key, sent only to that provider address | Nothing is sent: indexing pauses, search is keyword-only |
 
 Projects without grants are unchanged. The rule is decided again for every query and before every batch of the embed job, so a grant, rotation or revocation takes effect at once. A grant change or a rotation queues the project's embed job.
