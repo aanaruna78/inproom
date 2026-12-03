@@ -434,7 +434,14 @@ def rotate_model_key(
         )
         _event(conn, principal, request, "model_key.rotated", updated, verified=verified)
         response.headers["ETag"] = f'"{updated["version"]}"'
-        return _out(conn, [updated])[0]
+        out = _out(conn, [updated])[0]
+    # A new key may resume indexing that a rejected one paused (INPROOM-267). In its own transaction: queueing
+    # checks the project row, which a grant locks before the key; this transaction holds the key.
+    with tenant_session(principal.tenant_id) as conn:
+        g = model_key_grants.c
+        for project_id in conn.execute(select(g.project_id).distinct().where(g.key_id == key_id)).scalars():
+            _queue_embed(conn, principal.tenant_id, project_id)
+    return out
 
 
 @router.post(
@@ -514,6 +521,7 @@ def put_grant(
                     for model in wanted
                 ],
             )
+            _queue_embed(conn, principal.tenant_id, project_id)  # the project is locked already
             _event(
                 conn,
                 principal,
@@ -526,6 +534,14 @@ def put_grant(
                 taken_over=taken,
             )
     return GrantResult(key_id=key_id, project_id=project_id, models=wanted, taken_over=taken)
+
+
+def _queue_embed(conn: Connection, tenant_id: uuid.UUID, project_id: uuid.UUID) -> None:
+    """A grant change can let the project reach the embedder again (INPROOM-267). Coalesced with a queued run;
+    a run with nothing to do ends at once."""
+    from app.content.embed import queue_embed  # noqa: PLC0415 (import cycle)
+
+    queue_embed(conn, tenant_id, project_id, "manual")
 
 
 def _check_models(key: dict[str, Any], wanted: list[str]) -> None:
@@ -569,6 +585,7 @@ def delete_grant(
             ).scalars()
         )
         if removed:
+            _queue_embed(conn, principal.tenant_id, project_id)
             left = conn.execute(
                 select(func.count()).select_from(model_key_grants).where(g.project_id == project_id)
             ).scalar_one()

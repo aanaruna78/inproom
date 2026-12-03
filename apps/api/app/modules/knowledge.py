@@ -769,6 +769,11 @@ class IndexStatus(BaseModel):
     failed: int  # ... the provider rejected for the active model (see /index/failures)
     pending: int  # ... still to embed (the embed job is queued or running)
     allowed: bool  # by the project's model policy; when false nothing is embedded, and nothing is pending
+    # INPROOM-267: which key embeds for this project. `unavailable`: it has its own keys and none usable for
+    # the embedding model, so nothing is embedded or pending; `paused_reason` says why
+    embedding_key: Literal["customer", "deployment", "none", "unavailable"]
+    paused: Literal["policy", "key"] | None  # why nothing is being embedded now
+    paused_reason: str | None
     derivatives: dict[str, int]  # chunks@1 derivatives of current revisions by status
     models: list[ModelVectors]  # every model with vectors here: more than one while a model switch runs
 
@@ -798,11 +803,13 @@ def index_status(request: Request, principal: CurrentPrincipal, project_id: uuid
     from app.db_schema import chunk_embedding_failures as f
     from app.db_schema import chunk_embeddings as e
     from app.db_schema import source_revisions as r
+    from app.modules.embedding_keys import choose
 
     embedder = get_embedder()
     with tenant_session(principal.tenant_id) as conn:
         access = authorize(conn, principal, request, "project.read", project_id)
         may_embed = _may_embed(conn, principal, access.project)
+        key = choose(conn, project_id)
         shas = _visible_chunks(conn, project_id)
         total = conn.execute(select(func.count()).select_from(shas)).scalar_one()
         by_model = {
@@ -830,6 +837,8 @@ def index_status(request: Request, principal: CurrentPrincipal, project_id: uuid
             )
         }
     embedded = by_model.get(embedder.model, 0)
+    paused = "policy" if not may_embed else "key" if key.use == "unavailable" else None
+    reason = {"policy": "The project's model policy or regions do not allow the configured embedder"}
     return IndexStatus(
         project_id=project_id,
         provider=get_settings().embedding_provider,
@@ -839,8 +848,11 @@ def index_status(request: Request, principal: CurrentPrincipal, project_id: uuid
         chunks=total,
         embedded=embedded,
         failed=failed,
-        pending=max(0, total - embedded - failed) if may_embed else 0,
+        pending=max(0, total - embedded - failed) if paused is None else 0,
         allowed=may_embed,
+        embedding_key=key.use,
+        paused=paused,
+        paused_reason=reason.get(paused or "", key.reason) if paused else None,
         derivatives=derived,
         models=[ModelVectors(model=m, vectors=n) for m, n in sorted(by_model.items())],
     )

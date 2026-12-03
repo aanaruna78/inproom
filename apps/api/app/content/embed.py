@@ -8,6 +8,9 @@ Queued per project (coalesced) whenever the derive job projects new chunks, and 
 3. requeues itself while work remains.
 The project's model policy is read before every call to the embedder: a `local_only` project sends nothing to
 a cloud one, also when the policy changes during a run (INPROOM-238).
+So is its key (INPROOM-267): a project with its own model keys is embedded on the key granted for the
+embedding model, or on-site, never on the deployment's key (app.modules.embedding_keys). Without a usable key
+the run stops and nothing is sent; a grant change or a rotation queues it again. Each vector records its key.
 Rate limits and outages propagate to the worker (retry with backoff; nothing recorded against the chunks). A
 rejected batch is retried one input at a time to isolate the offending chunk, which is recorded in
 chunk_embedding_failures with the provider's reason; the rest are embedded.
@@ -16,6 +19,7 @@ chunk_embedding_failures with the provider's reason; the rest are embedded.
 import logging
 import re
 import uuid
+from contextlib import contextmanager
 from typing import Any
 
 from sqlalchemy import Connection, and_, delete, exists, func, select, text
@@ -24,6 +28,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from app.content.embeddings import (
     Embedder,
     EmbeddingRejected,
+    EmbeddingUnavailable,
     embedder_allowed,
     get_embedder,
     to_pgvector,
@@ -100,15 +105,22 @@ def pending(conn: Connection, project_id: uuid.UUID, model: str, limit: int) -> 
     return [dict(r) for r in conn.execute(stmt).mappings()]
 
 
-def _store(tenant: uuid.UUID, embedder: Embedder, items: list[dict], vectors: list[list[float]]) -> int:
+def _store(
+    tenant: uuid.UUID,
+    embedder: Embedder,
+    items: list[dict],
+    vectors: list[list[float]],
+    key: tuple[uuid.UUID, int] | None = None,
+) -> int:
+    key_id, key_version = key or (None, None)
     with tenant_session(tenant) as conn:
         inserted = 0
         for item, vector in zip(items, vectors, strict=True):
             inserted += conn.execute(
                 text(
                     "INSERT INTO chunk_embeddings "
-                    "(tenant_id, model, model_version, dimensions, sha256, embedding) "
-                    "VALUES (:t, :m, :v, :d, :s, CAST(:e AS vector)) "
+                    "(tenant_id, model, model_version, dimensions, sha256, embedding, key_id, key_version) "
+                    "VALUES (:t, :m, :v, :d, :s, CAST(:e AS vector), :k, :kv) "
                     "ON CONFLICT (tenant_id, model, sha256) DO NOTHING"
                 ),
                 {
@@ -118,6 +130,8 @@ def _store(tenant: uuid.UUID, embedder: Embedder, items: list[dict], vectors: li
                     "d": embedder.dimensions,
                     "s": item["sha256"],
                     "e": to_pgvector(vector),
+                    "k": key_id,
+                    "kv": key_version,
                 },
             ).rowcount
         conn.execute(
@@ -153,6 +167,18 @@ class _PolicyStop(Exception):  # noqa: N818 - a control-flow signal
     pass
 
 
+class _KeyStop(Exception):  # noqa: N818 - a control-flow signal: no usable key for the embedding model
+    pass
+
+
+def key_paused(tenant: uuid.UUID, project_id: uuid.UUID) -> str | None:
+    """Why the project's own key does not let it reach the embedder now, or None (INPROOM-267)."""
+    from app.modules.embedding_keys import choose  # noqa: PLC0415 (import cycle)
+
+    with tenant_session(tenant) as conn:
+        return choose(conn, project_id).reason
+
+
 def allowed(tenant: uuid.UUID, project_id: uuid.UUID) -> bool:
     """Read now: the project's policy may change while a job runs (INPROOM-238)."""
     from app.modules.model_policy import effective  # noqa: PLC0415 (import cycle)
@@ -181,22 +207,41 @@ def run(tenant: uuid.UUID, project_id: uuid.UUID, embedder: Embedder) -> dict[st
             batch = items[start : start + embedder.batch_size]
             texts = [embedded_text(i["context"], i["text"]) for i in batch]
             _check_policy(tenant, project_id)
-            try:
-                counts["embedded"] += _store(tenant, embedder, batch, embedder.embed(texts, "document"))
-            except EmbeddingRejected:
-                for item, single in zip(batch, texts, strict=True):  # isolate the input the provider rejects
-                    _check_policy(tenant, project_id)
-                    try:
-                        counts["embedded"] += _store(
-                            tenant, embedder, [item], embedder.embed([single], "document")
-                        )
-                    except EmbeddingRejected as exc:
-                        _reject(tenant, project_id, embedder.model, item, exc)
-                        counts["failed"] += 1
+            with _keyed(tenant, project_id, embedder) as (keyed, key):  # decided again for every batch
+                try:
+                    vectors = keyed.embed(texts, "document")
+                    counts["embedded"] += _store(tenant, embedder, batch, vectors, key)
+                except EmbeddingRejected:
+                    for item, single in zip(batch, texts, strict=True):  # isolate the input it rejects
+                        _check_policy(tenant, project_id)
+                        try:
+                            vectors = keyed.embed([single], "document")
+                            counts["embedded"] += _store(tenant, embedder, [item], vectors, key)
+                        except EmbeddingRejected as exc:
+                            _reject(tenant, project_id, embedder.model, item, exc)
+                            counts["failed"] += 1
     except _PolicyStop:
         counts["stopped"], more = "policy", False
+    except _KeyStop as exc:
+        counts["stopped"], counts["reason"], more = "key", str(exc), False
     counts["more"] = more
     return counts
+
+
+@contextmanager
+def _keyed(tenant: uuid.UUID, project_id: uuid.UUID, embedder: Embedder):
+    """The embedder on the project's key for one batch. No usable key stops the run; the secret store being
+    down is an outage, retried by the worker."""
+    from app.models.contract import ModelError, ModelSecretUnavailable  # noqa: PLC0415 (import cycle)
+    from app.modules.embedding_keys import embedder_for  # noqa: PLC0415
+
+    try:
+        with embedder_for(tenant, project_id, base=embedder) as (keyed, choice):
+            yield keyed, choice.key
+    except ModelSecretUnavailable as exc:
+        raise EmbeddingUnavailable(exc.detail) from None
+    except ModelError as exc:  # revoked, not granted, rejected by the provider, unreadable
+        raise _KeyStop(exc.detail) from None
 
 
 @handler("embed")
@@ -208,6 +253,8 @@ def embed(ctx: JobContext) -> dict[str, Any]:
         raise SkipJob("project is archived or gone")
     if not allowed(tenant, project_id):
         raise SkipJob("the project's model policy does not allow the configured embedder")
+    if reason := key_paused(tenant, project_id):
+        raise SkipJob(reason)
     result = run(tenant, project_id, get_embedder())  # outages and rate limits: the worker retries
     with tenant_session(tenant) as conn:
         if result["more"]:

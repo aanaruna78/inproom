@@ -979,7 +979,10 @@ chunk_embeddings = Table(
     Column("sha256", Text, nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     Column("embedding", Vector(), nullable=False),
+    Column("key_id", UUID(as_uuid=True)),  # the project's own key that made it, if any (INPROOM-267)
+    Column("key_version", Integer),
     UniqueConstraint("tenant_id", "model", "sha256", name="uq_chunk_embeddings_key"),
+    CheckConstraint("(key_id IS NULL) = (key_version IS NULL)", name="ck_chunk_embeddings_key"),
 )
 
 chunk_embedding_failures = Table(

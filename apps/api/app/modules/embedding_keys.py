@@ -70,7 +70,7 @@ def choose(conn: Connection, project_id: uuid.UUID) -> Choice:
 
 @contextmanager
 def embedder_for(
-    tenant: uuid.UUID, project_id: uuid.UUID, trace_id: str | None = None
+    tenant: uuid.UUID, project_id: uuid.UUID, trace_id: str | None = None, base: Embedder | None = None
 ) -> Iterator[tuple[Embedder, Choice]]:
     """The project's embedder for one call. Raises ModelKeyUnavailable (nothing sent), or the KMS's errors
     (SECRET_STORE_UNAVAILABLE, retryable; SECRET_INTEGRITY). A customer key rejected by the provider becomes
@@ -79,7 +79,7 @@ def embedder_for(
         choice = choose(conn, project_id)
     if choice.use == "unavailable":
         raise ModelKeyUnavailable(choice.reason or UNAVAILABLE)
-    embedder = embeddings.get_embedder()  # looked up per call: tests replace it
+    embedder = base or embeddings.get_embedder()  # looked up per call: tests replace it
     if choice.use != "customer" or choice.row is None:
         yield embedder, choice
         return

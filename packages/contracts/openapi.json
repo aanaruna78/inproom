@@ -2024,6 +2024,75 @@
         "title": "EdgePage",
         "type": "object"
       },
+      "EmbedderInfo": {
+        "description": "The deployment's one embedder, for this project (INPROOM-267).",
+        "properties": {
+          "allowed": {
+            "title": "Allowed",
+            "type": "boolean"
+          },
+          "key": {
+            "enum": [
+              "customer",
+              "deployment",
+              "none",
+              "unavailable"
+            ],
+            "title": "Key",
+            "type": "string"
+          },
+          "location": {
+            "title": "Location",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "policy",
+                  "region",
+                  "key"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region"
+          }
+        },
+        "required": [
+          "provider",
+          "model",
+          "location",
+          "region",
+          "allowed",
+          "key",
+          "reason"
+        ],
+        "title": "EmbedderInfo",
+        "type": "object"
+      },
       "Evidence": {
         "properties": {
           "detail": {
@@ -2454,6 +2523,16 @@
             "title": "Embedded",
             "type": "integer"
           },
+          "embedding_key": {
+            "enum": [
+              "customer",
+              "deployment",
+              "none",
+              "unavailable"
+            ],
+            "title": "Embedding Key",
+            "type": "string"
+          },
           "failed": {
             "title": "Failed",
             "type": "integer"
@@ -2472,6 +2551,32 @@
             },
             "title": "Models",
             "type": "array"
+          },
+          "paused": {
+            "anyOf": [
+              {
+                "enum": [
+                  "policy",
+                  "key"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paused"
+          },
+          "paused_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paused Reason"
           },
           "pending": {
             "title": "Pending",
@@ -2498,6 +2603,9 @@
           "failed",
           "pending",
           "allowed",
+          "embedding_key",
+          "paused",
+          "paused_reason",
           "derivatives",
           "models"
         ],
@@ -4308,6 +4416,9 @@
             "title": "Effective Regions",
             "type": "array"
           },
+          "embedder": {
+            "$ref": "#/components/schemas/EmbedderInfo"
+          },
           "model_policy": {
             "title": "Model Policy",
             "type": "string"
@@ -4332,7 +4443,8 @@
           "effective_policy",
           "effective_regions",
           "tasks",
-          "models"
+          "models",
+          "embedder"
         ],
         "title": "ModelList",
         "type": "object"

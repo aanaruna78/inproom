@@ -25,6 +25,7 @@ from app import audit
 from app.api_errors import ApiError, conflict
 from app.auth import CurrentPrincipal, Principal
 from app.authz import authorize
+from app.config import get_settings
 from app.content.embeddings import embedder_allowed
 from app.db import tenant_session
 from app.db_schema import model_attempts, model_calls, source_objects, source_revisions
@@ -173,12 +174,25 @@ class ModelInfo(BaseModel):
     ]  # per task, for its current prompt (INPROOM-257)
 
 
+class EmbedderInfo(BaseModel):
+    """The deployment's one embedder, for this project (INPROOM-267)."""
+
+    provider: str  # local (built in) or openai-compatible
+    model: str  # grant a key for this name to embed on the project's own account
+    location: str  # local: built in or on-site; cloud
+    region: str | None
+    allowed: bool  # by the project's model policy and regions
+    key: Literal["customer", "deployment", "none", "unavailable"]
+    reason: Literal["policy", "region", "key"] | None  # why the project cannot use it, when it cannot
+
+
 class ModelList(BaseModel):
     model_policy: str  # as the project chose it
     effective_policy: str  # after the tenant's default
     effective_regions: list[str]  # empty: no restriction
     tasks: list[TaskInfo]
     models: list[ModelInfo]  # in fallback order
+    embedder: EmbedderInfo
 
 
 class CallInfo(BaseModel):
@@ -671,6 +685,24 @@ def _denied(
     return _api_error(exc, call_id, versions)
 
 
+def _embedder_info(policy: Effective, grants: dict[str, dict[str, Any]]) -> EmbedderInfo:
+    from app.content.embeddings import embedder_refusal
+    from app.modules.embedding_keys import decide
+
+    s, choice = get_settings(), decide(grants)
+    builtin = s.embedding_provider == "local"
+    why = embedder_refusal(policy)
+    return EmbedderInfo(
+        provider=s.embedding_provider,
+        model=s.embedding_model,
+        location="local" if builtin or s.embedding_location == "local" else "cloud",
+        region=None if builtin else s.embedding_region,
+        allowed=why is None,
+        key=choice.use,
+        reason=why or ("key" if choice.use == "unavailable" else None),
+    )
+
+
 def _state(m: Any, states: dict[str, tuple[int, bool]]) -> Literal["ready", "busy", "down"]:
     in_use, down = states.get(model_capacity.key(m.ref, m.base_url), (0, False))
     if down:
@@ -692,6 +724,7 @@ def list_models(request: Request, principal: CurrentPrincipal, project_id: uuid.
         grants = load_grants(conn, project_id)
     try:
         models = get_models()
+        embedder = _embedder_info(policy, grants)
         routes = {t.name: route(t.name, models) for t in tasks.TASKS.values()}
     except ModelError as exc:
         raise _api_error(exc) from None
@@ -734,6 +767,7 @@ def list_models(request: Request, principal: CurrentPrincipal, project_id: uuid.
             for m in models
             for r in [m.ref]
         ],
+        embedder=embedder,
     )
 
 
