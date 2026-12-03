@@ -4,8 +4,10 @@
 say; `check_migration(old, new)` checks a stage mapping. Every problem names its path, for example
 `stages[3].approval.scope`, so an author can fix all of them at once. Pure: no I/O.
 
-YAML is read with the safe loader only, after refusing anchors and aliases (they can expand a small file into
-a huge one) and anything over MAX_BYTES. The parsed value may nest at most MAX_DEPTH levels.
+YAML is read with the safe loader only, after its event stream has been checked: no anchors or aliases
+(they can expand a small file into a huge one), no explicit tags, at most MAX_DEPTH levels of nesting. JSON
+nesting is checked before parsing too: both parsers recurse, so a small deep file must never reach them
+(INPROOM-277).
 """
 
 import json
@@ -53,6 +55,46 @@ def _depth(value: Any, level: int = 1) -> int:
     return level
 
 
+def _check_yaml_events(text: str, deep: DefinitionInvalid) -> None:
+    """Walk the event stream, which the parser produces without recursion: refuse anchors, aliases and any
+    explicit tag (INPROOM-278), and nesting deeper than MAX_DEPTH, before anything is composed."""
+    depth = 0
+    for event in yaml.parse(text, Loader=yaml.SafeLoader):
+        if isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None):
+            raise DefinitionInvalid([Problem("$", "YAML anchors and aliases are not supported")])
+        if getattr(event, "tag", None) is not None:
+            line = event.start_mark.line + 1 if event.start_mark else "?"
+            raise DefinitionInvalid([Problem("$", f"YAML tags are not supported (line {line})")])
+        if isinstance(event, yaml.CollectionStartEvent):
+            depth += 1
+            if depth > MAX_DEPTH:
+                raise deep
+        elif isinstance(event, yaml.CollectionEndEvent):
+            depth -= 1
+
+
+def _json_depth(text: str) -> int:
+    """The deepest bracket nesting of a JSON text, outside strings; without recursion."""
+    depth = deepest = 0
+    in_string = escaped = False
+    for ch in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+        elif ch == '"':
+            in_string = True
+        elif ch in "[{":
+            depth += 1
+            deepest = max(deepest, depth)
+        elif ch in "]}":
+            depth -= 1
+    return deepest
+
+
 def load(source: str | bytes, media_type: str = "application/yaml") -> Any:
     """The parsed document, or DefinitionInvalid. JSON when the media type says so, YAML otherwise."""
     raw = source.encode() if isinstance(source, str) else source
@@ -62,13 +104,14 @@ def load(source: str | bytes, media_type: str = "application/yaml") -> Any:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
         raise DefinitionInvalid([Problem("$", "not UTF-8 text")]) from None
+    deep = DefinitionInvalid([Problem("$", f"nested deeper than {MAX_DEPTH} levels")])
     try:
         if "json" in media_type:
+            if _json_depth(text) > MAX_DEPTH:  # before parsing: the parser recurses (INPROOM-277)
+                raise deep
             value = json.loads(text)
         else:
-            for event in yaml.parse(text, Loader=yaml.SafeLoader):
-                if isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None):
-                    raise DefinitionInvalid([Problem("$", "YAML anchors and aliases are not supported")])
+            _check_yaml_events(text, deep)  # before composing: the composer recurses (INPROOM-277)
             documents = list(yaml.safe_load_all(text))
             if len(documents) != 1:
                 raise DefinitionInvalid([Problem("$", "exactly one YAML document is expected")])
@@ -79,6 +122,8 @@ def load(source: str | bytes, media_type: str = "application/yaml") -> Any:
         raise DefinitionInvalid(
             [Problem("$", f"not valid {'JSON' if 'json' in media_type else 'YAML'}{line}")]
         ) from None
+    except RecursionError:  # a last line of defence: never a server error
+        raise deep from None
     if _depth(value) > MAX_DEPTH:
         raise DefinitionInvalid([Problem("$", f"nested deeper than {MAX_DEPTH} levels")])
     return value

@@ -129,7 +129,10 @@ def test_graph_problems():
         ("a: &x [1]\nb: *x\n", "anchors and aliases"),
         ("schema: [unclosed\n", "not valid YAML (line"),
         ("---\na: 1\n---\nb: 2\n", "exactly one YAML document"),
-        ("!!python/object/apply:os.system ['true']\n", "not valid YAML"),
+        ("!!python/object/apply:os.system ['true']\n", "YAML tags are not supported"),
+        ("name: !!str Tiny\n", "YAML tags are not supported (line 1)"),  # INPROOM-278: any explicit tag
+        ("[" * 600 + "0" + "]" * 600, "nested deeper"),  # INPROOM-277: before the parser recurses
+        ("a:\n" + "".join("  " * i + "- \n" for i in range(1, 30)), "nested deeper"),
         ("x: " + "[" * 30 + "]" * 30 + "\n", "nested deeper"),
         ("- 1\n- 2\n", "a definition is a mapping"),
         (b"\xff\xfe", "not UTF-8"),
@@ -140,6 +143,20 @@ def test_unsafe_or_broken_sources_are_refused_before_anything_else(source, says)
     with pytest.raises(validate.DefinitionInvalid) as caught:
         validate.definition(source)
     assert says in caught.value.problems[0].message
+
+
+def test_deep_json_is_refused_before_parsing_and_brackets_in_strings_do_not_count():
+    """INPROOM-277: json.loads recurses too."""
+    with pytest.raises(validate.DefinitionInvalid, match="nested deeper"):
+        validate.load("[" * 1200 + "0" + "]" * 1200, "application/json")
+    assert validate.load('{"a": "[[[[[[[[[[[[[[[[[[[[[[[[[[[[\\"]]]]"}', "application/json") == {
+        "a": '[[[[[[[[[[[[[[[[[[[[[[[[[[[["]]]]'
+    }
+    with pytest.raises(validate.DefinitionInvalid, match="nested deeper"):  # a string does not hide them
+        validate.load('["a \\" b", ' + "[" * 21 + "]" * 21 + "]", "application/json")
+    assert validate.load("[" * 20 + "]" * 20, "application/json")  # exactly the limit
+    with pytest.raises(validate.DefinitionInvalid, match="nested deeper"):
+        validate.load("[" * 21 + "]" * 21, "application/json")
 
 
 # ---------------------------------------------------------------- one engine path (AC 1)
@@ -322,3 +339,20 @@ def test_the_published_json_schema_is_current_and_describes_the_builtins():
     schema = json_schema()
     assert schema["additionalProperties"] is False and set(schema["required"]) >= {"schema", "key", "stages"}
     assert "outcome" in schema["$defs"]["Transition"]["properties"]
+
+
+def test_deep_yaml_is_refused_before_anything_is_composed(monkeypatch):
+    """INPROOM-277: the composer recurses, so it must never see a deep document."""
+
+    def composer(*args, **kwargs):
+        raise AssertionError("the YAML composer was reached")
+
+    monkeypatch.setattr(yaml, "safe_load_all", composer)
+    for deep in ("[" * 600 + "0" + "]" * 600, "a:\n" + "".join("  " * i + "- \n" for i in range(1, 30))):
+        with pytest.raises(validate.DefinitionInvalid, match="nested deeper"):
+            validate.load(deep)
+
+
+def test_json_depth_counts_brackets_outside_strings_only():
+    assert validate._json_depth('["a \\" [[[ b", [[]], {"k": "]]]"}]') == 3
+    assert validate._json_depth('"[[["') == 0

@@ -171,3 +171,20 @@ def test_two_publications_of_one_version_at_once_store_one(env):
         t.join()
     assert sorted(r.status_code for r in results) == [201, 409]
     assert stored(env) == 1
+
+
+@pytest.mark.parametrize(
+    ("src", "fmt", "says"),
+    [
+        ("[" * 600 + "0" + "]" * 600, "yaml", "nested deeper"),  # INPROOM-277: was a 500
+        ("[" * 1200 + "0" + "]" * 1200, "json", "nested deeper"),
+        (source().replace("name: Tiny", "name: !!str Tiny"), "yaml", "YAML tags are not supported"),  # 278
+    ],
+)
+def test_deep_or_tagged_sources_get_a_controlled_answer_on_both_routes(env, src, fmt, says):
+    checked = env.client.post(f"{BASE}/validate", json={"source": src, "format": fmt}, headers=env.h())
+    assert checked.status_code == 200 and checked.json()["valid"] is False
+    assert says in checked.json()["problems"][0]["message"]
+    r = publish(env, src, fmt=fmt)
+    assert (r.status_code, r.json()["code"]) == (422, "PROCESS_DEFINITION_INVALID")
+    assert stored(env) == 0
