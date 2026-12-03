@@ -78,6 +78,10 @@ A project with any grant **never** uses the deployment's key, not even as fallba
 - **Removing the last grant** returns the project to the deployment's key. The audit event says so.
 - **Replacing a revoked key:** store the new one and grant it. The revoked key's models are taken over in one step. Do not remove the old grant first. To take over from a key that is still active, send `"replace": true`.
 
+### The embedder (INPROOM-249)
+
+The same rule covers the deployment's embedder, under the name `INPROOM_EMBEDDING_MODEL`: grant a key for that name to embed a project's documents and queries on the customer's account. A project with other grants only may use a built-in or on-site embedder, but not a cloud one. See [vector-index.md](vector-index.md#customer-keys-inproom-249).
+
 ## Errors
 
 | Code | HTTP | What to do |
@@ -109,7 +113,7 @@ The log line `model task` has `keys`: the key id and version of each attempt, or
 
 ## Known limits
 
-- **Indexing and search use the deployment's embedder**, not the customer's key (INPROOM-238). A task of a project with a grant uses keyword-only retrieval, unless the embedder is the built-in one.
+- **Vectors are shared within the tenant** (INPROOM-249): text already embedded for another project is not sent again, so a customer key covers what its project sends, not every vector it reads.
 - Whoever operates the deployment controls the KMS token. This protects stored data, backups and logs, not against the operator.
 - Python cannot reliably erase a key from memory. A request already sent cannot be recalled.
 - A stored answer is replayed for 24 hours to the person who asked, also after the key was revoked. No model is called.

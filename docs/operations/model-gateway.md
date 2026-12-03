@@ -52,7 +52,7 @@ Without `INPROOM_MODELS` no model is called, and tasks return `503 MODEL_NOT_CON
 
 `local_only` covers model tasks, indexing and search (INPROOM-238).
 
-A project that was granted a customer key runs only on models it was granted, and on `local` models that need no key ([secrets.md](secrets.md)). Its question is not sent to a remote embedder either.
+A project that was granted a customer key runs only on models it was granted, and on `local` models that need no key ([secrets.md](secrets.md)). Its question is embedded only on its own key for the embedding model, or on-site; otherwise retrieval is keyword-only (INPROOM-249, [vector-index.md](vector-index.md#customer-keys-inproom-249)).
 
 ### Regions and the tenant default
 

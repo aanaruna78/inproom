@@ -111,4 +111,42 @@ A project with `model_policy: local_only` sends text only to the built-in embedd
 - Leaving `local_only` queues the embed job. Entering it keeps the vectors that exist: they are shared within the tenant by content.
 - The same text in another project that allows cloud models is still sent for that project.
 - INPROOM cannot tell where a server really runs; `local` is the operator's word.
-- A project with a customer model key still uses the deployment's embedder.
+- A project with customer model keys follows the key rule below.
+
+## Customer keys (INPROOM-249)
+
+A project with any customer model grant never sends text to a cloud embedder on the deployment's key. Indexing and queries use:
+
+| Embedder | Project has a key granted for `INPROOM_EMBEDDING_MODEL` | Project has other grants only |
+|---|---|---|
+| Built in (`local` provider) | No key needed | No key needed |
+| On-site (`INPROOM_EMBEDDING_LOCATION=local`) | The customer key | The deployment's on-site credentials |
+| Cloud | The customer key, sent only to that provider address | Nothing is sent: indexing pauses, search is keyword-only |
+
+Projects without grants are unchanged. The rule is decided again for every query and before every batch of the embed job, so a grant, rotation or revocation takes effect at once. A grant change or a rotation queues the project's embed job.
+
+- **Grant a key for the embedding model:** store the key for the embedder's provider address ([secrets.md](secrets.md)), then `PUT /v1/model-keys/{id}/grants/{project}` with `{"models": ["<INPROOM_EMBEDDING_MODEL>"]}`. A key for another address is refused with `MODEL_KEY_ORIGIN_MISMATCH`.
+- **Without a usable key:** retrieval and answers fall back to keyword candidates (`degraded: ["semantic"]`, `degraded_reason: "key"`). Semantic search and an embeddings reindex return `MODEL_KEY_UNAVAILABLE` (503, audited). The embed job is skipped or stops with `stopped: "key"`.
+- **A key the provider rejects:** the key gets `last_rejected_at`, queries return `MODEL_CREDENTIAL_INVALID`, and indexing pauses. Rotating the key queues the job again.
+- **The secret store is down:** queries fall back (`degraded_reason: "unavailable"`); the embed job is retried by the worker.
+- **What you see:** `GET /v1/projects/{id}/knowledge/index` has `embedding_key` (`customer`, `deployment`, `none`, `unavailable`), `paused` (`policy` or `key`) and `paused_reason`. `GET /v1/projects/{id}/models` has `embedder` with its `key` and `reason`.
+- **Vectors stay shared within the tenant** by model and text. Text another project has embedded is not sent again, whichever key embedded it. Each vector records `key_id` and `key_version` (null: the deployment's key or none). Revoking a key keeps its vectors.
+
+### Upgrade note
+
+The rule applies from the upgrade on (migration `0037_embedding_keys`). On a **cloud** embedder, projects with grants but no active key for the embedding model lose semantic search until one is granted; their vectors are kept. List them before upgrading, as the database owner (RLS hides other tenants from the application role):
+
+```sql
+SELECT p.tenant_id, p.id AS project_id, p.key, p.name
+FROM projects p
+JOIN model_key_grants g ON g.project_id = p.id
+JOIN model_keys k ON k.tenant_id = g.tenant_id AND k.id = g.key_id
+WHERE p.status <> 'ARCHIVED'
+GROUP BY p.tenant_id, p.id, p.key, p.name
+HAVING NOT bool_or(g.model_name = :'embedding_model' AND k.status = 'ACTIVE')
+ORDER BY p.tenant_id, p.key;
+```
+
+Run it with `psql -v embedding_model=<INPROOM_EMBEDDING_MODEL> -f query.sql`. Tell each tenant admin: grant a key for the embedding model, or accept keyword search. With a built-in or on-site embedder nothing changes.
+
+**Rollback:** downgrading 0037 drops the provenance columns only; the previous release sends such projects' text to the deployment's embedder again.
