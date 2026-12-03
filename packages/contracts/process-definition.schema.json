@@ -1,0 +1,326 @@
+{
+  "$defs": {
+    "AgentContract": {
+      "additionalProperties": false,
+      "properties": {
+        "retry": {
+          "$ref": "#/$defs/Retry",
+          "default": {
+            "backoff_seconds": 30,
+            "max_attempts": 1
+          }
+        },
+        "task": {
+          "description": "A registered agent task with its version, e.g. knowledge.answer@1",
+          "maxLength": 80,
+          "title": "Task",
+          "type": "string"
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "title": "AgentContract",
+      "type": "object"
+    },
+    "Approval": {
+      "additionalProperties": false,
+      "properties": {
+        "approvers": {
+          "default": 1,
+          "description": "Distinct approvals needed",
+          "maximum": 5,
+          "minimum": 1,
+          "title": "Approvers",
+          "type": "integer"
+        },
+        "scope": {
+          "description": "An approval scope: requirement, plan, impact, test, release",
+          "maxLength": 40,
+          "title": "Scope",
+          "type": "string"
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "title": "Approval",
+      "type": "object"
+    },
+    "Migration": {
+      "additionalProperties": false,
+      "properties": {
+        "from_version": {
+          "description": "The version this one replaces",
+          "minimum": 1,
+          "title": "From Version",
+          "type": "integer"
+        },
+        "stages": {
+          "default": {},
+          "description": "Old stage -> new stage. A stage whose id exists in both may be left out",
+          "patternProperties": {
+            "^[a-z][a-z0-9_]{0,39}$": {
+              "pattern": "^[a-z][a-z0-9_]{0,39}$",
+              "type": "string"
+            }
+          },
+          "title": "Stages",
+          "type": "object"
+        }
+      },
+      "required": [
+        "from_version"
+      ],
+      "title": "Migration",
+      "type": "object"
+    },
+    "Retry": {
+      "additionalProperties": false,
+      "properties": {
+        "backoff_seconds": {
+          "default": 30,
+          "description": "Wait before each further attempt",
+          "maximum": 3600,
+          "minimum": 0,
+          "title": "Backoff Seconds",
+          "type": "integer"
+        },
+        "max_attempts": {
+          "default": 1,
+          "description": "Attempts in all, the first included",
+          "maximum": 10,
+          "minimum": 1,
+          "title": "Max Attempts",
+          "type": "integer"
+        }
+      },
+      "title": "Retry",
+      "type": "object"
+    },
+    "Stage": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentContract"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Required for agent stages, only for them"
+        },
+        "approval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Approval"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Required for approval stages, only for them"
+        },
+        "evidence": {
+          "default": [],
+          "description": "Evidence kinds required to complete or approve the stage",
+          "items": {
+            "maxLength": 40,
+            "type": "string"
+          },
+          "maxItems": 10,
+          "title": "Evidence",
+          "type": "array"
+        },
+        "id": {
+          "pattern": "^[a-z][a-z0-9_]{0,39}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "human",
+            "agent",
+            "approval"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 120,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "roles": {
+          "default": [],
+          "description": "Project roles that may act on the stage (project_admin always may)",
+          "items": {
+            "maxLength": 40,
+            "type": "string"
+          },
+          "maxItems": 10,
+          "title": "Roles",
+          "type": "array"
+        },
+        "timeout_seconds": {
+          "anyOf": [
+            {
+              "maximum": 7776000,
+              "minimum": 60,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Timeout Seconds"
+        },
+        "tools": {
+          "default": [],
+          "description": "Tools the stage may use, from the catalogue (enforced by INPROOM-44)",
+          "items": {
+            "maxLength": 60,
+            "type": "string"
+          },
+          "maxItems": 20,
+          "title": "Tools",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind"
+      ],
+      "title": "Stage",
+      "type": "object"
+    },
+    "Transition": {
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "pattern": "^[a-z][a-z0-9_]{0,39}$",
+          "title": "From",
+          "type": "string"
+        },
+        "outcome": {
+          "enum": [
+            "done",
+            "approved",
+            "rejected",
+            "timeout",
+            "failed"
+          ],
+          "title": "Outcome",
+          "type": "string"
+        },
+        "to": {
+          "pattern": "^[a-z][a-z0-9_]{0,39}$",
+          "title": "To",
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "outcome"
+      ],
+      "title": "Transition",
+      "type": "object"
+    }
+  },
+  "$id": "https://inproom.dev/schemas/process-definition/v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "description": {
+      "default": "",
+      "maxLength": 2000,
+      "title": "Description",
+      "type": "string"
+    },
+    "end": {
+      "items": {
+        "pattern": "^[a-z][a-z0-9_]{0,39}$",
+        "type": "string"
+      },
+      "maxItems": 10,
+      "minItems": 1,
+      "title": "End",
+      "type": "array"
+    },
+    "key": {
+      "pattern": "^[a-z][a-z0-9-]{1,39}$",
+      "title": "Key",
+      "type": "string"
+    },
+    "migrates_from": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Migration"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "name": {
+      "maxLength": 120,
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "schema": {
+      "const": "inproom.process/v1",
+      "title": "Schema",
+      "type": "string"
+    },
+    "stages": {
+      "items": {
+        "$ref": "#/$defs/Stage"
+      },
+      "maxItems": 100,
+      "minItems": 1,
+      "title": "Stages",
+      "type": "array"
+    },
+    "start": {
+      "pattern": "^[a-z][a-z0-9_]{0,39}$",
+      "title": "Start",
+      "type": "string"
+    },
+    "transitions": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Transition"
+      },
+      "maxItems": 500,
+      "title": "Transitions",
+      "type": "array"
+    },
+    "version": {
+      "maximum": 100000,
+      "minimum": 1,
+      "title": "Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema",
+    "key",
+    "version",
+    "name",
+    "start",
+    "end",
+    "stages"
+  ],
+  "title": "INPROOM process definition (inproom.process/v1)",
+  "type": "object"
+}

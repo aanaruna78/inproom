@@ -1,0 +1,80 @@
+# The built-in software delivery process (INPROOM-41). Read-only: copy it under your own key to change it.
+schema: inproom.process/v1
+key: sdlc
+version: 1
+name: Software delivery
+description: >-
+  From a requirement to a release: written and approved requirements, a reviewed plan, development with
+  pull requests, verification, and a release decision.
+start: requirements
+end: [released, cancelled]
+stages:
+  - id: requirements
+    name: Write the requirements
+    kind: human
+    roles: [product_owner]
+    evidence: [document]
+    tools: [knowledge.search, jira.read, confluence.read]
+  - id: requirements_review
+    name: Approve the requirements
+    kind: approval
+    approval: {scope: requirement, approvers: 1}
+    timeout_seconds: 1209600
+  - id: research
+    name: Gather the project's knowledge on the requirements
+    kind: agent
+    agent: {task: knowledge.answer@1, retry: {max_attempts: 2, backoff_seconds: 60}}
+    timeout_seconds: 600
+    tools: [knowledge.retrieve]
+  - id: plan
+    name: Plan the implementation
+    kind: human
+    roles: [tech_lead]
+    evidence: [document]
+    tools: [knowledge.search, git.read, jira.read]
+  - id: plan_review
+    name: Approve the plan
+    kind: approval
+    approval: {scope: plan, approvers: 1}
+    timeout_seconds: 1209600
+  - id: development
+    name: Develop
+    kind: human
+    roles: [developer, tech_lead]
+    evidence: [pull_request]
+    tools: [git.read, git.pr.comment, ci.read, jira.read]
+  - id: verification
+    name: Verify against the acceptance criteria
+    kind: human
+    roles: [reviewer, tech_lead, qa_lead]
+    evidence: [test_result]
+    tools: [ci.read, test.run, git.read]
+  - id: release_review
+    name: Decide the release
+    kind: approval
+    approval: {scope: release, approvers: 1}
+  - id: released
+    name: Released
+    kind: human
+    roles: [release_manager]
+  - id: cancelled
+    name: Cancelled
+    kind: human
+    roles: [product_owner]
+transitions:
+  - {from: requirements, to: requirements_review, outcome: done}
+  - {from: requirements_review, to: research, outcome: approved}
+  - {from: requirements_review, to: requirements, outcome: rejected}
+  - {from: requirements_review, to: cancelled, outcome: timeout}
+  - {from: research, to: plan, outcome: done}
+  - {from: research, to: plan, outcome: failed}
+  - {from: research, to: plan, outcome: timeout}
+  - {from: plan, to: plan_review, outcome: done}
+  - {from: plan_review, to: development, outcome: approved}
+  - {from: plan_review, to: plan, outcome: rejected}
+  - {from: plan_review, to: plan, outcome: timeout}
+  - {from: development, to: verification, outcome: done}
+  - {from: verification, to: release_review, outcome: done}
+  - {from: verification, to: development, outcome: rejected}
+  - {from: release_review, to: released, outcome: approved}
+  - {from: release_review, to: development, outcome: rejected}

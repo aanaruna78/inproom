@@ -1,0 +1,63 @@
+# The built-in software testing process (INPROOM-41). Read-only: copy it under your own key to change it.
+schema: inproom.process/v1
+key: stlc
+version: 1
+name: Software testing
+description: >-
+  From a release candidate to a QA sign-off: an approved test plan, designed test cases, execution with
+  defects and retests, and a sign-off decision.
+start: test_planning
+end: [signed_off, abandoned]
+stages:
+  - id: test_planning
+    name: Plan the testing
+    kind: human
+    roles: [qa_lead]
+    evidence: [test_plan]
+    tools: [knowledge.search, jira.read, confluence.read]
+  - id: test_plan_review
+    name: Approve the test plan
+    kind: approval
+    approval: {scope: test, approvers: 1}
+    timeout_seconds: 604800
+  - id: test_design
+    name: Design the test cases
+    kind: human
+    roles: [qa_lead, tester]
+    evidence: [document]
+    tools: [knowledge.search, jira.read]
+  - id: execution
+    name: Run the tests
+    kind: human
+    roles: [tester, qa_lead]
+    evidence: [test_result]
+    tools: [test.run, ci.read, jira.read]
+  - id: defect_fixing
+    name: Fix and retest defects
+    kind: human
+    roles: [developer, tester]
+    evidence: [defect]
+    tools: [jira.read, jira.write, git.read]
+  - id: sign_off
+    name: Sign off the release candidate
+    kind: approval
+    approval: {scope: test, approvers: 1}
+  - id: signed_off
+    name: Signed off
+    kind: human
+    roles: [qa_lead]
+  - id: abandoned
+    name: Abandoned
+    kind: human
+    roles: [qa_lead]
+transitions:
+  - {from: test_planning, to: test_plan_review, outcome: done}
+  - {from: test_plan_review, to: test_design, outcome: approved}
+  - {from: test_plan_review, to: test_planning, outcome: rejected}
+  - {from: test_plan_review, to: abandoned, outcome: timeout}
+  - {from: test_design, to: execution, outcome: done}
+  - {from: execution, to: sign_off, outcome: done}
+  - {from: execution, to: defect_fixing, outcome: rejected}
+  - {from: defect_fixing, to: execution, outcome: done}
+  - {from: sign_off, to: signed_off, outcome: approved}
+  - {from: sign_off, to: defect_fixing, outcome: rejected}
