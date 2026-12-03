@@ -118,7 +118,7 @@ A **golden set** per task (`apps/api/evals/<task>/golden.json`) gives questions,
 - **The gate:**
   - a route may only name a model with a passing report;
   - CI's "Evaluation gate" step fails when a task's prompt is neither the baseline in `apps/api/evals/prompts.lock.json` nor covered by a passing report.
-- **The baseline was not evaluated.** No real model was available when the gate was introduced, so today's `knowledge.answer@1` prompt has no report, and no route can be used until someone runs `make eval-models`.
+- **The baseline was initially unevaluated.** The current `knowledge.answer@1` prompt now has a passing local-model report for `qwen3-4b-q4_k_m-think256` (8/8 cases, all safety cases passed). Other models still need their own passing report before a route may name them. Runtime settings and reproduction details: [local evaluation](../qa/MODEL-EVALUATION-2026-12-02.txt).
 
 ## Time, fallback and retries
 
