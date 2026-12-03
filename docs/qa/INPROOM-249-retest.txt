@@ -1,0 +1,95 @@
+INPROOM-249 and INPROOM-269..272 independent QA retest
+Date: 3 December 2026 (Asia/Kolkata)
+Revision: main 01f37e95c0116f127d50c7518b8d668c810bd879
+Verdict: PASS. All four reported defects fixed; story acceptance retest passes.
+Story: https://aanaruna78.atlassian.net/browse/INPROOM-249
+
+Scope and setup
+---------------
+Read the five current Jira descriptions and the story QA hand-off. Pulled
+main from 9bba6b9 to 01f37e9. Ran make migrate and recreated/migrated the
+isolated inproom_test database (through migration 0037). Restarted the API
+and worker at this revision. Live /healthz and /readyz both returned 200;
+readiness reports database and pgvector OK. Worker is scoped to the local
+Alice tenant, avoiding unrelated historical fake-provider jobs.
+
+Tests run against PostgreSQL/application-role RLS and recording fake HTTP
+embedding/chat providers. Deployment model/routes are blanked for the test
+commands so the existing local Qwen configuration cannot override fixtures.
+No paid or real-provider calls. No application implementation changes.
+The previous failing report docs/qa/INPROOM-249.txt remains historical.
+
+Retest by issue
+---------------
+INPROOM-269: PASS.
+  Original revoke and remove-grant probes now see exactly one request (the
+  batch rejected with HTTP 400) and zero vectors. No single-input retries
+  are sent after withdrawal. The rotation probe sees only the new secret
+  on retries and vector provenance at key version 2.
+INPROOM-270: PASS.
+  Rejected and unreadable keys now expose paused=key, a nonempty reason,
+  and pending=0. The model list exposes reason=key. Shipped tests also
+  verify rotation clears the stopped state, indexing resumes, and a
+  temporary secret-store outage is retried.
+INPROOM-271: PASS against the explicitly chosen configuration refusal.
+  Updated the old probe's expected success to 503 MODEL_NOT_CONFIGURED
+  naming INPROOM_EMBEDDING_MODEL for grants, model listing and tasks.
+  No embedding request is sent. Added a positive control: the same chat/
+  embedding name at the same provider still permits the embedding grant
+  and search uses only the customer key.
+INPROOM-272: PASS.
+  Answers retain degraded=[semantic] and degraded_reason=key. Added two
+  controls verifying policy and unavailable reasons survive too.
+INPROOM-249: PASS. No remaining blockers found in this retest.
+  Coverage includes customer/deployment/on-site key decisions, exact
+  provider-origin validation, query and chunk embedding, grants/resume,
+  no deployment-key fallback, shared vectors/provenance, rotation and
+  revocation retaining vectors, upgrade SQL, RLS and secret leak scans.
+
+Executed evidence
+-----------------
+Independent probes: 14 passed (13.15s).
+  apps/api/tests/test_qa_inproom249.py
+  build/qa-inproom249-retest/independent.txt
+Targeted shipped regression: 205 passed (110.97s).
+  build/qa-inproom249-retest/regression.txt
+  test_embedding_keys_integration.py, test_embed_job_keys_integration.py,
+  security/test_embedding_key_security.py, test_embed_integration.py,
+  test_knowledge_index_integration.py, test_knowledge_retrieve_integration.py,
+  test_embed_policy_integration.py, test_model_broker_integration.py,
+  test_model_keys_integration.py, test_embeddings_unit.py,
+  test_rls_integration.py, test_model_api_integration.py.
+Affected-route full role matrix and isolation: 563 passed, 2403 deselected (459.25s).
+Total executed: 782 passed; zero failures.
+  build/qa-inproom249-retest/security.txt
+OpenAPI and RBAC contract drift: PASS (make contracts-check rbac-matrix-check).
+Prompt evaluation gate: PASS (python -m scripts.eval_gate).
+QA probe Ruff lint and format: PASS.
+  build/qa-inproom249-retest/contracts.txt, eval-gate.txt
+
+Test command pattern (Make loads the normal local test database settings):
+  make -s --eval='qa249-independent: ; @cd apps/api && uv run pytest -q tests/test_qa_inproom249.py --tb=short' qa249-independent INPROOM_MODELS= INPROOM_MODEL_ROUTES=
+  make -s --eval='qa249-security: ; @cd apps/api && INPROOM_FULL_MATRIX=1 uv run pytest -q tests/security/test_rbac_matrix.py tests/security/test_tenant_isolation.py -k "model-keys or models or knowledge or every_route"' qa249-security INPROOM_MODELS= INPROOM_MODEL_ROUTES=
+The regression uses the same Make/blank-model pattern and the twelve
+files named above. Run make test-db before these suites; do not run their
+shared database suites concurrently.
+
+CI cross-check and limits
+-------------------------
+Push CI at 01f37e9 is green:
+https://github.com/aanaruna78/inproom/actions/runs/47050149444
+Independently checked the jobs: API lint/migrate/tests/contract success;
+web generated API types/typecheck/build success; workflow check success.
+Browser job was skipped. The full API daily-test step was skipped on this
+push. The previous successful scheduled run at 9bba6b9 is historical and
+is not presented as a full-suite run of these fixes.
+CI job metadata: build/qa-inproom249-retest/ci-jobs.json.
+
+These API-level fixes were tested with fakes; real provider behavior and
+browser walkthroughs were not exercised in this retest. Embedding token
+budgeting is explicitly outside this story. Routine upstream warnings:
+Starlette AnyIO alias deprecation, Alembic pgvector reflection and computed
+TSV default notices; no test failures.
+
+Jira: all five issues were In Review when retest began. No transitions
+were made by this retest.

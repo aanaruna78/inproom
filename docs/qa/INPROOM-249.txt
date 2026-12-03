@@ -1,0 +1,161 @@
+INPROOM-249 independent QA — 3 December 2026 (Asia/Kolkata)
+Revision: main 9bba6b90f2a74d4d7842266c4fa6190fdd74ae30
+Verdict: FAIL / hold sign-off. Four findings; seven failing probe cases.
+Story: https://aanaruna78.atlassian.net/browse/INPROOM-249
+
+Setup and completed checks
+--------------------------
+Read the story's acceptance criteria and QA hand-off comment 10347.
+Pulled main, preserving the previous local-model evaluation artifacts and
+runbook edit. Applied migration 0037_embedding_keys to the local API DB.
+Recreated/migrated only the dedicated inproom_test database. Restarted the
+API and worker. The independent tests use real PostgreSQL/application-role
+RLS, real HTTP recording fake embedding/chat providers, and test principals.
+Remote-embedder configuration is isolated to the tests; the live deployment
+keeps its existing built-in embedder/local chat model configuration.
+No paid or real-provider requests and no application implementation changes.
+
+build/qa-inproom249/regression.txt:
+  199 passed, 3 warnings in 106.44s.
+  Includes shipped embedding-key rule/query/indexing tests, embedding-key
+  security suite, embedding/policy/index/retrieval regressions, model keys
+  and broker, model API, embedding unit tests and RLS/schema checks.
+build/qa-inproom249/independent.txt:
+  7 failed, 4 passed, 1 warning in 9.67s.
+  Reproduction file: apps/api/tests/test_qa_inproom249.py.
+build/qa-inproom249/contracts.txt:
+  OpenAPI/RBAC drift checks and the current evaluation gate pass.
+The new QA probes pass Ruff lint and formatting checks.
+
+Findings
+--------
+1. P1 — Input-isolation retries send text on a revoked, ungranted or old key.
+   AC 4 and broker's per-call key rule.
+   Location: apps/api/app/content/embed.py:210-219.
+
+   The job opens _keyed once for the batch. If the provider rejects that
+   batch, the per-input retry loop reuses the same keyed embedder and key
+   tuple. It checks policy again but never checks the grant/key again.
+
+   Reproduce: grant an embedding key and leave the project's chat grant in
+   place. Index three documents. While the first batch request is handled,
+   revoke the key (or remove its embedding grant), then return HTTP 400 so
+   the normal rejected-input isolation path runs.
+   Expected: no subsequent provider request on the withdrawn key.
+   Actual: 4 requests total, including 3 NEW requests after the change, and
+   3 vectors stored. This is not an already-sent batch finishing.
+
+   The rotation variant changes the key to version 2 before that 400 reply.
+   All 3 single-input retries still use version 1's secret; stored vector
+   provenance is version 1 while the key's current version is 2. Rotation's
+   queued follow-up cannot correct this: the vectors already exist.
+
+   Probes:
+     test_revocation_after_a_rejected_batch_stops_single_input_retries
+       [revoke] and [remove grant]
+     test_rotation_after_a_rejected_batch_uses_the_new_key_for_single_input_retries
+   Suggested fix: re-enter the key decision/unwrap/recheck for every actual
+   provider request, including each single-input retry; persist the key/version
+   of that request. Keep completed-batch progress intact; an already-sent
+   request cannot be recalled.
+
+2. P2 — Index status hides key failures that have stopped indexing.
+   Scope 3/6: pause on rejected/unreadable keys; expose why a project paused.
+   Locations: app/modules/embedding_keys.py:55-60 and
+   app/modules/knowledge.py:839-855 (under apps/api/).
+
+   Reproduce a provider 401 on the customer key. The worker result says
+   stopped=key and last_rejected_at is set, but GET knowledge/index returns:
+     embedding_key=customer, paused=null, paused_reason=null,
+     pending=3, embedded=0.
+   Simulate an unreadable sealed key: no provider request is sent and the
+   worker also stops, yet the index again reports no pause/reason (pending=1).
+   choose() only considers ACTIVE/revoked/origin state; index status never
+   accounts for the failure that stopped the job.
+
+   Probes:
+     test_rejected_customer_key_is_visible_as_a_paused_index
+     test_unreadable_customer_key_is_visible_as_a_paused_index
+   Expected: a truthful paused state/reason for the stopped indexing work,
+   cleared when the key/grant is repaired. A transient KMS outage must retain
+   its separate retry/backoff semantics.
+
+3. P2 — Chat-name collision prevents a valid embedding-key grant.
+   AC 2: grant by configured embedding model and matching provider origin.
+   Location: apps/api/app/modules/model_keys.py:550-556.
+
+   Configure a chat entry named m0 at provider A and INPROOM_EMBEDDING_MODEL=m0
+   at provider B. Both configurations are otherwise accepted. Store a key
+   for provider B, then grant it for m0. The endpoint rejects it with HTTP
+   422 MODEL_KEY_ORIGIN_MISMATCH even though it matches the embedder's origin.
+   _check_models uses setdefault, so the chat entry silently wins the name.
+   This is an operator-configuration edge case; it does not demonstrate a
+   wrong-origin text leak, because embedding_keys.decide still filters use.
+
+   Probe:
+     test_a_chat_name_collision_does_not_reject_the_configured_embedding_models_own_key
+   Resolve the shared namespace or reject ambiguous configuration explicitly,
+   rather than accepting an embedding configuration whose own key cannot be
+   granted. Operators can avoid the collision as a workaround.
+
+4. P2 — Answers omit the promised key-degradation reason.
+   Scope 4 and QA hand-off scenario 1.
+   Locations: apps/api/app/modules/models.py:136 and the _answer body.
+
+   A project has only its chat-model grant, with a cloud embedder. The task
+   correctly sends no query to that embedder and answers from keywords.
+   HTTP 200 includes degraded=[semantic], but no degraded_reason field at all.
+   Retrieval supplies degraded_reason=key; TaskResult drops that information,
+   so API clients cannot distinguish the new key condition from policy or
+   provider degradation in answers.
+
+   Probe: test_answer_exposes_the_missing_embedding_key_degradation_reason.
+   Propagate the retrieval reason through the task response and contract.
+
+Positive independent checks
+---------------------------
+An explicit on-site embedding grant that is revoked never falls back to the
+deployment's on-site credentials. Rotation and revocation preserve existing
+vectors and their original provenance; a no-change requeue sends no text.
+The literal upgrade query in vector-index.md lists the chat-only-granted
+project and stops listing it after the correct embedding grant is added.
+
+The shipped tests additionally pass for customer-only query/index headers,
+normal batch revocation, grant/rotation-triggered resume, shared vectors,
+projects without grants, keyword fallback, mismatched origins without a
+name collision, member restrictions, secret-echo leak scans, tenant RLS,
+and KMS-outage backoff.
+
+Scheduled CI and Jira closeout status
+-----------------------------------
+Independently verified the actual scheduled run, not just the push CI run:
+https://github.com/aanaruna78/inproom/actions/runs/47021147628
+Event schedule; SHA 9bba6b90f2a74d4d7842266c4fa6190fdd74ae30;
+started 02:37:04 UTC / 08:07:04 IST on 3 December; completed success.
+All four jobs succeeded. The full API step ran: 4499 passed, 4 skipped.
+Browser specs: 34 passed. Separate QA browser probes: 2 passed. Lint,
+migration, typecheck/build, evaluation gate and contract/role drift passed.
+Metadata/step summary: build/qa-inproom249/scheduled-run.json.
+
+INPROOM-246's remaining scheduled-run condition is satisfied; QA added
+closeout comment 10348 and moved it to Done under the user's prior approval.
+INPROOM-40 and INPROOM-259 through 265 were independently confirmed already
+Done. No duplicate closeout comments/transitions were needed for those.
+INPROOM-249 remains In Review; the green scheduled run does not cover the
+new failing probes above and does not constitute QA acceptance.
+
+Reproduce
+---------
+From repository root (make loads the local .env):
+  make -s \
+    --eval='qa249-independent: ; @cd apps/api && uv run pytest -q tests/test_qa_inproom249.py --tb=short' \
+    qa249-independent INPROOM_MODELS= INPROOM_MODEL_ROUTES=
+
+Those two overrides isolate the existing evaluated local chat route from
+the test fakes; the tests configure their own models and cloud embedder.
+All key values in the tests/logs are published test canaries. The unreadable
+key case injects the normal KMS-integrity failure, without changing job or
+status logic. Revocation/removal/rotation happen through the real key APIs
+inside the recording provider callback. No additional mutation round was run.
+No commits or pushes were made for this QA task. Existing local evaluation
+artifacts and the prior runbook edit were preserved.
