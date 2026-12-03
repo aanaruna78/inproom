@@ -134,6 +134,8 @@ class TaskResult(BaseModel):
     evidence: Evidence  # the retrieval's verdict: when insufficient, no model was called
     given: list[Citation]  # everything the model was given
     degraded: list[str]
+    # why semantic retrieval was skipped (INPROOM-272): policy, key (no usable embedding key), unavailable
+    degraded_reason: Literal["policy", "key", "unavailable"] | None = None
     redactions: dict[str, int]  # secrets removed before sending, by type
     finish_reason: str | None
     model: ModelUsed | None
@@ -581,6 +583,7 @@ def _answer(
         "evidence": found.evidence,
         "given": given,
         "degraded": found.degraded if local else ["semantic"],
+        "degraded_reason": found.degraded_reason if local else "policy",
         "redactions": {},
         "finish_reason": None,
         "model": None,
@@ -685,7 +688,7 @@ def _denied(
     return _api_error(exc, call_id, versions)
 
 
-def _embedder_info(policy: Effective, grants: dict[str, dict[str, Any]]) -> EmbedderInfo:
+def _embedder_info(policy: Effective, grants: dict[str, dict[str, Any]], stopped: bool) -> EmbedderInfo:
     from app.content.embeddings import embedder_refusal
     from app.modules.embedding_keys import decide
 
@@ -699,7 +702,7 @@ def _embedder_info(policy: Effective, grants: dict[str, dict[str, Any]]) -> Embe
         region=None if builtin else s.embedding_region,
         allowed=why is None,
         key=choice.use,
-        reason=why or ("key" if choice.use == "unavailable" else None),
+        reason=why or ("key" if choice.use == "unavailable" or stopped else None),
     )
 
 
@@ -717,14 +720,17 @@ def _state(m: Any, states: dict[str, tuple[int, bool]]) -> Literal["ready", "bus
     responses={404: PROBLEM, 503: PROBLEM},
 )
 def list_models(request: Request, principal: CurrentPrincipal, project_id: uuid.UUID) -> ModelList:
+    from app.content.embed import stopped_on_key  # the job module needs the worker: imported on use
+
     with tenant_session(principal.tenant_id) as conn:
         access = authorize(conn, principal, request, "project.read", project_id)
         policy = effective(conn, principal.tenant_id, access.project)
         chosen = current_settings(conn, principal.tenant_id, access.project).settings.model_policy
         grants = load_grants(conn, project_id)
+        stopped = stopped_on_key(conn, project_id) is not None
     try:
         models = get_models()
-        embedder = _embedder_info(policy, grants)
+        embedder = _embedder_info(policy, grants, stopped)
         routes = {t.name: route(t.name, models) for t in tasks.TASKS.values()}
     except ModelError as exc:
         raise _api_error(exc) from None

@@ -799,6 +799,7 @@ def _visible_chunks(conn: Connection, project_id: uuid.UUID):
 )
 def index_status(request: Request, principal: CurrentPrincipal, project_id: uuid.UUID) -> IndexStatus:
     from app.config import get_settings
+    from app.content.embed import stopped_on_key
     from app.content.embeddings import get_embedder
     from app.db_schema import chunk_embedding_failures as f
     from app.db_schema import chunk_embeddings as e
@@ -810,6 +811,7 @@ def index_status(request: Request, principal: CurrentPrincipal, project_id: uuid
         access = authorize(conn, principal, request, "project.read", project_id)
         may_embed = _may_embed(conn, principal, access.project)
         key = choose(conn, project_id)
+        stopped = stopped_on_key(conn, project_id)  # rejected or unreadable: the job stopped (INPROOM-270)
         shas = _visible_chunks(conn, project_id)
         total = conn.execute(select(func.count()).select_from(shas)).scalar_one()
         by_model = {
@@ -837,7 +839,7 @@ def index_status(request: Request, principal: CurrentPrincipal, project_id: uuid
             )
         }
     embedded = by_model.get(embedder.model, 0)
-    paused = "policy" if not may_embed else "key" if key.use == "unavailable" else None
+    paused = "policy" if not may_embed else "key" if key.use == "unavailable" or stopped else None
     reason = {"policy": "The project's model policy or regions do not allow the configured embedder"}
     return IndexStatus(
         project_id=project_id,
@@ -852,7 +854,7 @@ def index_status(request: Request, principal: CurrentPrincipal, project_id: uuid
         allowed=may_embed,
         embedding_key=key.use,
         paused=paused,
-        paused_reason=reason.get(paused or "", key.reason) if paused else None,
+        paused_reason=reason.get(paused or "", key.reason or stopped) if paused else None,
         derivatives=derived,
         models=[ModelVectors(model=m, vectors=n) for m, n in sorted(by_model.items())],
     )

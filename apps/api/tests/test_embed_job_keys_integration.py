@@ -199,3 +199,57 @@ def test_an_on_site_embedder_indexes_a_project_with_keys(k, emb, monkeypatch):
     api.drain(k)
     assert {key for key, _ in emb.sent()} == {FakeEmbeddings.KEY} and vectors(k) == 1
     assert (embedder(k)["location"], embedder(k)["key"]) == ("local", "deployment")
+
+
+# ---------------------------------------------------------------- QA findings (INPROOM-269, 270)
+
+
+def test_single_input_retries_decide_the_key_again(k, emb):
+    """INPROOM-269: the provider rejects a batch; while it answers, the key is rotated, then revoked."""
+    kid = own_embedding_key(k, emb)
+    emb.models = {}
+    emb.script[:] = [{"status": 400, "text": lambda body: rotate(k, kid, key=NEW) or ""}, {}]
+    documents(k)
+    api.drain(k)
+    keys = [key for key, _ in emb.sent()]
+    assert keys == [KEY, NEW, NEW, NEW]  # the retries use the key of their own moment
+    assert made_with(k) == [f"{kid}/2"] and vectors(k) == 3
+
+    emb.requests.clear()
+    emb.script[:] = [{"status": 400, "text": lambda body: revoke(k, kid) or ""}, {}]
+    for i in range(3):
+        api.upload(k, f"late{i}.md", f"# Late {i}\n\nA different egret, number {i}.".encode())
+    api.drain(k)
+    assert len(emb.sent()) == 1 and vectors(k) == 3  # nothing after the revocation
+    assert last_embed(k)["stopped"] == "key"
+
+
+@pytest.mark.parametrize("failure", ["rejected", "unreadable"])
+def test_a_key_that_stopped_indexing_shows_as_paused_until_it_is_replaced(k, emb, monkeypatch, failure):
+    """INPROOM-270: the status and the model list say why indexing stopped; a rotation clears it."""
+    from app.models.contract import ModelSecretUnreadable
+
+    kid, real = own_embedding_key(k, emb), Broker._open
+    if failure == "rejected":
+        emb.script[:] = [{"status": 401}]
+    else:
+
+        def unreadable(self, row):
+            raise ModelSecretUnreadable("The project's model key cannot be decrypted. Store it again")
+
+        monkeypatch.setattr(Broker, "_open", unreadable)
+    documents(k, 2)
+    api.drain(k)
+    s = status(k)
+    assert (s["embedding_key"], s["paused"], s["pending"], s["embedded"]) == ("customer", "key", 0, 0)
+    assert ("rejected" if failure == "rejected" else "decrypted") in s["paused_reason"]
+    assert (embedder(k)["key"], embedder(k)["reason"]) == ("customer", "key")
+
+    monkeypatch.setattr(Broker, "_open", real)
+    emb.script[:] = [{}]
+    emb.models = {}
+    rotate(k, kid, key=NEW)
+    s = status(k)
+    assert (s["paused"], s["pending"]) == (None, 2)  # queued again: no longer paused
+    api.drain(k)
+    assert (status(k)["paused"], status(k)["embedded"], embedder(k)["reason"]) == (None, 2, None)

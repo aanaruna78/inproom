@@ -548,10 +548,8 @@ def _check_models(key: dict[str, Any], wanted: list[str]) -> None:
     s = get_settings()
     try:
         configured = {c.name: (c.adapter, origin_of(base)) for c, base in registry.parse(s.models)}
-    except ModelNotConfigured:
-        raise ApiError(
-            503, "MODEL_NOT_CONFIGURED", "Models not configured", "The deployment's model list is not valid"
-        ) from None
+    except ModelNotConfigured as exc:  # names the field or the clash, never a value (INPROOM-271)
+        raise ApiError(503, "MODEL_NOT_CONFIGURED", "Models not configured", exc.detail) from None
     if s.embedding_provider == "openai-compatible" and s.embedding_base_url:  # the embedder (INPROOM-266)
         configured.setdefault(s.embedding_model, ("openai-compatible", origin_of(s.embedding_base_url)))
     if unknown := [m for m in wanted if m not in configured]:

@@ -10,7 +10,8 @@ The project's model policy is read before every call to the embedder: a `local_o
 a cloud one, also when the policy changes during a run (INPROOM-238).
 So is its key (INPROOM-267): a project with its own model keys is embedded on the key granted for the
 embedding model, or on-site, never on the deployment's key (app.modules.embedding_keys). Without a usable key
-the run stops and nothing is sent; a grant change or a rotation queues it again. Each vector records its key.
+the run stops and nothing is sent; a grant change or a rotation queues it again. The key is decided for every
+request, a single-input retry too, and each vector records the key of its own request (INPROOM-269).
 Rate limits and outages propagate to the worker (retry with backoff; nothing recorded against the chunks). A
 rejected batch is retried one input at a time to isolate the offending chunk, which is recorded in
 chunk_embedding_failures with the provider's reason; the rest are embedded.
@@ -41,6 +42,7 @@ from app.db_schema import (
     knowledge_chunks,
     projects,
     source_objects,
+    sync_jobs,
 )
 from app.sync import queue
 from app.sync.worker import JobContext, SkipJob, handler
@@ -171,6 +173,21 @@ class _KeyStop(Exception):  # noqa: N818 - a control-flow signal: no usable key 
     pass
 
 
+def stopped_on_key(conn: Connection, project_id: uuid.UUID) -> str | None:
+    """Why the project's latest embed run stopped on its key (rejected by the provider, unreadable), or None.
+    A newer run queued by a grant change or a rotation clears it (INPROOM-270)."""
+    j = sync_jobs.c
+    row = conn.execute(
+        select(j.status, j.result)
+        .where(j.source_kind == "embed", j.source_id == project_id)
+        .order_by(j.created_at.desc(), j.id.desc())
+        .limit(1)
+    ).first()
+    if row is None or row.status != "SUCCEEDED" or (row.result or {}).get("stopped") != "key":
+        return None
+    return row.result.get("reason") or "The project's key for the embedding model could not be used"
+
+
 def key_paused(tenant: uuid.UUID, project_id: uuid.UUID) -> str | None:
     """Why the project's own key does not let it reach the embedder now, or None (INPROOM-267)."""
     from app.modules.embedding_keys import choose  # noqa: PLC0415 (import cycle)
@@ -202,24 +219,29 @@ def run(tenant: uuid.UUID, project_id: uuid.UUID, embedder: Embedder) -> dict[st
     counts: dict[str, Any] = {"model": embedder.model, "embedded": 0, "failed": 0}
     if items:
         ensure_index(embedder.model, embedder.dimensions)
+
+    def send(texts: list[str]) -> tuple[list[list[float]], tuple[uuid.UUID, int] | None]:
+        """One request to the provider, on the policy and key decided for that request (INPROOM-269): a
+        single-input retry after a rejected batch decides again, so it never uses a withdrawn or old key."""
+        _check_policy(tenant, project_id)
+        with _keyed(tenant, project_id, embedder) as (keyed, key):
+            return keyed.embed(texts, "document"), key
+
     try:
         for start in range(0, len(items), embedder.batch_size):
             batch = items[start : start + embedder.batch_size]
             texts = [embedded_text(i["context"], i["text"]) for i in batch]
-            _check_policy(tenant, project_id)
-            with _keyed(tenant, project_id, embedder) as (keyed, key):  # decided again for every batch
-                try:
-                    vectors = keyed.embed(texts, "document")
-                    counts["embedded"] += _store(tenant, embedder, batch, vectors, key)
-                except EmbeddingRejected:
-                    for item, single in zip(batch, texts, strict=True):  # isolate the input it rejects
-                        _check_policy(tenant, project_id)
-                        try:
-                            vectors = keyed.embed([single], "document")
-                            counts["embedded"] += _store(tenant, embedder, [item], vectors, key)
-                        except EmbeddingRejected as exc:
-                            _reject(tenant, project_id, embedder.model, item, exc)
-                            counts["failed"] += 1
+            try:
+                vectors, key = send(texts)
+                counts["embedded"] += _store(tenant, embedder, batch, vectors, key)
+            except EmbeddingRejected:
+                for item, single in zip(batch, texts, strict=True):  # isolate the input it rejects
+                    try:
+                        vectors, key = send([single])
+                        counts["embedded"] += _store(tenant, embedder, [item], vectors, key)
+                    except EmbeddingRejected as exc:
+                        _reject(tenant, project_id, embedder.model, item, exc)
+                        counts["failed"] += 1
     except _PolicyStop:
         counts["stopped"], more = "policy", False
     except _KeyStop as exc:

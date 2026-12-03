@@ -13,7 +13,8 @@ import json
 import os
 from collections.abc import Sequence
 from functools import lru_cache
-from typing import Literal
+from typing import Any, Literal
+from urllib.parse import urlsplit
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
@@ -78,7 +79,28 @@ def parse(raw: str) -> list[tuple[ModelConfig, str]]:
                 f"Model {c.name}: base_url is not allowed for a {c.location} model"
             ) from None
         out.append((c, base))
+    _check_embedding_name(out, settings)
     return out
+
+
+def _origin(url: str) -> str:
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc}"
+
+
+def _check_embedding_name(models: list[tuple[ModelConfig, str]], settings: Any) -> None:
+    """Key grants name models, and the embedder by INPROOM_EMBEDDING_MODEL (INPROOM-249). A model of the same
+    name at another provider address would make one grant name mean two providers, so the configuration is
+    refused (INPROOM-271). The same name at the same address is one provider, and one key covers both."""
+    if settings.embedding_provider != "openai-compatible" or not settings.embedding_base_url:
+        return
+    embedder = ("openai-compatible", _origin(settings.embedding_base_url))
+    for c, base in models:
+        if c.name == settings.embedding_model and (c.adapter, _origin(base)) != embedder:
+            raise ModelNotConfigured(
+                f"Model {c.name} has the name of INPROOM_EMBEDDING_MODEL but another provider address or "
+                "adapter: a key grant could not tell them apart. Rename one of them"
+            )
 
 
 def build(raw: str, env: dict[str, str], transport: httpx.BaseTransport | None = None) -> list[Adapter]:

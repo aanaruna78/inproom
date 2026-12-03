@@ -241,3 +241,36 @@ def test_an_on_site_embedder_serves_a_project_with_keys(e, emb, monkeypatch):
     body = post(e, "retrieve", query=QUERY).json()
     assert body["degraded"] == []
     assert emb.sent() == [(FakeEmbeddings.KEY, [QUERY])]
+
+
+# ---------------------------------------------------------------- QA findings (INPROOM-271, 272)
+
+
+def test_a_model_named_like_the_embedder_at_another_address_is_refused(e, emb, monkeypatch):
+    """INPROOM-271: one grant name cannot mean two providers. The same name at the same address is allowed."""
+    settings(monkeypatch, embedding_model="m0")  # m0 is the chat model, at another address
+    r = e.client.get(f"/v1/projects/{e.pid}/models", headers=e.h())
+    assert (r.status_code, r.json()["code"]) == (503, "MODEL_NOT_CONFIGURED")
+    assert "INPROOM_EMBEDDING_MODEL" in r.json()["detail"]
+    kid = store(e, emb)
+    r = e.client.put(f"/v1/model-keys/{kid}/grants/{e.pid}", json={"models": ["m0"]}, headers=e.h())
+    assert (r.status_code, r.json()["code"]) == (503, "MODEL_NOT_CONFIGURED")
+    assert "INPROOM_EMBEDDING_MODEL" in r.json()["detail"]
+
+    api.configure(monkeypatch, emb)  # now m0 is served by the embedder's own address
+    settings(monkeypatch, model_allowed_hosts=f"{emb.origin},{emb.chat.origin}")
+    assert e.client.get(f"/v1/projects/{e.pid}/models", headers=e.h()).status_code == 200
+    r = e.client.put(f"/v1/model-keys/{kid}/grants/{e.pid}", json={"models": ["m0"]}, headers=e.h())
+    assert r.status_code == 200, r.text
+
+
+@pytest.mark.parametrize(("grants", "reason"), [("chat", "key"), ("embedding", None)])
+def test_an_answer_says_why_semantic_retrieval_was_skipped(e, emb, grants, reason):
+    """INPROOM-272: the task response carries degraded_reason, as retrieval does."""
+    keyed(e, emb)
+    if grants == "embedding":
+        own_embedding_key(e, emb)
+    emb.chat.script[:] = [api.answer(1)]
+    body = api.ask(e).json()
+    assert body["status"] == "answered", body
+    assert (body["degraded"], body["degraded_reason"]) == ((["semantic"], "key") if reason else ([], None))

@@ -5113,6 +5113,8 @@ export interface components {
             citations: components["schemas"]["CitedItem"][];
             /** Degraded */
             degraded: string[];
+            /** Degraded Reason */
+            degraded_reason?: ("policy" | "key" | "unavailable") | null;
             evidence: components["schemas"]["Evidence"];
             /** Finish Reason */
             finish_reason: string | null;

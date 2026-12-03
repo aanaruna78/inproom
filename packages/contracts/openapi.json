@@ -8980,6 +8980,22 @@
             "title": "Degraded",
             "type": "array"
           },
+          "degraded_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "policy",
+                  "key",
+                  "unavailable"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Degraded Reason"
+          },
           "evidence": {
             "$ref": "#/components/schemas/Evidence"
           },
