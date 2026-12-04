@@ -2,7 +2,7 @@
 
 | ID | Decision | Status | Rationale / validation |
 |---|---|---|---|
-| ADR-001 | Generic versioned process runtime; SDLC/STLC as process packages | Proposed | Avoid domain hard-coding |
+| ADR-001 | Generic versioned process runtime; SDLC/STLC as process packages | **Accepted** 2026-12-04 ([record](#adr-001)) | Avoid domain hard-coding |
 | ADR-002 | Documents and system records canonical; vector/graph/Markdown are projections | **Accepted** 2026-12-01 ([record](#adr-002)) | Provenance, rebuildability, deletion compliance |
 | ADR-003 | Hybrid search with project/source ACL enforcement | **Accepted** 2026-12-02 ([record](#adr-003)) | Accuracy and least privilege |
 | ADR-004 | Durable workflow (Temporal suggested) | Evaluate | Resume workflows, approvals, retries |
@@ -16,6 +16,19 @@
 | ADR-012 | Immutable approval/audit events, exact proposal-version binding | Proposed | Reproducibility |
 
 ## Approval records
+
+### ADR-001
+A generic versioned process runtime; SDLC and STLC are process packages.
+
+- **Accepted:** 4 December 2026, after QA passed INPROOM-41. **Approved by:** Arunachalam.
+- **Built in:** E06-S01, INPROOM-41 (INPROOM-273 to 276; QA fixes INPROOM-277 and 278). See [process definitions](../operations/process-definitions.md).
+- **Consequences:**
+  - SDLC and STLC are the built-in definitions `sdlc@1` and `stlc@1`, YAML files validated like any other. The engine (`advance`, `migrate`) never branches on a process key.
+  - Tenant admins publish their own definitions as immutable versions. A published version is never changed, only superseded.
+  - Projects pin a version of each process. A pin moves only forward, along a declared `migrates_from` stage mapping.
+  - Definitions are validated by a JSON Schema plus meaning checks: names, outcomes, reachability and limits.
+  - Running definitions durably, with instances, timers and moving running work to a new version, is left to INPROOM-42 (ADR-004). Enforcing tool allowlists is left to INPROOM-44.
+- **Alternatives:** none is recorded as evaluated in this repository.
 
 ### ADR-002
 Documents and system records are canonical; vector, graph and Markdown are projections.
