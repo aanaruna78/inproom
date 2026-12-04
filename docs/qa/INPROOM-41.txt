@@ -1,0 +1,147 @@
+INPROOM-41 independent QA — 3 December 2026 (Asia/Kolkata)
+Revision: main e34c8f11ae8055eefe4dd408d679503a29a223df
+Verdict: FAIL / hold QA sign-off. Two parser findings, six failing probe cases.
+Story: https://aanaruna78.atlassian.net/browse/INPROOM-41
+Hand-off: comment 10364. Sub-tasks INPROOM-273..276 are all Done with evidence.
+
+Setup and verification of the delivery claims
+--------------------------------------------
+Pulled main from 76dfe23 to e34c8f1 on a clean working tree. Ran make migrate:
+local API upgraded through 0038_process_definitions. Recreated/migrated only
+the dedicated inproom_test database. Restarted the API; /healthz and /readyz
+both return 200, with database and pgvector ready. No configuration change.
+
+Read the story, the complete hand-off, all four evidence comments and
+runbook docs/operations/process-definitions.md. Independently checked all
+four cited CI runs: API checks and web typecheck/build succeed; browser
+jobs skipped. These are push checks, not full-suite/nightly evidence:
+ T1 dcd24ff: https://github.com/aanaruna78/inproom/actions/runs/47103401601
+ T2 9b96340: https://github.com/aanaruna78/inproom/actions/runs/47105166328
+ T3 f1981bf: https://github.com/aanaruna78/inproom/actions/runs/47116689110
+ T4 e34c8f1: https://github.com/aanaruna78/inproom/actions/runs/47122261451
+
+All integration probes use PostgreSQL/application-role RLS and real API
+handlers with test authentication. HTTP 500s are observed through TestClient
+with raise_server_exceptions=False, rather than inferred only from source.
+No paid model or real connector requests. No application fixes made.
+
+Five hand-off scenarios
+-----------------------
+1. Built-ins: PASS.
+   List and read SDLC/STLC sources, new-project default pins, main SDLC
+   marker, and both built-ins through the same advance function to completion.
+   Shipped tests also cover rework, failures, retries, timeouts and refusals.
+2. Validation: FAIL on the two parser boundaries below.
+   Normal structure/meaning problems and graph checks pass. Independent API
+   probe gets all four unknown role/evidence/tool/scope paths together and
+   confirms no row stored. Shipped tables cover unknown tasks, unreachable
+   stages, dead ends, loops, wrong outcomes and ordinary unsafe sources.
+3. Publishing: normal lifecycle PASS; tagged-source refusal FAIL (finding 2).
+   Next version, JSON/YAML canonical replay, conflicting/skipped version,
+   reserved built-in key, non-admin denial/audit, concurrent publication and
+   database UPDATE/DELETE denial pass. The schema/meaning validator is used
+   before insertion, but it currently accepts the explicit tag in finding 2.
+4. Pins: PASS.
+   Create with a tenant process; publish a renamed-stage v2 with an explicit
+   mapping; migrate engine state work->draft; advance pin and main ref to v2.
+   v3 without mapping, backwards/unknown pins and unpinning main are refused.
+   Unsent pins are preserved, and updates audited. Shipped tests also cover
+   intermediate mappings when skipping ahead several versions.
+5. Cross-tenant: PASS in direct probes and shipped targeted security tests.
+   Independent tenant B sees only built-ins, gets 404 for tenant A's v1,
+   and cannot create a project using that actual foreign v1 (422). Shipped
+   tests cover foreign pin refusal and same-key independent tenant publishing.
+   Full-role route/isolation result: 234 passed (171.98s).
+
+Findings
+--------
+1. P2 — Depth limits can throw RecursionError and return HTTP 500.
+   AC 2; safe parser size/depth limits.
+   apps/api/app/processes/validate.py:48-83.
+
+   Small inputs well below 256 KB reproduce on BOTH endpoints:
+     YAML: '[' * 600 + '0' + ']' * 600 (1201 bytes), format=yaml.
+     JSON: '[' * 1200 + '0' + ']' * 1200 (2401 bytes), format=json.
+     POST /v1/process-definitions/validate, body {source, format}.
+     POST /v1/process-definitions, same body and a fresh Idempotency-Key
+       as tenant admin.
+
+   Expected: a controlled depth/invalid-definition result with a path and
+   no stored row (validate: 200 valid=false; publish: 422).
+   Actual: all four requests return 500, body "Internal Server Error".
+   Direct parser calls raise RecursionError. Parsing/recursive traversal
+   happens before the MAX_DEPTH comparison and the exception is not caught.
+   No process definition row is stored by these requests.
+
+   Probe: test_deep_sources_are_refused_without_a_server_error
+          [validate-yaml-600], [validate-json-1200],
+          [publish-yaml-600], [publish-json-1200].
+   Suggested fix: enforce bounded nesting while reading YAML events; use
+   bounded traversal and convert parser recursion failures to DefinitionInvalid.
+   Cover both formats and both routes, beyond the ordinary depth-21 case.
+
+2. P3 — Explicit standard YAML tags bypass the documented no-tags policy.
+   AC 2; scope says safe YAML only, no tags; runbook repeats no tags.
+   apps/api/app/processes/validate.py:69-75.
+
+   Start with the valid tiny/acme-delivery definition used in the probes,
+   and replace `name: Tiny` with `name: !!str Tiny`.
+   Expected under the documented rule: invalid, nothing published.
+   Actual validate: 200 {valid:true, ref:acme-delivery@1, problems:[]}.
+   Actual publish: 201, acme-delivery@1 is stored.
+   The YAML event loop rejects anchors/aliases, but does not inspect tags;
+   SafeLoader accepts standard tags such as !!str. Custom unsafe tags are
+   refused. This finding does not demonstrate arbitrary code execution.
+
+   Probe: test_explicit_yaml_tags_are_refused_as_documented [validate,publish].
+   Suggested fix: reject explicit event.tag values; alternatively explicitly
+   agree to allow standard safe tags and align the schema policy/runbook.
+
+Hand-off wording and agreed deviations
+--------------------------------------
+The story error table lists PROCESS_DEFINITION_INVALID as 422 for invalid
+definitions generally. More precisely, POST /validate returns 200 with
+valid=false/problems; publication returns 422 with errors. This matches
+the shipped tests and runbook and is a wording clarification, not an
+additional failure.
+
+The three stated deviations are confirmed:
+- process_package remains the main process beside processes, and follows
+  the pinned version.
+- Unknown processes in bodies produce 422 (SETTINGS_INVALID for settings,
+  PROCESS_NOT_FOUND for creation); definition reads produce 404.
+- Transitions use outcome, and the published schema/built-ins agree.
+
+Executed evidence
+-----------------
+Shipped targeted regression: 137 passed (18.64s).
+  test_process_definitions_unit.py, test_process_definitions_integration.py,
+  test_process_pins_integration.py, security/test_process_definition_security.py,
+  test_settings_integration.py, test_workspaces_projects_integration.py,
+  test_rls_integration.py.
+Settings unit tests: 20 passed (0.07s).
+Independent probes: 3 passed, 6 failed (2.49s; reproduced twice).
+  API transcript includes stored row counts: 500 cases store zero, tagged
+  publication stores one.
+Full-role matrix/isolation on new routes: 234 passed, 2878 deselected (171.98s).
+Total: 394 passed, 6 failed across these selections (400 cases).
+OpenAPI, process JSON Schema and RBAC drift checks: PASS.
+QA probe Ruff lint and formatting: PASS.
+Logs and API response transcript: build/qa-inproom41/.
+Reproduction: apps/api/tests/test_qa_inproom41.py.
+
+Reproduce using Make (it loads local test database settings):
+  make test-db
+  make -s --eval='qa41-independent: ; @cd apps/api && uv run pytest -q tests/test_qa_inproom41.py --tb=short' qa41-independent INPROOM_MODELS= INPROOM_MODEL_ROUTES=
+  make -s --eval='qa41-security: ; @cd apps/api && INPROOM_FULL_MATRIX=1 uv run pytest -q tests/security/test_rbac_matrix.py tests/security/test_tenant_isolation.py -k "process or every_route"' qa41-security INPROOM_MODELS= INPROOM_MODEL_ROUTES=
+Do not run the shared database suites concurrently. Blank deployment model
+and route overrides keep the previously evaluated local model out of fixtures.
+
+Disposition and limits
+----------------------
+Leave INPROOM-41 In Review pending fixes/retest. INPROOM-273..276 remain Done.
+ADR-001 remains Proposed because the agreed QA acceptance condition has not
+passed. No new Jira bug records or workflow transitions were made here.
+Durable instances (INPROOM-42), tool enforcement (INPROOM-44) and browser
+screens are outside this story. The runbook's settings rollback restriction
+is documented. Whole-suite/nightly/browser runs were not repeated locally.

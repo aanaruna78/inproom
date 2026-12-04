@@ -1,0 +1,96 @@
+INPROOM-41 / INPROOM-277 / INPROOM-278 independent QA retest
+Date: 3 December 2026 (Asia/Kolkata)
+Revision: main f741cb09311e93692d94f5df5481bfb33c6074b7
+Verdict: PASS for both reported defects and the targeted acceptance regression.
+Story: https://aanaruna78.atlassian.net/browse/INPROOM-41
+Previous failing report: docs/qa/INPROOM-41.txt (retained as historical evidence).
+
+Setup
+-----
+Pulled main e34c8f1 -> f741cb0. make migrate succeeds with 0038 current;
+recreated/migrated only the dedicated inproom_test DB. Restarted the API.
+Live /healthz and /readyz both return 200, database and pgvector ready.
+Tests run with PostgreSQL/application-role RLS and fake/test authentication.
+No paid models, real connectors or browser interactions. Existing local
+model configuration is excluded from the fixtures by blank Make overrides.
+
+Retest findings
+---------------
+INPROOM-277: PASS, all four original failing cases now pass unchanged.
+- YAML '[' * 600 + '0' + ']' * 600 (1201 bytes).
+- JSON '[' * 1200 + '0' + ']' * 1200 (2401 bytes).
+- On /validate: 200, valid=false, problems[0].path=$, message says
+  nested deeper than 20 levels.
+- On publishing: 422 PROCESS_DEFINITION_INVALID with the same path/reason.
+- All four cases store zero process versions. No HTTP 500.
+
+INPROOM-278: PASS, both original explicit !!str tag cases now pass unchanged.
+- Valid acme-delivery definition with name: !!str Tiny.
+- On /validate: 200, valid=false, path=$, YAML tags are not supported
+  with the source line.
+- On publishing: 422 PROCESS_DEFINITION_INVALID; zero versions stored.
+
+All nine independent probes pass. Only their evidence output directory
+was made configurable so this retest preserves the previous failure log;
+no assertions or expected outcomes changed. That includes the three broader
+walkthrough probes: built-ins and the same engine to completion; canonical
+publication/replay/conflicts and pin migration; multiple validation paths;
+actual foreign-tenant v1 refusal on project creation.
+
+Targeted regression
+-------------------
+One invocation: 175 passed, 3 warnings in 21.25s. No failures or skips.
+Includes:
+- tests/test_qa_inproom41.py (9 independent probes, including 6 prior failures)
+- tests/test_process_definitions_unit.py
+- tests/test_process_definitions_integration.py
+- tests/test_process_pins_integration.py
+- tests/security/test_process_definition_security.py
+- tests/test_settings_unit.py
+- tests/test_settings_integration.py
+- tests/test_workspaces_projects_integration.py
+- tests/test_rls_integration.py
+
+The shipped fixes also add parser tests for early YAML refusal before the
+composer is called, deep block YAML, JSON string escaping/brackets, the
+exact 20-level JSON limit versus 21, and both API routes. Existing tests
+cover graph/role/scope/task/tool validation, timeouts/retries, source limits,
+idempotency/concurrent publication, DB immutability, explicit mapped pin
+migration, defaults and tenant isolation.
+
+OpenAPI/process JSON Schema and RBAC drift: PASS.
+QA probe Ruff lint/format and git diff whitespace checks: PASS.
+Routine upstream warnings: Starlette AnyIO alias deprecation and Alembic
+pgvector reflection/computed TSV default notices.
+
+CI
+--
+https://github.com/aanaruna78/inproom/actions/runs/47135722501
+Independently checked jobs: API lint/migrate/tests/contract SUCCESS; web
+typecheck/build SUCCESS; workflow check SUCCESS. Browser job SKIPPED.
+Push CI at the tested revision is green; no full nightly run claimed.
+
+Evidence
+--------
+Current retest: build/qa-inproom41-retest/tests.txt, api-responses.jsonl,
+setup.txt, contracts.txt, live-health.json, ci-runs.json and ci-jobs.json.
+The response transcript contains statuses, bodies and tenant stored-version
+counts, with no authentication headers. Reproduction file:
+apps/api/tests/test_qa_inproom41.py.
+
+Command:
+  make -s --eval='qa41-retest: ; @cd apps/api && uv run pytest -q tests/test_qa_inproom41.py tests/test_process_definitions_unit.py tests/test_process_definitions_integration.py tests/test_process_pins_integration.py tests/security/test_process_definition_security.py tests/test_settings_unit.py tests/test_settings_integration.py tests/test_workspaces_projects_integration.py tests/test_rls_integration.py' qa41-retest INPROOM_MODELS= INPROOM_MODEL_ROUTES= INPROOM_QA41_EVIDENCE_DIR=build/qa-inproom41-retest
+  make contracts-check rbac-matrix-check
+
+Scope and disposition
+---------------------
+Both QA findings are resolved at this revision. The prior complete role
+matrix on the six new routes passed 234 cases at e34c8f1. It was not rerun:
+this fix touches only the parser and its tests, with no permission, route,
+settings or schema changes. The two dedicated process security tests and
+RLS checks were rerun and pass. No full nightly or browser rerun is claimed.
+
+Jira status at retest: INPROOM-41 In Review; INPROOM-277/278 In Progress.
+No workflow transitions made by this retest. ADR-001 remains Proposed in
+main; the hand-off calls for recording its agreed acceptance after QA.
+That record is a remaining closeout item, not a failing behavior test.
