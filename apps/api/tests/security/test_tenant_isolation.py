@@ -22,6 +22,7 @@ from tests.fakes import confluence as fc
 from tests.fakes import jira as fj
 from tests.fakes.github import VALID_TOKEN
 from tests.model_key_helpers import KEY_BODY, seed_key
+from tests.security import process_routes
 from tests.security.conftest import record
 
 pytestmark = pytest.mark.integration
@@ -160,6 +161,18 @@ ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/v1/process-definitions/validate"): "tenant_collection",
     ("POST", "/v1/process-definitions"): "tenant_collection",
     ("GET", "/v1/projects/{project_id}/processes"): "project_scoped",  # INPROOM-275
+    # INPROOM-281: process instances
+    ("POST", "/v1/projects/{project_id}/process-instances"): "project_scoped",
+    ("GET", "/v1/projects/{project_id}/process-instances"): "project_scoped",
+    ("GET", "/v1/projects/{project_id}/process-instances/{instance_id}"): "project_scoped",
+    ("POST", "/v1/projects/{project_id}/process-instances/{instance_id}/evidence"): "project_scoped",
+    ("POST", "/v1/projects/{project_id}/process-instances/{instance_id}/events"): "project_scoped",
+    ("POST", "/v1/projects/{project_id}/process-instances/{instance_id}/votes"): "project_scoped",
+    ("POST", "/v1/projects/{project_id}/process-instances/{instance_id}/hold"): "project_scoped",
+    ("POST", "/v1/projects/{project_id}/process-instances/{instance_id}/resume"): "project_scoped",
+    ("POST", "/v1/projects/{project_id}/process-instances/{instance_id}/cancel"): "project_scoped",
+    ("POST", "/v1/projects/{project_id}/process-instances/{instance_id}/settle"): "project_scoped",
+    ("POST", "/v1/projects/{project_id}/process-instances/migrate"): "project_scoped",
     # INPROOM-240: customer model keys
     ("POST", "/v1/model-keys"): "tenant_collection",
     ("GET", "/v1/model-keys"): "tenant_collection",
@@ -219,6 +232,7 @@ class Tenant:
     confluence_source: dict
     document: dict
     model_key: str = ""
+    instance: str = ""  # INPROOM-281
 
     def secrets(self) -> list[str]:
         """Identifiers and names that must never appear in another tenant's responses."""
@@ -340,6 +354,7 @@ def _build_world(db_client, tokens) -> tuple["Tenant", "Tenant"]:
             space.json()["source"],
             doc.json(),
             str(seed_key(tid)),
+            process_routes.start(db_client, pj["id"], h),
         )
 
     return make("a"), make("b")
@@ -381,6 +396,7 @@ def _request(client, method, path_template, tenant_ids: Tenant, headers):
         edge_id=1,
         task="knowledge.answer@1",
         key_id=tenant_ids.model_key,
+        instance_id=tenant_ids.instance,
     )
     if (
         path_template.endswith(("/repositories", "/jira/projects", "/confluence/spaces"))
@@ -396,7 +412,10 @@ def _request(client, method, path_template, tenant_ids: Tenant, headers):
     if path_template.endswith("/code/files"):
         path += "?repository=acme/api&branch=main&path=src/app.py"
     kwargs: dict = {"headers": dict(headers)}
-    if path_template == "/v1/connections" and method == "POST":
+    if (body := process_routes.instance_body(method, path_template)) is not None:
+        kwargs["json"] = body
+        kwargs["headers"]["Idempotency-Key"] = uuid.uuid4().hex
+    elif path_template == "/v1/connections" and method == "POST":
         kwargs["json"] = {"display_name": f"x-{uuid.uuid4().hex[:6]}", "token": VALID_TOKEN}
     elif method == "PUT" and path_template == "/v1/tenant/model-defaults":
         kwargs["json"] = {"policy": "cloud_allowed"}
@@ -497,6 +516,7 @@ def _ghost(tenant_id: uuid.UUID) -> Tenant:
         {"id": str(uuid.uuid4()), "display_name": "Ghost Confluence"},
         {"id": str(uuid.uuid4())},
         {"document_id": str(uuid.uuid4())},
+        str(uuid.uuid4()),
         str(uuid.uuid4()),
     )
 

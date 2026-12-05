@@ -22,7 +22,7 @@ from tests.test_process_pins_integration import put
 
 pytestmark = pytest.mark.integration
 env = conf.env
-ASK = {"ask": {"question": "Which quicksilver queue do we use?"}}
+ASK = {"ask": {"question": "Which queue is named heron?"}}  # not the model suite's question
 AGENTIC = {
     "schema": "inproom.process/v1",
     "key": "acme-research",

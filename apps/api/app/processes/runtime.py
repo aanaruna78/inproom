@@ -271,6 +271,18 @@ def _expect(row: dict[str, Any], expected_entry: int | None) -> None:
         )
 
 
+def may_work_on(s: Any, roles: frozenset[str]) -> bool:
+    """Who works on a stage (INPROOM-281, agreed 2026-12-05): its own roles, the approvers of its scope, or a
+    project admin. Agent stages are the worker's."""
+    if policy.PROJECT_ADMIN in roles:
+        return s.kind != "agent"
+    if s.kind == "human":
+        return bool(roles & set(s.roles))
+    if s.kind == "approval" and s.approval is not None:
+        return bool(roles & (policy.APPROVER_SCOPES.get(s.approval.scope, frozenset()) | set(s.roles)))
+    return False
+
+
 # ---------------------------------------------------------------- starting
 
 
@@ -492,6 +504,25 @@ def add_evidence(
 ) -> dict[str, Any]:
     """Attach evidence to the current stage entry. Attaching the same reference again changes nothing."""
     _expect(row, expected_entry)
+    d = definition_of(conn, row)
+    s = d.stage(row["stage"])
+    assert s is not None
+    if not may_work_on(s, actor.roles):
+        audit.record_denied(
+            actor.principal,
+            "process.execute",
+            "process_instance",
+            str(row["id"]),
+            trace_id=actor.trace_id,
+            reason=f"no role on stage {s.id}",
+            project_id=row["project_id"],
+        )
+        raise ApiError(
+            403,
+            "PROCESS_ACTOR_NOT_ALLOWED",
+            "The process cannot move",
+            f"only {s.id}'s roles add its evidence",
+        )
     if kind not in catalog.EVIDENCE:
         raise ApiError(
             422, "PROCESS_EVIDENCE_INVALID", "Unknown evidence kind", f"{kind} is not an evidence kind"
@@ -587,3 +618,82 @@ def settle(conn: Connection, actor: Actor, row: dict[str, Any], decision: str, r
     backoff = s.agent.retry.backoff_seconds if s and s.agent else 0
     event = engine.Event("failed", system=True)
     return move(conn, system_actor(row["tenant_id"], actor.trace_id), out, d, event, retry_delay_s=backoff)
+
+
+# ---------------------------------------------------------------- migrating running instances
+
+
+def migrate_instances(
+    conn: Connection, actor: Actor, project: dict[str, Any], key: str, ids: list[uuid.UUID] | None
+) -> list[dict[str, Any]]:
+    """Move running (active or held) instances of `key` to the project's pinned version, one version step at a
+    time along each step's `migrates_from` mapping (INPROOM-281). Instances never move on their own when a pin
+    changes. An instance that cannot be placed, or whose action result is unknown, stays as it was."""
+    from app.modules.processes import find  # late, see definition_of
+    from app.modules.settings import current_settings
+
+    target = current_settings(conn, actor.principal.tenant_id, project).settings.processes.get(key)
+    if target is None:
+        raise ApiError(
+            422, "PROCESS_NOT_PINNED", "The project does not follow this process", f"{key} is not pinned"
+        )
+    p = process_instances.c
+    stmt = (
+        select(process_instances)
+        .where(p.project_id == project["id"], p.process_key == key, p.status.in_(("active", "held")))
+        .order_by(p.created_at, p.id)
+        .with_for_update()
+    )
+    if ids is not None:
+        stmt = stmt.where(p.id.in_(ids))
+    rows = [dict(r) for r in conn.execute(stmt).mappings()]
+    results: list[dict[str, Any]] = []
+    found = {r["id"] for r in rows}
+    results += [
+        {"id": i, "result": "not_found", "detail": "no running instance of this process"}
+        for i in ids or []
+        if i not in found
+    ]
+    for row in rows:
+        base = {
+            "id": row["id"],
+            "from_process": f"{key}@{row['process_version']}",
+            "to_process": f"{key}@{target}",
+        }
+        if row["process_version"] >= target:
+            results.append(base | {"result": "unchanged", "detail": "already on the pinned version"})
+            continue
+        if (row["hold"] or {}).get("code") == EFFECT_UNKNOWN:
+            results.append(
+                base | {"result": "refused", "detail": "an action's result is unknown: settle it first"}
+            )
+            continue
+        state = _state(row)
+        try:
+            for version in range(row["process_version"], target):
+                old, new = find(conn, key, version), find(conn, key, version + 1)
+                if old is None or new is None:
+                    raise engine.Refused("PROCESS_MIGRATION_MISSING", f"{key}@{version + 1} does not exist")
+                state = engine.migrate(state, old, new)
+        except engine.Refused as exc:
+            results.append(base | {"result": "refused", "detail": exc.detail})
+            continue
+        d = new
+        done = state.status == "completed"
+        out = _update(
+            conn,
+            row,
+            process_version=target,
+            stage=state.stage,
+            attempt=1,
+            entry=row["entry"] + 1,
+            status="completed" if done else row["status"],
+            due_at=None if done else _due(d, state.stage),
+            finished_at=func.now() if done else None,
+        )
+        detail = {"from_version": row["process_version"], "to_version": target, "from_stage": row["stage"]}
+        _journal(conn, out, "migrate", actor, from_stage=row["stage"], detail=detail)
+        _record(conn, actor, "process.migrated", out, **detail)
+        _entered(conn, out, d)
+        results.append(base | {"result": "migrated", "stage": out["stage"]})
+    return results

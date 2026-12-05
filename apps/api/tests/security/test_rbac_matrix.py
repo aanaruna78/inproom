@@ -22,6 +22,7 @@ from tests.fakes import confluence as fc
 from tests.fakes import jira as fj
 from tests.fakes.github import OTHER_TOKEN, VALID_TOKEN
 from tests.model_key_helpers import KEY_BODY, seed_key
+from tests.security import process_routes
 from tests.security.conftest import record_rbac
 from tests.security.test_tenant_isolation import app_routes
 from tests.test_authz_policy import EXPECTED
@@ -231,6 +232,33 @@ ROUTE_RULES: dict[tuple[str, str], tuple[str, str | None]] = {
     ("POST", "/v1/process-definitions/validate"): ("tenant", "tenant.read"),
     ("POST", "/v1/process-definitions"): ("tenant", "tenant.process.manage"),
     ("GET", "/v1/projects/{project_id}/processes"): ("project", "project.read"),  # INPROOM-275
+    # INPROOM-281: process instances. Stage routes need project access; the stage's roles decide (2026-12-05).
+    ("POST", "/v1/projects/{project_id}/process-instances"): ("project", "process.execute"),
+    ("GET", "/v1/projects/{project_id}/process-instances"): ("project", "project.read"),
+    ("GET", "/v1/projects/{project_id}/process-instances/{instance_id}"): ("project", "project.read"),
+    ("POST", "/v1/projects/{project_id}/process-instances/{instance_id}/evidence"): (
+        "project",
+        "project.read",
+    ),
+    ("POST", "/v1/projects/{project_id}/process-instances/{instance_id}/events"): ("project", "project.read"),
+    ("POST", "/v1/projects/{project_id}/process-instances/{instance_id}/votes"): ("project", "project.read"),
+    ("POST", "/v1/projects/{project_id}/process-instances/{instance_id}/hold"): (
+        "project",
+        "project.settings.update",
+    ),
+    ("POST", "/v1/projects/{project_id}/process-instances/{instance_id}/resume"): (
+        "project",
+        "project.settings.update",
+    ),
+    ("POST", "/v1/projects/{project_id}/process-instances/{instance_id}/cancel"): (
+        "project",
+        "project.settings.update",
+    ),
+    ("POST", "/v1/projects/{project_id}/process-instances/{instance_id}/settle"): (
+        "project",
+        "project.settings.update",
+    ),
+    ("POST", "/v1/projects/{project_id}/process-instances/migrate"): ("project", "project.settings.update"),
     ("GET", "/v1/model-keys"): ("tenant", "tenant.model_key.manage"),
     ("GET", "/v1/model-keys/{key_id}"): ("connection", "tenant.model_key.manage"),
     ("PUT", "/v1/model-keys/{key_id}/secret"): ("connection", "tenant.model_key.manage"),
@@ -267,6 +295,7 @@ CREATED = {
     ("POST", "/v1/projects/{project_id}/documents"),
     ("POST", "/v1/projects/{project_id}/graph/edges"),
     ("POST", "/v1/projects/{project_id}/memory/snapshots"),
+    ("POST", "/v1/projects/{project_id}/process-instances"),  # INPROOM-281
 }
 # Tenant POSTs that create nothing: success is 200 (INPROOM-274 validation).
 CHECKS = {("POST", "/v1/process-definitions/validate")}
@@ -286,6 +315,13 @@ BUSINESS_RULE = {
     ("GET", "/v1/projects/{project_id}/migration/drift"): "409",  # no baseline in the shared world
     # The shared world indexes no code: an authorized file lookup is 404 CODE_NOT_FOUND (INPROOM-175).
     ("GET", "/v1/projects/{project_id}/code/files"): "404",
+    # INPROOM-281: the stage routes send a stale expected_entry (409 PROCESS_STATE_CHANGED); the world's
+    # instance is active, so resume is 409 PROCESS_NOT_HELD and settle 409 PROCESS_NOTHING_TO_SETTLE.
+    ("POST", "/v1/projects/{project_id}/process-instances/{instance_id}/evidence"): "409",
+    ("POST", "/v1/projects/{project_id}/process-instances/{instance_id}/events"): "409",
+    ("POST", "/v1/projects/{project_id}/process-instances/{instance_id}/votes"): "409",
+    ("POST", "/v1/projects/{project_id}/process-instances/{instance_id}/resume"): "409",
+    ("POST", "/v1/projects/{project_id}/process-instances/{instance_id}/settle"): "409",
     # The shared world never runs the derive job: authorized readers get 409 NOT_PARSED (INPROOM-167).
     (
         "GET",
@@ -355,6 +391,7 @@ class World:
     twin: str = ""  # INPROOM-218: a second copy of the document (an extracted `duplicates` edge)
     edge_id: int = 0  # that edge, to review
     model_key: str = ""  # INPROOM-240
+    instance: str = ""  # INPROOM-281: an STLC process instance
 
 
 WORLD_DOCUMENT = ("world.md", b"# World document")  # PUT re-sends these bytes: same seq, repeatable
@@ -490,6 +527,7 @@ def _build_world(db_client, tokens) -> World:
         twin.json()["document_id"],
         edge_id,
         str(seed_key(tenant)),
+        process_routes.start(db_client, project["id"], owner),
     )
 
 
@@ -564,6 +602,7 @@ def _call(client, method, path, world: World, headers):
         edge_id=world.edge_id,
         task="knowledge.answer@1",
         key_id=world.model_key,
+        instance_id=world.instance,
     )
     if path.startswith("/v1/connections/{connection_id}/") and path.endswith(
         ("/repositories", "/projects", "/spaces")
@@ -578,7 +617,10 @@ def _call(client, method, path, world: World, headers):
     if path.endswith("/code/files"):
         url += "?repository=acme/api&branch=main&path=src/app.py"
     kwargs: dict = {"headers": dict(headers)}
-    if method == "POST" and path == "/v1/connections":
+    if (body := process_routes.instance_body(method, path)) is not None:
+        kwargs["json"] = body
+        kwargs["headers"]["Idempotency-Key"] = uuid.uuid4().hex
+    elif method == "POST" and path == "/v1/connections":
         kwargs["json"] = {"display_name": f"c-{uuid.uuid4().hex[:8]}", "token": VALID_TOKEN}
     elif method == "PUT" and path == "/v1/tenant/model-defaults":
         kwargs["json"] = {"policy": "cloud_allowed"}
