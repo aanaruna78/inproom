@@ -84,6 +84,11 @@ TENANT_SCOPED_TABLES = (
     "model_key_grants",
     "process_definitions",
     "tenant_model_defaults",
+    "process_instances",
+    "process_steps",
+    "process_evidence",
+    "process_votes",
+    "process_effects",
 )
 
 # Project roles allowed in project_members (mirrors app.authz.policy.PROJECT_ROLES; checked by a unit test).
@@ -585,7 +590,7 @@ sync_jobs = Table(
     Column("finished_at", DateTime(timezone=True)),
     CheckConstraint(
         "source_kind IN ('git','jira','confluence','connection','migration','derive','purge','sweep','code',"
-        "'embed', 'graph')",
+        "'embed', 'graph', 'process')",
         name="ck_sync_jobs_kind",
     ),
     CheckConstraint("reason IN ('webhook','schedule','manual','recovery')", name="ck_sync_jobs_reason"),
@@ -613,7 +618,7 @@ source_sync_state = Table(
     PrimaryKeyConstraint("source_kind", "source_id", name="pk_source_sync_state"),
     CheckConstraint(
         "source_kind IN ('git','jira','confluence','connection','migration','derive','purge','sweep','code',"
-        "'embed', 'graph')",
+        "'embed', 'graph', 'process')",
         name="ck_source_sync_state_kind",
     ),
 )
@@ -1431,4 +1436,133 @@ process_definitions = Table(  # INPROOM-274: tenant process versions, immutable
     UniqueConstraint("tenant_id", "key", "version", name="uq_process_definitions_version"),
     CheckConstraint("version >= 1", name="ck_process_definitions_version"),
     CheckConstraint("format IN ('yaml','json')", name="ck_process_definitions_format"),
+)
+
+
+def _tenant_fk() -> Column:
+    return Column("tenant_id", UUID(as_uuid=True), ForeignKey("tenants.id"), nullable=False)
+
+
+def _instance_fk() -> Column:
+    return Column("instance_id", UUID(as_uuid=True), ForeignKey("process_instances.id"), nullable=False)
+
+
+def _now(name: str = "at") -> Column:
+    return Column(name, DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+process_instances = Table(  # INPROOM-279: a running (or finished) process; it moves only through the engine
+    "process_instances",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")),
+    _tenant_fk(),
+    Column("project_id", UUID(as_uuid=True), ForeignKey("projects.id"), nullable=False),
+    Column("process_key", Text, nullable=False),
+    Column("process_version", Integer, nullable=False),
+    Column("title", Text, nullable=False),
+    Column("inputs", JSONB, nullable=False, server_default=text("'{}'::jsonb")),
+    Column("stage", Text, nullable=False),
+    Column("entry", Integer, nullable=False, server_default="1"),  # the current stage entry, +1 per move
+    Column("status", Text, nullable=False, server_default="active"),
+    Column("attempt", Integer, nullable=False, server_default="1"),
+    Column("proposer", Text),  # who ended the previous stage: they may not approve this one
+    Column("hold", JSONB),  # {code, message, by} while held
+    Column("due_at", DateTime(timezone=True)),  # the current stage's timeout
+    Column("started_by", Text, nullable=False),
+    _now("created_at"),
+    _now("updated_at"),
+    Column("finished_at", DateTime(timezone=True)),
+    CheckConstraint(
+        "status IN ('active','held','completed','failed','cancelled')", name="ck_process_instances_status"
+    ),
+    CheckConstraint("entry >= 1 AND attempt >= 1", name="ck_process_instances_counts"),
+)
+Index(
+    "ix_process_instances_project",
+    process_instances.c.project_id,
+    process_instances.c.status,
+    process_instances.c.created_at,
+)
+Index(
+    "ix_process_instances_due",
+    process_instances.c.due_at,
+    postgresql_where=text("status = 'active' AND due_at IS NOT NULL"),
+)
+
+process_steps = Table(  # INPROOM-279: the journal, insert and read only
+    "process_steps",
+    metadata,
+    Column("id", BigInteger, Identity(), primary_key=True),
+    _tenant_fk(),
+    _instance_fk(),
+    Column("kind", Text, nullable=False),
+    Column("entry", Integer, nullable=False),
+    Column("from_stage", Text),
+    Column("to_stage", Text, nullable=False),
+    Column("outcome", Text),
+    Column("status", Text, nullable=False),
+    Column("attempt", Integer, nullable=False),
+    Column("actor", Text, nullable=False),
+    Column("system", Boolean, nullable=False, server_default=text("false")),
+    Column("evidence", JSONB, nullable=False, server_default=text("'[]'::jsonb")),
+    Column("detail", JSONB, nullable=False, server_default=text("'{}'::jsonb")),
+    _now(),
+    CheckConstraint(
+        "kind IN ('start','move','hold','resume','cancel','settle','migrate')", name="ck_process_steps_kind"
+    ),
+)
+Index("ix_process_steps_instance", process_steps.c.instance_id, process_steps.c.id)
+
+process_evidence = Table(  # INPROOM-279: evidence attached to a stage entry
+    "process_evidence",
+    metadata,
+    Column("id", BigInteger, Identity(), primary_key=True),
+    _tenant_fk(),
+    _instance_fk(),
+    Column("entry", Integer, nullable=False),
+    Column("kind", Text, nullable=False),
+    Column("ref", Text, nullable=False),
+    Column("added_by", Text, nullable=False),
+    _now(),
+    UniqueConstraint("instance_id", "entry", "kind", "ref", name="uq_process_evidence"),
+)
+
+process_votes = Table(  # INPROOM-279: one vote per person per stage entry
+    "process_votes",
+    metadata,
+    Column("id", BigInteger, Identity(), primary_key=True),
+    _tenant_fk(),
+    _instance_fk(),
+    Column("entry", Integer, nullable=False),
+    Column("stage", Text, nullable=False),
+    Column("voter", Text, nullable=False),
+    Column("decision", Text, nullable=False),
+    Column("comment", Text),
+    _now(),
+    UniqueConstraint("instance_id", "entry", "voter", name="uq_process_votes_voter"),
+    CheckConstraint("decision IN ('approve','reject')", name="ck_process_votes_decision"),
+)
+
+process_effects = Table(  # INPROOM-280: the effect ledger, recorded before any external action is sent
+    "process_effects",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")),
+    _tenant_fk(),
+    _instance_fk(),
+    Column("key", Text, nullable=False),
+    Column("entry", Integer, nullable=False),
+    Column("attempt", Integer, nullable=False),
+    Column("action", Text, nullable=False),
+    Column("repeatable", Boolean, nullable=False),
+    Column("status", Text, nullable=False, server_default="started"),
+    Column("sends", Integer, nullable=False, server_default="1"),
+    Column("request_sha256", Text, nullable=False),
+    Column("result", JSONB),
+    Column("error", JSONB),
+    _now("created_at"),
+    Column("finished_at", DateTime(timezone=True)),
+    UniqueConstraint("tenant_id", "key", name="uq_process_effects_key"),
+    CheckConstraint(
+        "status IN ('started','succeeded','failed','unknown','settled')", name="ck_process_effects_status"
+    ),
 )

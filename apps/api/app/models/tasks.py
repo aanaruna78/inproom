@@ -72,6 +72,8 @@ KNOWLEDGE_ANSWER = Task(
     prompt_hash(_SYSTEM, AnswerOutput),
 )
 TASKS = {t.name: t for t in (KNOWLEDGE_ANSWER,)}
+# What each task takes (INPROOM-279): a process instance's inputs for an agent stage are checked against it.
+INPUTS: dict[str, type[BaseModel]] = {KNOWLEDGE_ANSWER.name: AnswerInput}
 EVIDENCE_ITEMS = 8
 
 

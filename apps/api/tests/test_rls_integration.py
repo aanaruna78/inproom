@@ -263,6 +263,16 @@ SEED_SQL = [
     "VALUES (:t, 'cloud_allowed', 1, 'seed')",
     "INSERT INTO process_definitions (tenant_id, key, version, name, source, format, definition, sha256, "
     "published_by) VALUES (:t, 'seed', 1, 'Seed', 'x', 'yaml', '{}', 'x', 'seed')",
+    "INSERT INTO process_instances (id, tenant_id, project_id, process_key, process_version, title, stage, "
+    "started_by) VALUES (:i, :t, :p, 'sdlc', 1, 'Seed', 'requirements', 'seed')",
+    "INSERT INTO process_steps (tenant_id, instance_id, kind, entry, to_stage, status, attempt, actor) "
+    "VALUES (:t, :i, 'start', 1, 'requirements', 'active', 1, 'seed')",
+    "INSERT INTO process_evidence (tenant_id, instance_id, entry, kind, ref, added_by) "
+    "VALUES (:t, :i, 1, 'document', 'x', 'seed')",
+    "INSERT INTO process_votes (tenant_id, instance_id, entry, stage, voter, decision) "
+    "VALUES (:t, :i, 1, 'requirements', 'seed', 'approve')",
+    "INSERT INTO process_effects (tenant_id, instance_id, key, entry, attempt, action, repeatable, "
+    "request_sha256) VALUES (:t, :i, 'seed', 1, 1, 'model.task', false, 'x')",
 ]
 
 
@@ -280,6 +290,7 @@ def _seed(owner_engine, tenant_id: uuid.UUID) -> dict[str, str]:
         "o": uuid.uuid4(),
         "v": uuid.uuid4(),
         "y": uuid.uuid4(),
+        "i": uuid.uuid4(),
         "k": "P" + uuid.uuid4().hex[:6].upper(),
     }
     with owner_engine.begin() as c:

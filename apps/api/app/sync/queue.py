@@ -52,8 +52,10 @@ def enqueue(
     reason: str,
     mode: str = "incremental",
     hints: dict[str, Any] | None = None,
+    run_after: datetime | None = None,
 ) -> dict[str, Any]:
-    """Queue a sync for one source, or join the job already queued for it. Returns the job row."""
+    """Queue a sync for one source, or join the job already queued for it. Returns the job row.
+    `run_after` delays a new job (a process step's retry backoff); a job already queued keeps its time."""
     stmt = pg_insert(sync_jobs).values(
         tenant_id=tenant_id,
         project_id=project_id,
@@ -62,6 +64,7 @@ def enqueue(
         reason=reason,
         mode=mode,
         hints=hints or {},
+        **({"run_after": run_after} if run_after is not None else {}),
     )
     stmt = stmt.on_conflict_do_update(
         index_elements=[sync_jobs.c.source_kind, sync_jobs.c.source_id],
