@@ -337,6 +337,7 @@ def start(
                 stage=first.stage,
                 due_at=_due(d, first.stage),
                 started_by=actor.user_id,
+                starter_roles=sorted(actor.principal.roles),
             )
             .returning(*process_instances.c)
         )
@@ -547,3 +548,42 @@ def cancel(conn: Connection, actor: Actor, row: dict[str, Any], reason: str) -> 
     _journal(conn, out, "cancel", actor, detail={"reason": reason[:500]})
     _record(conn, actor, "process.cancelled", out)
     return out
+
+
+def settle(conn: Connection, actor: Actor, row: dict[str, Any], decision: str, reason: str) -> dict[str, Any]:
+    """A project admin settles an action whose result is unknown (INPROOM-280).
+    - send_again: the worker sends it once more; the person accepts that it may then have been done twice;
+    - fail: the stage ends with `failed`, so the definition's retries or its failed transition apply."""
+    if row["status"] != "held" or (row["hold"] or {}).get("code") != EFFECT_UNKNOWN:
+        raise conflict("PROCESS_NOTHING_TO_SETTLE", "No action of this instance has an unknown result")
+    f = process_effects.c
+    effect = (
+        conn.execute(
+            select(process_effects)
+            .where(f.instance_id == row["id"], f.entry == row["entry"], f.status == "unknown")
+            .with_for_update()
+        )
+        .mappings()
+        .first()
+    )
+    if effect is None:  # the hold says unknown, so the ledger has the row; never guess
+        raise conflict("PROCESS_NOTHING_TO_SETTLE", "No action of this instance has an unknown result")
+    status = "settled" if decision == "send_again" else "failed"
+    error = None if decision == "send_again" else {"code": "SETTLED_AS_FAILED", "message": reason[:300]}
+    conn.execute(
+        update(process_effects)
+        .where(f.id == effect["id"])
+        .values(status=status, error=error, finished_at=None if status == "settled" else func.now())
+    )
+    out = _update(conn, row, status="active", hold=None)
+    detail = {"decision": decision, "effect": effect["key"], "reason": reason[:500]}
+    _journal(conn, out, "settle", actor, detail=detail)
+    _record(conn, actor, "process.settled", out, decision=decision, effect=effect["key"])
+    d = definition_of(conn, out)
+    if decision == "send_again":
+        _entered(conn, out, d)
+        return out
+    s = d.stage(out["stage"])
+    backoff = s.agent.retry.backoff_seconds if s and s.agent else 0
+    event = engine.Event("failed", system=True)
+    return move(conn, system_actor(row["tenant_id"], actor.trace_id), out, d, event, retry_delay_s=backoff)

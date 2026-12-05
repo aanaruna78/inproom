@@ -148,6 +148,17 @@ def succeed(
     _state(conn, job, **values)
 
 
+def finish(conn: Connection, job: dict[str, Any], result: dict[str, Any]) -> None:
+    """Complete a job that has no source state to keep (a process step, INPROOM-280), in the caller's
+    transaction. Raises LostLease, rolling back everything the job wrote, if the lease is no longer ours."""
+    _own(conn, job, status="SUCCEEDED", result=result, finished_at=datetime.now(UTC), locked_until=None)
+
+
+def still_ours(conn: Connection, job: dict[str, Any]) -> None:
+    """Check the lease inside the caller's transaction (LostLease otherwise) without changing the job."""
+    _own(conn, job, locked_by=job["locked_by"])
+
+
 def _interval(job: dict[str, Any]) -> int:
     settings = get_settings()
     if job["source_kind"] == "connection":

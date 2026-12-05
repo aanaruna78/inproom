@@ -14,7 +14,8 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
-from typing import Annotated, Any, Literal
+from types import SimpleNamespace
+from typing import Annotated, Any, Literal, cast
 
 from fastapi import APIRouter, Body, Header, Query, Request
 from fastapi.responses import JSONResponse
@@ -531,6 +532,50 @@ def run_task(
             )
             store(conn, 200, body)
     return JSONResponse(body)
+
+
+class _Internal:
+    """Stands in for the HTTP request when the worker runs a task: only `state.trace_id` is read."""
+
+    def __init__(self, trace_id: str | None):
+        self.state = SimpleNamespace(trace_id=trace_id)
+
+
+def run_as(
+    principal: Principal, project_id: uuid.UUID, task: str, payload: dict[str, Any], trace_id: str | None
+) -> dict[str, Any]:
+    """INPROOM-280: a process agent step runs a task as the person who started the process, with the same
+    checks as POST …/models/tasks/{task}: their access now, the project's policy, budgets and evidence. No
+    idempotency key: the process effect ledger makes sure a step is sent once. Raises ApiError if refused."""
+    request = cast(Request, _Internal(trace_id))
+    with tenant_session(principal.tenant_id) as conn:
+        access = authorize(conn, principal, request, "artifact.propose", project_id)
+        if access.project["status"] == "ARCHIVED":
+            raise conflict("PROJECT_ARCHIVED", "Archived projects are read-only; restore the project first")
+        policy = effective(conn, principal.tenant_id, access.project)
+        versions = (
+            access.project["settings_version"],
+            defaults(conn, principal.tenant_id).version,
+            model_budget.ceiling(conn, principal.tenant_id)[1],
+        )
+    spec = tasks.TASKS.get(task)
+    if spec is None:
+        raise ApiError(404, "MODEL_TASK_NOT_FOUND", "Task not found", f"No task {task}")
+    body = _answer(
+        request, principal, project_id, spec, tasks.INPUTS[task].model_validate(payload), policy, versions
+    )
+    with tenant_session(principal.tenant_id) as conn:
+        audit.record(
+            conn,
+            principal,
+            "model.task.run",
+            "project",
+            str(project_id),
+            trace_id=trace_id,
+            payload={k: body[k] for k in ("call_id", "task", "status")},
+            project_id=project_id,
+        )
+    return body
 
 
 def _answer(

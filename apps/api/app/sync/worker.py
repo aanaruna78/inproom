@@ -95,12 +95,14 @@ def schedule_tick(tenant: uuid.UUID | None = None) -> dict[str, int]:
         sweeps = _maintenance(  # orphan blobs, per tenant: reachable even if no content row ever committed
             "SELECT enqueue_due_sweeps(:i, :t)", i=settings.content_purge_interval_seconds, t=tenant
         )[0][0]
+    timers = _maintenance("SELECT enqueue_due_process_timers(:t)", t=tenant)[0][0]  # INPROOM-280
     return {
         "recovered": recovered,
         "queued": queued,
         "health_checks": checks,
         "purges": purges,
         "sweeps": sweeps,
+        "timers": timers,
     }
 
 
@@ -214,4 +216,5 @@ from app.content import graph as _graph  # noqa: E402, F401  (INPROOM-215: regis
 from app.content import retention as _retention  # noqa: E402, F401
 from app.content.code import snapshot as _code_snapshot  # noqa: E402, F401
 from app.migration import scan as _migration_scan  # noqa: E402, F401
+from app.processes import worker as _process_steps  # noqa: E402, F401  (INPROOM-280: registers "process")
 from app.sync import handlers as _handlers  # noqa: E402, F401

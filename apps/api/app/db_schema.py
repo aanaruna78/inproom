@@ -1472,6 +1472,8 @@ process_instances = Table(  # INPROOM-279: a running (or finished) process; it m
     _now("created_at"),
     _now("updated_at"),
     Column("finished_at", DateTime(timezone=True)),
+    # INPROOM-280: the starter's tenant roles; agent steps run as the starter without a token
+    Column("starter_roles", JSONB, nullable=False, server_default=text("'[]'::jsonb")),
     CheckConstraint(
         "status IN ('active','held','completed','failed','cancelled')", name="ck_process_instances_status"
     ),

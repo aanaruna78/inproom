@@ -206,6 +206,16 @@ CATALOG: dict[str, tuple[str, str, str]] = {
         "The provider returned an unexpected error.",
         "Retry with Reconcile now; contact support if it persists.",
     ),
+    "PROCESS_STEP_BUSY": (  # INPROOM-280
+        "Process step in progress",
+        "Another worker is still running this process step, so this one waits instead of sending it twice.",
+        "Nothing; it retries shortly.",
+    ),
+    "SETTLED_AS_FAILED": (  # INPROOM-280
+        "Settled as failed",
+        "A project admin decided that a process action whose result was unknown failed.",
+        "Nothing; the process follows its retries or its failed transition.",
+    ),
     "INTERNAL_ERROR": (
         "Sync error",
         "INPROOM hit an unexpected error while syncing; it retries automatically.",
