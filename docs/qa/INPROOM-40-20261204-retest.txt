@@ -1,0 +1,103 @@
+INPROOM-40 QA retest — 4 December 2026 (Asia/Kolkata)
+Revision: fe23c3ff81f822785b737ab39af8f1a7edbd8c6b (main).
+Scope: current-main regression of the Jira hand-off and its subsequent fixes.
+Verdict: PASS for the tested scope; no new reproduced product findings.
+Completed results: 708 passed, 1 skipped across two test runs.
+
+Context
+-------
+The supplied ff6a11d hand-off predates fixes INPROOM-259 through INPROOM-265.
+Jira INPROOM-40 is already Done, with a QA closeout dated 2 December 2026.
+This run independently retests the current revision; it does not reopen or
+transition the issue. Jira issue and all four hand-off/closeout comments read.
+
+Setup
+-----
+git pull --ff-only: already up to date; clean worktree before QA.
+PostgreSQL, Keycloak and object store healthy.
+make migrate: success; development database already at migration head.
+make test-db: dedicated inproom_test recreated and migrated through 0038,
+including 0035_model_routes and 0036_model_budgets.
+Started make api and make worker; neither was running before this test.
+GET /readyz: 200, database and pgvector ok.
+Integration tests use isolated tenants, application-role/RLS connections,
+test authentication and HTTP fake model providers.
+
+Test environment correction
+---------------------------
+The initial test invocation sourced .env through Bash. The local unquoted
+JSON route lost its quotes, producing MODEL_NOT_CONFIGURED before provider
+I/O. The initial independent run had 5 failures and 8 passes; the initial
+regression run was interrupted (65 failed, 17 passed). These are invalid
+acceptance runs caused by the test invocation, not reproduced product bugs.
+The fresh completed runs explicitly set INPROOM_MODEL_ROUTES='' so that
+test fixtures choose their own fake models and route tests supply routes.
+No local configuration file was changed. Initial logs are retained separately.
+
+Acceptance and regression
+-------------------------
+build/qa-inproom40-20261204/acceptance-regression.txt:
+421 passed, 1 skipped, 2 warnings in 147.82s.
+Includes all 13 independent INPROOM-40/265 probes; model API, gateway,
+broker, keys, regions, capacity, resilience, conformance, routing, budget and
+evaluation suites; settings unit/integration and settings/model-key security.
+Slow tests included. The skip is unsupported Anthropic plain JSON mode.
+
+Covered behavior includes route ordering/filtering and invalid routes;
+response/attempt versions; record before provider I/O; project and tenant
+limits, Retry-After and audit; reservation settlement; repair/fallback and
+unsent-capacity accounting; replay; missing usage; stale-golden gate; month
+boundaries; tenant usage/cost lines; failure versions; ceiling changes;
+both budget/settings transaction orders; and concurrent settings ETags.
+The actual SIGKILL probe passes: unfinished attempt and reservation persist.
+The 20-thread cross-project reservation probe passes under one tenant ceiling.
+
+Access and tenant isolation
+--------------------------
+build/qa-inproom40-20261204/security.txt:
+287 passed, 2825 deselected, 1 warning in 221.84s.
+Full role cases and tenant-isolation cases selected for model-budget,
+model-usage, models/usage and settings, plus every-route policy coverage.
+Project-admin ceiling denials, tenant-usage access and cross-tenant isolation
+pass. No new access-control findings reproduced.
+
+Other verification
+------------------
+build/qa-inproom40-20261204/contracts.txt:
+OpenAPI/process-definition contract drift: pass.
+RBAC document drift: pass.
+Current prompt-evaluation gate: pass.
+API readiness: 200, database and pgvector ok.
+
+build/qa-inproom40-20261204/eval-report-status.txt:
+The configured local-qwen model has a passing report matching the current
+prompt and golden hashes. The committed qwen3-4b-q4_k_m-think256 report
+records 8/8 and no safety failures. Two other committed Qwen reports fail
+safety cases. These reports were inspected, not regenerated in this run.
+The configured local model endpoint is offline (ConnectError), so a fresh
+real-model evaluation was not possible. No paid providers were called.
+
+Reproduce completed acceptance/regression run
+--------------------------------------------
+From repository root, after make test-db:
+  set -a
+  source .env
+  set +a
+  export INPROOM_MODEL_ROUTES=''
+  cd apps/api
+  uv run pytest -q tests/test_qa_inproom40.py tests/test_qa_inproom265.py \
+    tests/test_model* tests/test_eval_integration.py tests/test_settings* \
+    tests/security/test_settings_security.py tests/security/test_model_key_security.py
+  INPROOM_FULL_MATRIX=1 uv run pytest -q \
+    tests/security/test_rbac_matrix.py tests/security/test_tenant_isolation.py \
+    -k 'model-budget or model-usage or models/usage or settings or every_route'
+
+Limits
+------
+Full repository suite and unrelated endpoint matrix excluded.
+Invalid routes remain rejected on use rather than API startup, as explicitly
+disclosed and accepted in Jira. The locked baseline exemption remains, though
+a matching passing real-model report now exists in the repository.
+Warnings: existing AnyIO TestClient deprecation and multithreaded fork warning.
+No application code changes, Jira writes, commits or pushes.
+API and worker left running as requested by the hand-off.

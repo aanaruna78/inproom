@@ -1,0 +1,55 @@
+INPROOM-41 QA closeout — 4 December 2026 (Asia/Kolkata)
+Revision: fe23c3ff81f822785b737ab39af8f1a7edbd8c6b (main).
+Verdict: PASS. All acceptance and definition-of-done closeout items verified.
+
+Fresh verification
+------------------
+git pull --ff-only: already up to date.
+175 passed, zero failures/skips, 3 existing warnings in 21.74s.
+All nine independent QA probes pass, including the six original failure
+cases for deeply nested YAML/JSON and explicit YAML tags (INPROOM-277/278).
+Coverage: both built-ins through the same engine; structural and semantic
+validation; publication, canonical replay/conflict, concurrent publication,
+database immutability; project defaults, pins and mapped migrations; tenant
+isolation and publish permissions; settings/project/RLS regressions.
+OpenAPI/process-definition JSON Schema and RBAC-document drift checks pass.
+Live /healthz and /readyz: 200; database and pgvector ready.
+The development and dedicated test DBs were migrated through 0038 earlier
+in this session. Tests use application-role RLS, isolated tenants and test
+authentication; local model configuration was excluded via Make overrides.
+
+Remaining closeout requirement
+-----------------------------
+docs/development/decisions.md records ADR-001 as Accepted 2026-12-04,
+approved by Arunachalam, with implementation, consequences and follow-on
+scope. Commit b18e57f resolves the documentation-only blocker identified
+in the earlier QA retest. No behavior changes since f741cb0: the subsequent
+two commits update the ADR and commit QA probes/reports.
+Jira INPROOM-273 through 276 and QA bugs INPROOM-277/278 are all Done.
+
+CI independently checked through GitHub
+--------------------------------------
+Current-main push CI 47263697754: completed, success.
+https://github.com/aanaruna78/inproom/actions/runs/47263697754
+Scheduled CI 47251847599: API, web, workflow and browser jobs all success.
+Its full API suite, tenant/RBAC matrices, evaluation/contract/RBAC gates,
+browser specs and QA browser probes all have successful steps.
+https://github.com/aanaruna78/inproom/actions/runs/47251847599
+The scheduled run covers implementation f741cb0; the subsequent commits
+are documentation and QA artifacts. No new local full-suite/browser run
+claimed by this closeout.
+
+Evidence and reproduction
+-------------------------
+build/qa-inproom41-closeout-20261204/tests.txt
+build/qa-inproom41-closeout-20261204/api-responses.jsonl
+build/qa-inproom41-closeout-20261204/contracts.txt
+
+From repository root:
+  make -s --eval='qa41-closeout: ; @cd apps/api && uv run pytest -q tests/test_qa_inproom41.py tests/test_process_definitions_unit.py tests/test_process_definitions_integration.py tests/test_process_pins_integration.py tests/security/test_process_definition_security.py tests/test_settings_unit.py tests/test_settings_integration.py tests/test_workspaces_projects_integration.py tests/test_rls_integration.py' qa41-closeout INPROOM_MODELS= INPROOM_MODEL_ROUTES= INPROOM_QA41_EVIDENCE_DIR=build/qa-inproom41-closeout-20261204
+  make contracts-check rbac-matrix-check
+
+Existing scope limits remain: durable execution/instances are INPROOM-42;
+tool allowlist enforcement is INPROOM-44. No outstanding QA blocker found.
+Warnings: existing AnyIO alias, pgvector reflection and computed TSV default.
+No application changes, commits or pushes made during this closeout.
