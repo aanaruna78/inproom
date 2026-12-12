@@ -5,7 +5,7 @@
 | ADR-001 | Generic versioned process runtime; SDLC/STLC as process packages | **Accepted** 2026-12-04 ([record](#adr-001)) | Avoid domain hard-coding |
 | ADR-002 | Documents and system records canonical; vector/graph/Markdown are projections | **Accepted** 2026-12-01 ([record](#adr-002)) | Provenance, rebuildability, deletion compliance |
 | ADR-003 | Hybrid search with project/source ACL enforcement | **Accepted** 2026-12-02 ([record](#adr-003)) | Accuracy and least privilege |
-| ADR-004 | Durable workflow (Temporal suggested) | Evaluate | Resume workflows, approvals, retries |
+| ADR-004 | Durable workflow: PostgreSQL runtime now; revisit Temporal at scale | **Accepted** 2026-12-12 ([record](#adr-004)) | Resume workflows, approvals, retries |
 | ADR-005 | PostgreSQL + pgvector initially; graph projection may evolve | **Accepted** 2026-12-01 ([record](#adr-005)) | Cost, simplicity vs graph-query needs |
 | ADR-006 | Provider-neutral frontier and local LLM gateway | Proposed | Privacy, portability and budget |
 | ADR-007 | User-approved writes to Jira/Confluence by default | Proposed | Human governance and source authority |
@@ -27,7 +27,7 @@ A generic versioned process runtime; SDLC and STLC are process packages.
   - Tenant admins publish their own definitions as immutable versions. A published version is never changed, only superseded.
   - Projects pin a version of each process. A pin moves only forward, along a declared `migrates_from` stage mapping.
   - Definitions are validated by a JSON Schema plus meaning checks: names, outcomes, reachability and limits.
-  - Running definitions durably, with instances, timers and moving running work to a new version, is left to INPROOM-42 (ADR-004). Enforcing tool allowlists is left to INPROOM-44.
+  - Running definitions durably, with instances, timers and moving running work to a new version, was built in INPROOM-42 (ADR-004). Enforcing tool allowlists is left to INPROOM-44.
 - **Alternatives:** none is recorded as evaluated in this repository.
 
 ### ADR-002
@@ -54,6 +54,20 @@ Hybrid search with project and source access enforcement.
   - Without good evidence, a search says so (`insufficient`) rather than returning weak matches. Model tasks do not answer then.
   - Later features, such as agents (E07 to E15), must retrieve through these read paths and must not query the content tables around them.
 - **Alternatives:** none is recorded as evaluated in this repository.
+
+### ADR-004
+Durable workflows run on PostgreSQL and the existing worker now; Temporal is revisited at scale.
+
+- **Accepted:** 12 December 2026, with INPROOM-42 delivered and in QA (QA sign-off pending). **Approved by:** Arunachalam.
+- **Built in:** E06-S02, INPROOM-42 (INPROOM-279 to 282). See [running processes](../operations/process-instances.md).
+- **Consequences:**
+  - Instances, their journal, evidence, votes and effect ledger are PostgreSQL tables with tenant row-level security. The journal, evidence and votes are insert-only for the application role.
+  - Agent steps and timers are `process` jobs on the sync worker's leased queue. Every move takes the instance's row lock and names the entry it was made against, so concurrent moves cannot both succeed.
+  - Every external action is recorded before it is sent and its result is committed with the move, under a re-checked lease. A finished action is reused, never resent. An action whose result is unknown holds the instance until a project admin settles it, so a paid model call is never made twice on its own.
+  - Running instances stay on their version until a project admin migrates them.
+  - No workflow engine to operate, and one database to back up, restore and secure.
+- **Alternatives:** Temporal was the register's suggestion. It was neither built nor benchmarked here. No load test of the process runtime is recorded.
+- **Review when:** process steps outgrow what the sync worker and one PostgreSQL database can run, or workflows need features this runtime does not have (for example long-running external activities with signals, or cross-service orchestration).
 
 ### ADR-005
 PostgreSQL + pgvector initially; the graph projection may evolve.

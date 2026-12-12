@@ -1,6 +1,6 @@
 # Running processes (INPROOM-42)
 
-A **process instance** is one run of a pinned process definition (see [process-definitions.md](process-definitions.md)), for example one release through STLC. Instances live in PostgreSQL. Their agent steps run as `process` jobs on the existing sync worker ([sync-worker.md](sync-worker.md)), so they survive restarts and deploys. There is no Temporal: the decision record is ADR-004, written after QA.
+A **process instance** is one run of a pinned process definition (see [process-definitions.md](process-definitions.md)), for example one release through STLC. Instances live in PostgreSQL. Their agent steps run as `process` jobs on the existing sync worker ([sync-worker.md](sync-worker.md)), so they survive restarts and deploys. There is no Temporal: see [ADR-004](../development/decisions.md#adr-004).
 
 ## Tables (migrations 0039, 0040)
 
