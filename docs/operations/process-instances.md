@@ -64,6 +64,10 @@ POST /v1/projects/{p}/process-instances/{id}/settle
 - `send_again`: the worker sends it once more. You accept that it may then have run twice.
 - `fail`: the stage ends with `failed`, so the definition's retries or its failed transition apply.
 
+### A known result that cannot move the stage
+
+If the engine refuses to move the stage after its action finished, the result stays recorded and is not sent again. The instance is held with `PROCESS_STAGE_BLOCKED`, and the hold message gives the engine's reason. Since INPROOM-284, publication refuses the one known cause, evidence on an agent stage, but versions published before it can still have it. Migrate the instance to a version that does not need it, or cancel it. `resume` reuses the same result and is held again.
+
 Anything else held: `resume` with a reason, or `cancel`.
 
 ### The starter
@@ -90,12 +94,12 @@ POST /v1/projects/{p}/process-instances/migrate
 Each instance moves one version at a time along each version's `migrates_from` mapping. Results per instance:
 - `migrated`;
 - `unchanged`, when it is already on the pinned version;
-- `refused`, when an action's result is unknown (settle it first) or no stage mapping exists;
+- `refused`, when an agent action is in flight (migrate after it finishes), when an action's result is unknown (settle it first), or when no stage mapping exists;
 - `not_found`.
 
 Every migration is journalled as a `migrate` step.
 
-Migrating an instance while one of its agent calls is in flight does not wait for the call. Its result is kept under the old entry and is not applied. If the instance lands on an agent stage, that stage runs again for the new entry, so the task may run twice. Migrate when no agent step is running, or accept the second call.
+An instance whose agent action is in flight is refused, because moving it would run the paid action again under the new entry (INPROOM-283). Retry the migration once the step has finished.
 
 ## Data
 

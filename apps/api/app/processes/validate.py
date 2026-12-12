@@ -164,6 +164,8 @@ def check(d: Definition, tasks: frozenset[str] | None = None) -> list[Problem]:
         for j, tool in enumerate(s.tools):
             if tool not in catalog.TOOLS:
                 add(Problem(f"{at}.tools[{j}]", f"unknown tool {tool}"))
+        if s.kind == "agent" and s.evidence:  # INPROOM-284: nobody works an agent stage, so none could add it
+            add(Problem(f"{at}.evidence", "agent stages cannot require evidence"))
         if (s.kind == "agent") != (s.agent is not None):
             add(Problem(f"{at}.agent", "required for agent stages, and only for them"))
         if (s.kind == "approval") != (s.approval is not None):

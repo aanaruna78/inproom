@@ -106,9 +106,19 @@ def _apply(
 ) -> dict[str, Any]:
     actor = runtime.system_actor(row["tenant_id"], trace)
     event = engine.Event(outcome, system=True)
-    out = runtime.move(
-        conn, actor, row, d, event, detail={"effect": key} | detail, retry_delay_s=_backoff(d, row["stage"])
-    )
+    try:
+        out = runtime.move(
+            conn,
+            actor,
+            row,
+            d,
+            event,
+            detail={"effect": key} | detail,
+            retry_delay_s=_backoff(d, row["stage"]),
+        )
+    except ApiError as exc:  # the engine refused (it writes nothing first): keep the result, a person decides
+        runtime.hold(conn, actor, row, runtime.STAGE_BLOCKED, f"{outcome} was refused: {exc.detail}"[:500])
+        return {"held": runtime.STAGE_BLOCKED, "refused": exc.code}
     return {"moved": outcome, "stage": out["stage"], "status": out["status"]}
 
 

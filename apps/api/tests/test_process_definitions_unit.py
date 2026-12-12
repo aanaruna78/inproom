@@ -78,6 +78,11 @@ def _set(path, value):
         (_set(("stages", 1, "approval"), None), "stages[1].approval", "required for approval stages"),
         (_set(("stages", 0, "agent"), {"task": "knowledge.answer@1"}), "stages[0].agent", "only for them"),
         (_set(("stages", 0, "kind"), "agent"), "stages[0].agent", "required for agent stages"),
+        (  # INPROOM-284: nobody could ever add it
+            lambda d: d["stages"][0].update(kind="agent", roles=[], agent={"task": "knowledge.answer@1"}),
+            "stages[0].evidence",
+            "agent stages cannot require evidence",
+        ),
         (_set(("transitions", 0, "to"), "nowhere"), "transitions[0].to", "unknown stage"),
         (_set(("transitions", 1, "outcome"), "done"), "transitions[1].outcome", "approval stage ends with"),
         (_set(("transitions", 2, "outcome"), "timeout"), "transitions[2].outcome", "no timeout_seconds"),

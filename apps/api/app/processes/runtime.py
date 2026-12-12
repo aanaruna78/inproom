@@ -46,6 +46,7 @@ PEOPLE_OUTCOMES = ("done", "rejected")  # timeouts are raised by timers, failure
 HELD_BY_ADMIN = "PROCESS_HELD"
 EFFECT_UNKNOWN = "PROCESS_EFFECT_UNKNOWN"
 ACTOR_REVOKED = "PROCESS_ACTOR_REVOKED"
+STAGE_BLOCKED = "PROCESS_STAGE_BLOCKED"  # an agent stage's known result could not move it (INPROOM-284)
 _REFUSAL_STATUS = {
     "PROCESS_ACTOR_NOT_ALLOWED": 403,
     "PROCESS_NOT_ACTIVE": 409,
@@ -626,6 +627,16 @@ def settle(conn: Connection, actor: Actor, row: dict[str, Any], decision: str, r
 # ---------------------------------------------------------------- migrating running instances
 
 
+def _in_flight(conn: Connection, row: dict[str, Any]) -> bool:
+    """An action of the current entry was recorded as started and has no result yet. The worker records it
+    under the instance lock the caller holds, so a call that has begun is always seen here."""
+    f = process_effects.c
+    stmt = select(func.count()).where(
+        f.instance_id == row["id"], f.entry == row["entry"], f.status == "started"
+    )
+    return conn.execute(stmt).scalar_one() > 0
+
+
 def migrate_instances(
     conn: Connection, actor: Actor, project: dict[str, Any], key: str, ids: list[uuid.UUID] | None
 ) -> list[dict[str, Any]]:
@@ -669,6 +680,12 @@ def migrate_instances(
         if (row["hold"] or {}).get("code") == EFFECT_UNKNOWN:
             results.append(
                 base | {"result": "refused", "detail": "an action's result is unknown: settle it first"}
+            )
+            continue
+        if _in_flight(conn, row):  # INPROOM-283: moving it now would run its paid action again
+            results.append(
+                base
+                | {"result": "refused", "detail": "an agent action is in flight: migrate after it finishes"}
             )
             continue
         state = _state(row)

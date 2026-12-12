@@ -148,29 +148,67 @@ def test_a_second_worker_waits_while_the_first_one_is_in_flight(research, fake, 
     assert instance(research, iid[0])["stage"] == "review"
 
 
-def test_a_result_for_an_entry_the_instance_has_left_is_kept_not_applied(research, fake, monkeypatch):  # noqa: F811
+def migrate(x, iid):
+    r = x.client.post(
+        f"/v1/projects/{x.pid}/process-instances/migrate",
+        json={"process": "acme-research", "instance_ids": [str(iid)]},
+        headers=x.h() | {"Idempotency-Key": uuid.uuid4().hex},
+    )
+    assert r.status_code == 200, r.text
+    return [(i["result"], i.get("detail")) for i in r.json()]
+
+
+def test_an_instance_is_not_migrated_while_its_paid_call_is_in_flight(research, fake, monkeypatch):  # noqa: F811
+    """INPROOM-283: migrating mid-call would run the call again under the new entry."""
     fake.script[:] = [answer(1)]
     real = models.run_as
     newer = dict(AGENTIC, version=2, name="Research v2", migrates_from={"from_version": 1, "stages": {}})
+    during = []
 
     def migrated_meanwhile(*args, **kwargs):  # a project admin migrates it while the call is in flight
         assert publish(research, yaml.safe_dump(newer)).status_code == 201
         assert put(research, processes={"sdlc": 1, "stlc": 1, "acme-research": 2}).status_code == 200
-        r = research.client.post(
-            f"/v1/projects/{research.pid}/process-instances/migrate",
-            json={"process": "acme-research", "instance_ids": [str(iid[0])]},
-            headers=research.h() | {"Idempotency-Key": uuid.uuid4().hex},
-        )
-        assert [x["result"] for x in r.json()] == ["migrated"], r.text
+        during.extend(migrate(research, iid[0]))
         return real(*args, **kwargs)
 
     monkeypatch.setattr(models, "run_as", migrated_meanwhile)
     iid = [start(research, "acme-research", ASK)["id"]]
-    first = worker.run_once("w1", transports={}, schedule=False, tenant=research.tenant)
-    assert first["result"]["moved"] is None  # entry 1's result does not move entry 2
+    drain(research)
+    assert during == [("refused", "an agent action is in flight: migrate after it finishes")]
     row = instance(research, iid[0])
-    assert (row["process_version"], row["stage"], row["entry"]) == (2, "ask", 2)
-    assert ledger(research, iid[0]) == [(1, "succeeded", 1, None)]  # kept, under entry 1's key
+    assert (row["process_version"], row["stage"], row["entry"], len(fake.requests)) == (1, "review", 2, 1)
+    assert ledger(research, iid[0]) == [(1, "succeeded", 1, None)]
+    assert migrate(research, iid[0])[0][0] == "migrated"  # once the call has finished
+    drain(research)
+    assert (instance(research, iid[0])["stage"], len(fake.requests)) == ("review", 1)
+
+
+def test_a_known_result_that_cannot_move_the_stage_is_kept_and_held(e, fake, monkeypatch):  # noqa: F811
+    """INPROOM-284: a definition stored before agent evidence was refused. The engine refuses the move after a
+    successful call; the result stays succeeded, the instance is held with the reason, nothing is resent."""
+    from app.processes import validate
+
+    real_check = validate.check
+
+    def lenient(d, tasks=None):
+        return [p for p in real_check(d, tasks) if p.path != "stages[0].evidence"]
+
+    monkeypatch.setattr(validate, "check", lenient)
+    old = dict(AGENTIC, stages=[dict(AGENTIC["stages"][0], evidence=["document"]), *AGENTIC["stages"][1:]])
+    assert publish(e, yaml.safe_dump(old)).status_code == 201
+    monkeypatch.setattr(validate, "check", real_check)
+    assert put(e, processes={"sdlc": 1, "stlc": 1, "acme-research": 1}).status_code == 200
+    fake.script[:] = [answer(1)]
+    iid = start(e, "acme-research", ASK)["id"]
+    drain(e)
+    row = instance(e, iid)
+    assert (row["stage"], row["status"], row["hold"]["code"]) == ("ask", "held", runtime.STAGE_BLOCKED)
+    assert "evidence" in row["hold"]["message"]
+    assert ledger(e, iid) == [(1, "succeeded", 1, None)] and len(fake.requests) == 1
+    act(e, iid, runtime.resume, admin(e), "tried again")
+    drain(e)  # the result is reused, refused again, and held again: still one send
+    row = instance(e, iid)
+    assert (row["status"], row["hold"]["code"], len(fake.requests)) == ("held", runtime.STAGE_BLOCKED, 1)
 
 
 @pytest.mark.parametrize(

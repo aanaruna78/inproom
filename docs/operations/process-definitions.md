@@ -53,7 +53,7 @@ transitions:
   - `approval`: approved, rejected, timeout.
 
   `timeout` needs `timeout_seconds` on the stage.
-- **Agent stages** name a registered task with its version (`agent: {task: knowledge.answer@1, retry: {max_attempts: 2, backoff_seconds: 60}}`). A failure is retried while attempts remain.
+- **Agent stages** name a registered task with its version (`agent: {task: knowledge.answer@1, retry: {max_attempts: 2, backoff_seconds: 60}}`). A failure is retried while attempts remain. They cannot require `evidence`: nobody works on an agent stage, so nothing could add it (INPROOM-284).
 - **Names that must exist:**
   - roles: the project roles;
   - approval scopes: `requirement`, `plan`, `impact`, `test`, `release`;
