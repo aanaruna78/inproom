@@ -68,7 +68,10 @@ class Actor:
 
     @property
     def roles(self) -> frozenset[str]:
-        """Effective project roles, as the engine checks them."""
+        """Effective project roles, as the engine checks them. A read-only caller (an auditor, INPROOM-99)
+        works on no stage, whatever project roles they hold."""
+        if policy.read_only(self.principal.roles):
+            return frozenset()
         return policy.effective_project_roles(self.principal.roles, self.member_roles)
 
 

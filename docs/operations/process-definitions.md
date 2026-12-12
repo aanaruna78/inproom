@@ -1,6 +1,6 @@
 # Process definitions (INPROOM-41)
 
-SDLC, STLC and every other process are **versioned definitions**, not code (ADR-001). This page covers how to write, check, publish and pin them. Running them durably comes with INPROOM-42; enforcing tool allowlists comes with INPROOM-44.
+SDLC, STLC and every other process are **versioned definitions**, not code (ADR-001). This page covers how to write, check, publish and pin them. Running them is in [process-instances.md](process-instances.md) (INPROOM-42); enforcing tool allowlists comes with INPROOM-44.
 
 ## Where definitions come from
 
@@ -103,7 +103,7 @@ Idempotency-Key: <unique>
   - without a valid mapping, or backwards: 422 `PROCESS_MIGRATION_MISSING`, naming the step;
   - an unknown definition, or an unpinned main process: 422 `SETTINGS_INVALID`;
   - a client that does not send `processes` or `process_package` keeps them.
-- Work already running stays on its version. Moving running instances along the same mapping (`app.processes.engine.migrate`) comes with instances in INPROOM-42.
+- Work already running stays on its version until a project admin migrates it along the same mapping (`POST …/process-instances/migrate`, see [process-instances.md](process-instances.md)).
 - `GET /v1/projects/{id}/processes` (`project.read`) lists the pinned definitions and marks the main one.
 
 ## The engine
@@ -124,7 +124,6 @@ Idempotency-Key: <unique>
 
 ## Known limits
 
-- Nothing runs definitions durably yet (INPROOM-42).
 - Tool names are checked, not enforced (INPROOM-44).
 - Agent stages can only name existing tasks, so the built-ins are mostly human and approval stages.
 - A published version cannot be withdrawn, only superseded.

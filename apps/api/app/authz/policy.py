@@ -136,6 +136,12 @@ def _cap(token_roles: frozenset[str]) -> frozenset[str] | None:
     return frozenset.intersection(*caps) if caps else None
 
 
+def read_only(token_roles: frozenset[str]) -> bool:
+    """The caller is capped to reading (INPROOM-99), whatever project roles they hold (INPROOM-282)."""
+    cap = _cap(token_roles)
+    return cap is not None and not any(PROJECT_PERMISSIONS[p] != Kind.READ for p in cap)
+
+
 # ---- decisions ---------------------------------------------------------------------------------------
 
 FORBIDDEN = "FORBIDDEN"
