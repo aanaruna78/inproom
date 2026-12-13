@@ -216,6 +216,12 @@ CATALOG: dict[str, tuple[str, str, str]] = {
         "A project admin decided that a process action whose result was unknown failed.",
         "Nothing; the process follows its retries or its failed transition.",
     ),
+    "NOT_SENT": (  # INPROOM-293
+        "Write not sent",
+        "A tool write never reached the provider (for example, the connection was refused);"
+        " nothing was written.",
+        "Call the tool again: it sends the same approved proposal once.",
+    ),
     "INTERNAL_ERROR": (
         "Sync error",
         "INPROOM hit an unexpected error while syncing; it retries automatically.",

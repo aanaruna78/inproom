@@ -6962,6 +6962,35 @@
         "title": "ProposalOut",
         "type": "object"
       },
+      "ProposalRef": {
+        "additionalProperties": false,
+        "properties": {
+          "entry": {
+            "description": "The approval stage entry of the proposal",
+            "minimum": 1.0,
+            "title": "Entry",
+            "type": "integer"
+          },
+          "sha256": {
+            "description": "Its SHA-256, as approved",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "entry",
+          "version",
+          "sha256"
+        ],
+        "title": "ProposalRef",
+        "type": "object"
+      },
       "Readiness": {
         "properties": {
           "checks": {
@@ -10373,9 +10402,20 @@
           },
           "input": {
             "additionalProperties": true,
-            "description": "The tool's input (see GET \u2026/tools)",
+            "description": "A read tool's input (see GET \u2026/tools)",
             "title": "Input",
             "type": "object"
+          },
+          "proposal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProposalRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A write tool's approved proposal: the write applies exactly it (INPROOM-293)"
           }
         },
         "required": [
@@ -10397,6 +10437,37 @@
             ],
             "title": "Kind",
             "type": "string"
+          },
+          "ledger": {
+            "anyOf": [
+              {
+                "enum": [
+                  "sent",
+                  "reused"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Writes: sent now, or the earlier result of the same write reused",
+            "title": "Ledger"
+          },
+          "proposal": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Writes: the proposal applied",
+            "title": "Proposal"
           },
           "result": {
             "title": "Result"

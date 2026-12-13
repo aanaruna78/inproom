@@ -1598,8 +1598,13 @@ process_effects = Table(  # INPROOM-280: the effect ledger, recorded before any 
     Column("error", JSONB),
     _now("created_at"),
     Column("finished_at", DateTime(timezone=True)),
+    # INPROOM-293: a tool write is keyed by its approved proposal and the tool
+    Column("proposal_id", UUID(as_uuid=True), ForeignKey("process_proposals.id")),
+    Column("tool", Text),
+    Column("sent_at", DateTime(timezone=True)),
     UniqueConstraint("tenant_id", "key", name="uq_process_effects_key"),
     CheckConstraint(
-        "status IN ('started','succeeded','failed','unknown','settled')", name="ck_process_effects_status"
+        "status IN ('started','succeeded','failed','unknown','settled','not_sent')",
+        name="ck_process_effects_status",
     ),
 )

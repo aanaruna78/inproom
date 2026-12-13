@@ -4706,6 +4706,21 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** ProposalRef */
+        ProposalRef: {
+            /**
+             * Entry
+             * @description The approval stage entry of the proposal
+             */
+            entry: number;
+            /**
+             * Sha256
+             * @description Its SHA-256, as approved
+             */
+            sha256: string;
+            /** Version */
+            version: number;
+        };
         /** Readiness */
         Readiness: {
             /** Checks */
@@ -5984,11 +5999,13 @@ export interface components {
             expected_entry: number;
             /**
              * Input
-             * @description The tool's input (see GET …/tools)
+             * @description A read tool's input (see GET …/tools)
              */
             input?: {
                 [key: string]: unknown;
             };
+            /** @description A write tool's approved proposal: the write applies exactly it (INPROOM-293) */
+            proposal?: components["schemas"]["ProposalRef"] | null;
         };
         /** ToolCallOut */
         ToolCallOut: {
@@ -5999,6 +6016,18 @@ export interface components {
              * @enum {string}
              */
             kind: "read" | "write";
+            /**
+             * Ledger
+             * @description Writes: sent now, or the earlier result of the same write reused
+             */
+            ledger?: ("sent" | "reused") | null;
+            /**
+             * Proposal
+             * @description Writes: the proposal applied
+             */
+            proposal?: {
+                [key: string]: number;
+            } | null;
             /** Result */
             result: unknown;
             /** Scope */

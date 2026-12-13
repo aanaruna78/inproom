@@ -639,6 +639,10 @@ def settle(conn: Connection, actor: Actor, row: dict[str, Any], decision: str, r
     detail = {"decision": decision, "effect": effect["key"], "reason": reason[:500]}
     _journal(conn, out, "settle", actor, detail=detail)
     _record(conn, actor, "process.settled", out, decision=decision, effect=effect["key"])
+    if effect["tool"] is not None:
+        # A tool write (INPROOM-293): its stage is a person's. send_again lets the next call send it once
+        # more; fail records it as not done. Neither moves the stage.
+        return out
     d = definition_of(conn, out)
     if decision == "send_again":
         _entered(conn, out, d)

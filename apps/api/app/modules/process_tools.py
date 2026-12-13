@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Connection
 
+from app.api_errors import ApiError
 from app.auth import CurrentPrincipal
 from app.authz import authorize
 from app.connectors.registry import Transports
@@ -23,10 +24,21 @@ router = APIRouter(tags=["process-tools"])
 TOOL = Annotated[str, Path(pattern=r"^[a-z][a-z0-9_.]{1,59}$")]
 
 
+class ProposalRef(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    entry: int = Field(ge=1, description="The approval stage entry of the proposal")
+    version: int = Field(ge=1)
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$", description="Its SHA-256, as approved")
+
+
 class ToolCallIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_entry: int = Field(ge=1, description="The stage entry you act on")
-    input: dict[str, Any] = Field(default_factory=dict, description="The tool's input (see GET …/tools)")
+    input: dict[str, Any] = Field(default_factory=dict, description="A read tool's input (see GET …/tools)")
+    proposal: ProposalRef | None = Field(
+        default=None,
+        description="A write tool's approved proposal: the write applies exactly it (INPROOM-293)",
+    )
 
 
 class ToolCallOut(BaseModel):
@@ -36,6 +48,10 @@ class ToolCallOut(BaseModel):
     stage: str
     entry: int
     result: Any
+    proposal: dict[str, int] | None = Field(default=None, description="Writes: the proposal applied")
+    ledger: Literal["sent", "reused"] | None = Field(
+        default=None, description="Writes: sent now, or the earlier result of the same write reused"
+    )
 
 
 class StageTool(BaseModel):
@@ -78,7 +94,33 @@ def call_tool(
         "POST", request.url.path, [principal.user_id, payload.model_dump(mode="json")]
     )
 
+    t = registry.get(tool)
+    if t is not None and t.kind == "write":
+        ref = payload.proposal.model_dump() if payload.proposal else None
+
+        def handle_write(conn: Connection) -> tuple[int, dict[str, Any]]:
+            # The write commits its own steps (recorded before sending, result after); this transaction only
+            # stores the replayable response.
+            out = broker.write(
+                request,
+                principal,
+                project_id,
+                instance_id,
+                tool,
+                ref,
+                payload.input,
+                payload.expected_entry,
+                transports,
+            )
+            return 200, ToolCallOut(**out).model_dump(mode="json")
+
+        return run_idempotent(principal.tenant_id, _key(idempotency_key), fingerprint, handle_write)
+
     def handle(conn: Connection) -> tuple[int, dict[str, Any]]:
+        if payload.proposal is not None:
+            raise ApiError(
+                422, "TOOL_INPUT_INVALID", "Invalid tool call", f"{tool} is a read: send no proposal"
+            )
         access = authorize(conn, principal, request, "project.read", project_id)
         row = runtime.load(conn, project_id, instance_id)
         actor = _actor(principal, request, access.member_roles)

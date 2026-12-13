@@ -76,6 +76,10 @@ class Tool:
 
     @property
     def available(self) -> bool:
+        if self.kind == "write":
+            from app.tools import writes
+
+            return writes.adapter(self.name) is not None
         return self.adapter is not None
 
 
