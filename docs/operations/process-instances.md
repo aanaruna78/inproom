@@ -9,7 +9,7 @@ A **process instance** is one run of a pinned process definition (see [process-d
 | `process_instances` | Key, version, stage, entry, status, attempt, hold, `due_at`, inputs, starter and the starter's tenant roles | insert, read, update |
 | `process_steps` | The journal: every start, move, hold, resume, cancel, settle and migrate, with its actor | insert, read |
 | `process_evidence` | Evidence attached to a stage entry | insert, read |
-| `process_votes` | Approval votes per stage entry | insert, read |
+| `process_votes` | Approval votes per stage entry, each bound to a proposal version (see [process-approvals.md](process-approvals.md)) | insert, read |
 | `process_effects` | The effect ledger: one row per agent action, keyed `instance:entry:attempt:task` | insert, read, update |
 
 All five have forced row-level security by tenant. `entry` counts how many times the instance has entered a stage; every change names the `expected_entry` it was made against, and a stale one gets 409 `PROCESS_STATE_CHANGED`.
@@ -24,7 +24,7 @@ Base: `/v1/projects/{project_id}/process-instances`. Every POST needs an `Idempo
 |---|---|
 | `GET` list (filters `status`, `process`; cursor) and `GET /{id}` (with steps, evidence, votes and effects) | `project.read` |
 | `POST` start `{process, title, inputs}` | `process.execute` |
-| `POST /{id}/evidence`, `/{id}/events`, `/{id}/votes` | `project.read`, then **the stage decides**: its roles, its approval scope's approvers, or project_admin. Agent stages belong to the worker. Votes also need `approval.decide`, and nobody approves a stage they ended (`SELF_APPROVAL_FORBIDDEN`) |
+| `POST /{id}/evidence`, `/{id}/events`, `/{id}/votes` | `project.read`, then **the stage decides**: its roles, its approval scope's approvers, or project_admin. Agent stages belong to the worker. Votes also need `approval.decide`, name the proposal version and hash they approve, and nobody approves a stage they ended or a version they submitted (`SELF_APPROVAL_FORBIDDEN`): see [process-approvals.md](process-approvals.md) |
 | `POST /{id}/hold`, `/resume`, `/cancel`, `/settle`, and `POST /migrate` | `project.settings.update` (project admins) |
 
 - A read-only caller (for example `auditor`) acts on no stage, whatever their project roles.
@@ -115,6 +115,6 @@ An instance whose agent action is in flight is refused, because moving it would 
 ## Known limits
 
 - Agent stages can only run existing model tasks (`knowledge.answer@1`). No action is marked repeatable, so every unknown result needs a person.
-- Votes are basic: count, scope approvers, no self-approval. Binding them to approval policy is INPROOM-43.
+- Approvals bind to proposal versions and count only while fresh (INPROOM-43): see [process-approvals.md](process-approvals.md).
 - Tool allowlists are checked, not enforced (INPROOM-44).
 - Throughput is that of the sync worker. Revisit a workflow engine at scale (ADR-004).

@@ -1,6 +1,6 @@
 # Process definitions (INPROOM-41)
 
-SDLC, STLC and every other process are **versioned definitions**, not code (ADR-001). This page covers how to write, check, publish and pin them. Running them is in [process-instances.md](process-instances.md) (INPROOM-42); enforcing tool allowlists comes with INPROOM-44.
+SDLC, STLC and every other process are **versioned definitions**, not code (ADR-001). This page covers how to write, check, publish and pin them. Running them is in [process-instances.md](process-instances.md) (INPROOM-42), and approving their proposals in [process-approvals.md](process-approvals.md) (INPROOM-43); enforcing tool allowlists comes with INPROOM-44.
 
 ## Where definitions come from
 
@@ -34,7 +34,7 @@ stages:
   - id: check
     name: Approve the work
     kind: approval
-    approval: {scope: plan, approvers: 2}
+    approval: {scope: plan, approvers: 2}   # expires_seconds: 60 s to 90 days; default 7 days
     timeout_seconds: 604800
   - id: finished
     name: Finished

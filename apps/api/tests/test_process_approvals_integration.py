@@ -158,3 +158,21 @@ def test_a_vote_needs_a_proposal_and_the_submitter_cannot_approve(at_check):  # 
     v1 = propose(x, x.h()).json()  # a project admin submits
     own = vote(x, x.h(), v1)
     assert (own.status_code, own.json()["code"]) == (403, "SELF_APPROVAL_FORBIDDEN")
+
+
+def test_a_stored_version_changed_behind_the_api_no_longer_counts(at_check, owner_engine):  # noqa: F811
+    """The application role cannot change a proposal. If someone with the owner's rights does, the hash no
+    longer matches and every approval of that version stops counting."""
+    x = at_check
+    tl, tl2 = leads(x)
+    v1 = propose(x).json()
+    assert vote(x, tl, v1).status_code == 200
+    with owner_engine.begin() as c:
+        edit = "UPDATE process_proposals SET summary='Plan v1 (edited)' WHERE tenant_id=:t"
+        c.execute(text(edit), {"t": x.tenant})
+    a = status(x, 1)
+    assert (a["status"], a["approvals"]) == ("stale", [])
+    assert a["reasons"] == ["version 1 no longer matches its SHA-256"]
+    r = vote(x, tl2, v1)
+    assert (r.status_code, r.json()["code"]) == (409, "PROPOSAL_STALE")
+    assert x.q("SELECT stage FROM process_instances WHERE tenant_id=:t") == "check"
