@@ -42,6 +42,8 @@ Without `INPROOM_MODELS` no model is called, and tasks return `503 MODEL_NOT_CON
 
 `GET …/models` (`project.read`) lists tasks and models. `GET …/models/calls` (`audit.read`) lists the ledger.
 
+`requirements.analyze@1` (INPROOM-46) is not run through this route, which answers 404 `MODEL_TASK_NOT_FOUND` for it. The requirements job runs it with the same policy, routes, gate, budgets, keys and ledger: see [requirements-intake.md](requirements-intake.md).
+
 ### Project policy
 
 | `model_policy` | Models |
