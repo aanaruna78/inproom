@@ -66,6 +66,7 @@ Freshness is computed when it is needed, from the stored rows. Nothing is rewrit
 
   Denials are audited as `process.propose`, `approval.decide` and `approval.require`.
 - **Outbox:** every audited change above is also written to the outbox, in the same transaction.
+- **Evidence:** when an approved proposal is written through a tool, its proposal, approvers, votes and quorum are recorded in the write's evidence chain (INPROOM-45): see [audit-evidence.md](audit-evidence.md).
 
 ## Common situations
 

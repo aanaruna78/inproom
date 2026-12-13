@@ -120,4 +120,5 @@ An instance whose agent action is in flight is refused, because moving it would 
 - Agent stages can only run existing model tasks (`knowledge.answer@1`). No action is marked repeatable, so every unknown result needs a person.
 - Approvals bind to proposal versions and count only while fresh (INPROOM-43): see [process-approvals.md](process-approvals.md).
 - Tool calls run only through the broker, only on a stage that lists them (INPROOM-44): see [tool-broker.md](tool-broker.md).
+- Every tool write leaves a hash-chained evidence chain, kept for the tenant's retention period (INPROOM-45): see [audit-evidence.md](audit-evidence.md).
 - Throughput is that of the sync worker. Revisit a workflow engine at scale (ADR-004).

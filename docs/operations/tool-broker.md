@@ -76,6 +76,10 @@ A write whose result is unknown holds the instance with `PROCESS_EFFECT_UNKNOWN`
 
 Settling a tool write moves no stage.
 
+### Evidence
+
+Every step of a write (proposal, approval, each send, each result, each settlement) is also appended to the write's hash-chained evidence chain, keyed by the same ledger key (INPROOM-45). How to read, export, verify and retain it is in [audit-evidence.md](audit-evidence.md).
+
 ## Writing an adapter
 
 An adapter implements `WriteAdapter` (`app/tools/writes.py`): `timeout_s` and `send(call, tool, target, body, key)`. It is installed with `writes.install(tool, adapter)`.
