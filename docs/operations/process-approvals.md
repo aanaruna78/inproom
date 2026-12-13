@@ -55,7 +55,7 @@ An approval counts only while all of these hold:
 
 Freshness is computed when it is needed, from the stored rows. Nothing is rewritten. A stale approval stays in the history with its reasons. Someone whose approval expired, or who lost and regained the right, may approve the same version again.
 
-**Before use:** `approvals.require` checks freshness again immediately before anything acts on an approval. Today that is the stage's move on `approved`. The tool broker (INPROOM-44) will call it before running a tool for a proposal. If the approval is no longer fresh, it raises 409 `APPROVAL_STALE` with `approval_status` and `reasons`, and audits a denial as `approval.require`.
+**Before use:** `approvals.require` checks freshness again immediately before anything acts on an approval. That is the stage's move on `approved`, and every tool write, which also applies the project's approval settings (see [tool-broker.md](tool-broker.md)). If the approval is no longer fresh, it raises 409 `APPROVAL_STALE` with `approval_status` and `reasons`, and audits a denial as `approval.require`.
 
 ## Telemetry
 

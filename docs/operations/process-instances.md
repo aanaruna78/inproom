@@ -65,6 +65,8 @@ POST /v1/projects/{p}/process-instances/{id}/settle
 - `send_again`: the worker sends it once more. You accept that it may then have run twice.
 - `fail`: the stage ends with `failed`, so the definition's retries or its failed transition apply.
 
+A tool write whose result is unknown is held the same way; settling it moves no stage (see [tool-broker.md](tool-broker.md#settling-an-unknown-write)).
+
 ### A known result that cannot move the stage
 
 If the engine refuses to move the stage after its action finished, the result stays recorded and is not sent again. The instance is held with `PROCESS_STAGE_BLOCKED`, and the hold message gives the engine's reason. Since INPROOM-284, publication refuses the one known cause, evidence on an agent stage, but versions published before it can still have it. Migrate the instance to a version that does not need it, or cancel it. `resume` reuses the same result and is held again.
@@ -117,5 +119,5 @@ An instance whose agent action is in flight is refused, because moving it would 
 
 - Agent stages can only run existing model tasks (`knowledge.answer@1`). No action is marked repeatable, so every unknown result needs a person.
 - Approvals bind to proposal versions and count only while fresh (INPROOM-43): see [process-approvals.md](process-approvals.md).
-- Tool allowlists are checked, not enforced (INPROOM-44).
+- Tool calls run only through the broker, only on a stage that lists them (INPROOM-44): see [tool-broker.md](tool-broker.md).
 - Throughput is that of the sync worker. Revisit a workflow engine at scale (ADR-004).
