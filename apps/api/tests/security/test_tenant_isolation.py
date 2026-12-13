@@ -187,6 +187,15 @@ ROUTES: dict[tuple[str, str], str] = {
         "/v1/projects/{project_id}/process-instances/{instance_id}/tools/{tool}",
     ): "project_scoped",  # INPROOM-292
     ("GET", "/v1/projects/{project_id}/process-instances/{instance_id}/tools"): "project_scoped",
+    # INPROOM-300
+    ("GET", "/v1/projects/{project_id}/evidence"): "project_scoped",
+    ("GET", "/v1/projects/{project_id}/evidence/export"): "project_scoped",
+    ("GET", "/v1/projects/{project_id}/evidence/{chain}"): "project_scoped",
+    ("GET", "/v1/projects/{project_id}/audit-events"): "project_scoped",
+    ("GET", "/v1/projects/{project_id}/audit-events/export"): "project_scoped",
+    ("GET", "/v1/evidence/export"): "tenant_collection",
+    ("GET", "/v1/audit-events"): "tenant_collection",
+    ("GET", "/v1/audit-events/export"): "tenant_collection",
     # INPROOM-240: customer model keys
     ("POST", "/v1/model-keys"): "tenant_collection",
     ("GET", "/v1/model-keys"): "tenant_collection",
@@ -412,7 +421,10 @@ def _request(client, method, path_template, tenant_ids: Tenant, headers):
         tool="knowledge.retrieve",
         key_id=tenant_ids.model_key,
         instance_id=tenant_ids.instance,
+        chain="write:00000000-0000-0000-0000-000000000000:jira.write",
     )
+    if path_template.endswith("/export"):  # INPROOM-300: an export needs a bounded range
+        path += "?from=2026-01-01T00:00:00Z&to=2026-02-01T00:00:00Z"
     if (
         path_template.endswith(("/repositories", "/jira/projects", "/confluence/spaces"))
         and "{connection_id}" in path_template

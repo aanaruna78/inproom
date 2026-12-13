@@ -38,6 +38,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/audit-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tenant's audit events, newest first. Tenant admins and auditors */
+        get: operations["list_tenant_events_v1_audit_events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/audit-events/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export the tenant's audit events as NDJSON (at most 93 days). Tenant admins, auditors */
+        get: operations["export_tenant_events_v1_audit_events_export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/connections": {
         parameters: {
             query?: never;
@@ -254,6 +288,23 @@ export interface paths {
         put?: never;
         /** Generate (or rotate) a Jira/Confluence webhook secret; returned once, never shown again */
         post: operations["rotate_webhook_secret_v1_connections__connection_id__webhook_secret_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/evidence/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export the tenant's evidence chains as NDJSON (at most 93 days). Tenant admins, auditors */
+        get: operations["export_tenant_chains_v1_evidence_export_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -519,6 +570,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{project_id}/audit-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The project's audit events, newest first. Project admins and auditors */
+        get: operations["list_project_events_v1_projects__project_id__audit_events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/audit-events/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export the project's audit events as NDJSON (at most 93 days). Audited */
+        get: operations["export_project_events_v1_projects__project_id__audit_events_export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects/{project_id}/code/files": {
         parameters: {
             query?: never;
@@ -742,6 +827,57 @@ export interface paths {
         post?: never;
         /** Delete a document: its content is withheld at once and purged by the retention policy */
         delete: operations["remove_v1_projects__project_id__documents__document_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Evidence chains of the project's external mutations, newest first. Project admins and auditors */
+        get: operations["list_chains_v1_projects__project_id__evidence_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/evidence/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export the project's evidence chains as NDJSON (at most 93 days). Audited */
+        get: operations["export_chains_v1_projects__project_id__evidence_export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/evidence/{chain}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One evidence chain, every record, and its integrity recomputed now. Project admins and auditors */
+        get: operations["get_chain_v1_projects__project_id__evidence__chain__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2250,6 +2386,44 @@ export interface components {
             /** Status */
             status: string;
         };
+        /** AuditEvent */
+        AuditEvent: {
+            /** Action */
+            action: string;
+            /** Actor Id */
+            actor_id: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Outcome */
+            outcome: string;
+            /** Payload Sha256 */
+            payload_sha256: string | null;
+            /** Project Id */
+            project_id: string | null;
+            /** Reason */
+            reason: string | null;
+            /** Target Id */
+            target_id: string | null;
+            /** Target Type */
+            target_type: string;
+            /** Trace Id */
+            trace_id: string | null;
+        };
+        /** AuditPage */
+        AuditPage: {
+            /** Items */
+            items: components["schemas"]["AuditEvent"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
         /** Body_replace_v1_projects__project_id__documents__document_id__put */
         Body_replace_v1_projects__project_id__documents__document_id__put: {
             /**
@@ -2398,6 +2572,87 @@ export interface components {
             next: number | null;
             /** Unfinished */
             unfinished: components["schemas"]["UnfinishedAttempt"][];
+        };
+        /** Chain */
+        Chain: {
+            /** Chain */
+            chain: string;
+            /**
+             * First At
+             * Format: date-time
+             */
+            first_at: string;
+            /**
+             * Instance Id
+             * Format: uuid
+             */
+            instance_id: string;
+            integrity: components["schemas"]["Integrity"];
+            /**
+             * Last At
+             * Format: date-time
+             */
+            last_at: string;
+            /**
+             * Project Id
+             * Format: uuid
+             */
+            project_id: string;
+            /** Proposal */
+            proposal: {
+                [key: string]: unknown;
+            } | null;
+            /** Records */
+            records: components["schemas"]["EvidenceRow"][];
+            /** Rows */
+            rows: number;
+            /** Status */
+            status: string | null;
+            /** Tool */
+            tool: string | null;
+        };
+        /** ChainPage */
+        ChainPage: {
+            /** Items */
+            items: components["schemas"]["ChainSummary"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** ChainSummary */
+        ChainSummary: {
+            /** Chain */
+            chain: string;
+            /**
+             * First At
+             * Format: date-time
+             */
+            first_at: string;
+            /**
+             * Instance Id
+             * Format: uuid
+             */
+            instance_id: string;
+            integrity: components["schemas"]["Integrity"];
+            /**
+             * Last At
+             * Format: date-time
+             */
+            last_at: string;
+            /**
+             * Project Id
+             * Format: uuid
+             */
+            project_id: string;
+            /** Proposal */
+            proposal: {
+                [key: string]: unknown;
+            } | null;
+            /** Rows */
+            rows: number;
+            /** Status */
+            status: string | null;
+            /** Tool */
+            tool: string | null;
         };
         /** Change */
         Change: {
@@ -2990,6 +3245,30 @@ export interface components {
             /** Ref */
             ref: string;
         };
+        /** EvidenceRow */
+        EvidenceRow: {
+            /** Actor */
+            actor: {
+                [key: string]: unknown;
+            };
+            /** Kind */
+            kind: string;
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /** Prev Sha256 */
+            prev_sha256: string;
+            /**
+             * Recorded At
+             * Format: date-time
+             */
+            recorded_at: string;
+            /** Seq */
+            seq: number;
+            /** Sha256 */
+            sha256: string;
+        };
         /** Explanation */
         Explanation: {
             keyword: components["schemas"]["KeywordScore"] | null;
@@ -3277,6 +3556,13 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /** Integrity */
+        Integrity: {
+            /** Ok */
+            ok: boolean;
+            /** Problems */
+            problems: string[];
         };
         /** InvalidateRequest */
         InvalidateRequest: {
@@ -6442,6 +6728,95 @@ export interface operations {
             };
         };
     };
+    list_tenant_events_v1_audit_events_get: {
+        parameters: {
+            query?: {
+                /** @description An action, or a prefix such as `tool.*` */
+                action?: string | null;
+                outcome?: ("SUCCESS" | "DENIED" | "FAILED") | null;
+                actor?: string | null;
+                project?: string | null;
+                /** @description ISO 8601 with a time zone; inclusive */
+                from?: string | null;
+                /** @description ISO 8601 with a time zone; exclusive */
+                to?: string | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditPage"];
+                };
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    export_tenant_events_v1_audit_events_export_get: {
+        parameters: {
+            query?: {
+                /** @description ISO 8601 with a time zone; inclusive */
+                from?: string | null;
+                /** @description ISO 8601 with a time zone; exclusive */
+                to?: string | null;
+                action?: string | null;
+                outcome?: ("SUCCESS" | "DENIED" | "FAILED") | null;
+                actor?: string | null;
+                project?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description NDJSON: a header, one line per item, a trailer */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-ndjson": unknown;
+                };
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     list_connections_v1_connections_get: {
         parameters: {
             query?: never;
@@ -7162,6 +7537,47 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    export_tenant_chains_v1_evidence_export_get: {
+        parameters: {
+            query?: {
+                /** @description ISO 8601 with a time zone; inclusive */
+                from?: string | null;
+                /** @description ISO 8601 with a time zone; exclusive */
+                to?: string | null;
+                tool?: string | null;
+                status?: ("started" | "succeeded" | "failed" | "not_sent" | "unknown" | "settled") | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description NDJSON: a header, one line per item, a trailer */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-ndjson": unknown;
+                };
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -8035,6 +8451,111 @@ export interface operations {
             };
         };
     };
+    list_project_events_v1_projects__project_id__audit_events_get: {
+        parameters: {
+            query?: {
+                /** @description An action, or a prefix such as `tool.*` */
+                action?: string | null;
+                outcome?: ("SUCCESS" | "DENIED" | "FAILED") | null;
+                actor?: string | null;
+                /** @description ISO 8601 with a time zone; inclusive */
+                from?: string | null;
+                /** @description ISO 8601 with a time zone; exclusive */
+                to?: string | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditPage"];
+                };
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    export_project_events_v1_projects__project_id__audit_events_export_get: {
+        parameters: {
+            query?: {
+                /** @description ISO 8601 with a time zone; inclusive */
+                from?: string | null;
+                /** @description ISO 8601 with a time zone; exclusive */
+                to?: string | null;
+                action?: string | null;
+                outcome?: ("SUCCESS" | "DENIED" | "FAILED") | null;
+                actor?: string | null;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description NDJSON: a header, one line per item, a trailer */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-ndjson": unknown;
+                };
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     file_symbols_v1_projects__project_id__code_files_get: {
         parameters: {
             query: {
@@ -8722,6 +9243,156 @@ export interface operations {
             };
             /** @description problem+json */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_chains_v1_projects__project_id__evidence_get: {
+        parameters: {
+            query?: {
+                instance?: string | null;
+                tool?: string | null;
+                status?: ("started" | "succeeded" | "failed" | "not_sent" | "unknown" | "settled") | null;
+                /** @description ISO 8601 with a time zone; inclusive */
+                from?: string | null;
+                /** @description ISO 8601 with a time zone; exclusive */
+                to?: string | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChainPage"];
+                };
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    export_chains_v1_projects__project_id__evidence_export_get: {
+        parameters: {
+            query?: {
+                /** @description ISO 8601 with a time zone; inclusive */
+                from?: string | null;
+                /** @description ISO 8601 with a time zone; exclusive */
+                to?: string | null;
+                instance?: string | null;
+                tool?: string | null;
+                status?: ("started" | "succeeded" | "failed" | "not_sent" | "unknown" | "settled") | null;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description NDJSON: a header, one line per item, a trailer */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-ndjson": unknown;
+                };
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_chain_v1_projects__project_id__evidence__chain__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                chain: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Chain"];
+                };
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

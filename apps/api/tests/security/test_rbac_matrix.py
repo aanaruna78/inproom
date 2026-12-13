@@ -278,6 +278,15 @@ ROUTE_RULES: dict[tuple[str, str], tuple[str, str | None]] = {
         "project.read",
     ),
     ("GET", "/v1/projects/{project_id}/process-instances/{instance_id}/tools"): ("project", "project.read"),
+    # INPROOM-300: evidence and audit query and export
+    ("GET", "/v1/projects/{project_id}/evidence"): ("project", "audit.read"),
+    ("GET", "/v1/projects/{project_id}/evidence/export"): ("project", "audit.read"),
+    ("GET", "/v1/projects/{project_id}/evidence/{chain}"): ("project", "audit.read"),
+    ("GET", "/v1/projects/{project_id}/audit-events"): ("project", "audit.read"),
+    ("GET", "/v1/projects/{project_id}/audit-events/export"): ("project", "audit.read"),
+    ("GET", "/v1/evidence/export"): ("tenant", "audit.read"),
+    ("GET", "/v1/audit-events"): ("tenant", "audit.read"),
+    ("GET", "/v1/audit-events/export"): ("tenant", "audit.read"),
     ("GET", "/v1/model-keys"): ("tenant", "tenant.model_key.manage"),
     ("GET", "/v1/model-keys/{key_id}"): ("connection", "tenant.model_key.manage"),
     ("PUT", "/v1/model-keys/{key_id}/secret"): ("connection", "tenant.model_key.manage"),
@@ -346,6 +355,8 @@ BUSINESS_RULE = {
     ("GET", "/v1/projects/{project_id}/process-instances/{instance_id}/proposals/{version}"): "404",
     # INPROOM-292: a stale expected_entry (409) before any stage or tool check.
     ("POST", "/v1/projects/{project_id}/process-instances/{instance_id}/tools/{tool}"): "409",
+    # INPROOM-300: the shared world has no evidence chain named in the path.
+    ("GET", "/v1/projects/{project_id}/evidence/{chain}"): "404",
     # The shared world never runs the derive job: authorized readers get 409 NOT_PARSED (INPROOM-167).
     (
         "GET",
@@ -628,7 +639,10 @@ def _call(client, method, path, world: World, headers):
         tool="knowledge.retrieve",
         key_id=world.model_key,
         instance_id=world.instance,
+        chain="write:00000000-0000-0000-0000-000000000000:jira.write",
     )
+    if path.endswith("/export"):  # INPROOM-300: an export needs a bounded range
+        url += "?from=2026-01-01T00:00:00Z&to=2026-02-01T00:00:00Z"
     if path.startswith("/v1/connections/{connection_id}/") and path.endswith(
         ("/repositories", "/projects", "/spaces")
     ):
