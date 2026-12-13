@@ -13,7 +13,7 @@
 | ADR-009 | SaaS-first with architecture compatible with VPC/on-prem | Evaluate | Commercial deployment flexibility |
 | ADR-010 | Kubernetes conditional on scale, not required for first local pilot | Evaluate | Operational simplicity |
 | ADR-011 | Encrypted BYOK credentials via key management and tool broker | Proposed | Credential isolation |
-| ADR-012 | Immutable approval/audit events, exact proposal-version binding | Proposed | Reproducibility |
+| ADR-012 | Immutable approval/audit events, exact proposal-version binding | **Accepted** 2026-12-13 ([record](#adr-012)) | Reproducibility |
 
 ## Approval records
 
@@ -80,6 +80,20 @@ PostgreSQL + pgvector initially; the graph projection may evolve.
   - Switching the embedding model needs a reindex; until it finishes, search returns less.
 - **Alternatives:** a dedicated vector or graph database was neither built nor benchmarked. No load test at production size is recorded.
 - **Review when:** graph queries or vector volume outgrow PostgreSQL. ADR-002 keeps that move possible, because the projections can be rebuilt.
+
+### ADR-012
+Approvals and audit events are immutable, and an approval binds to one exact proposal version.
+
+- **Accepted:** 13 December 2026, with INPROOM-43 delivered and in QA (QA retest of INPROOM-291 pending). **Approved by:** Arunachalam.
+- **Built in:** E06-S03, INPROOM-43 (INPROOM-285 to 287; QA fixes INPROOM-288 to 291). See [approvals](../operations/process-approvals.md).
+- **Consequences:**
+  - A proposal is an immutable version, with its sources pinned to exact revisions and a SHA-256 of its canonical content, as PostgreSQL stores it. A vote names the version and the hash its approver reviewed.
+  - Proposals, votes, the process journal and audit events are insert-only for the application role, with tenant row-level security. Nothing is rewritten; a stale approval stays in the history with its reasons.
+  - An approval counts only while it is fresh: the latest version and intact; its sources unchanged and visible; not expired (7 days by default, or the stage's setting); and the approver still allowed and not a proposer. It is judged by the policy of the definition version it was submitted under, so a migration never approves earlier work.
+  - `approvals.require` checks freshness again immediately before anything acts on an approval (the stage move now; the tool broker in INPROOM-44), and audits refusals.
+  - The cost: a changed source or a new version needs fresh approvals, and approvals that expire must be given again.
+- **Alternatives:** signing approvals with a key management service was not chosen, so approvals keep working during a KMS outage; integrity rests on the insert-only tables and the recomputed hash. A tamper-evident chain over audit events was not built.
+- **Review when:** approvals must be verifiable outside the database (for example by an external auditor), or a regulation asks for signed approval records.
 
 ## Review checklist
 Validate deployment and tenancy model, graph implementation, source-version protocol, Jira/Confluence field mappings, Git provider scope, model-provider API terms, data retention/residency, threat model, test sandbox security, quality evaluation, and ownership of production sign-off. Each approved ADR should record date, decision makers, alternatives and operational consequences.
