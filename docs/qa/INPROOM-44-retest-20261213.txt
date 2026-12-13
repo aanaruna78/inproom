@@ -1,0 +1,46 @@
+INPROOM-44 retest — 13 December 2026 (Asia/Kolkata)
+Baseline main5f2c413ac53eaba6f47aa98cf37b9306af72ba60.
+CI49089213294 independently verified completed/success on this exact SHA:
+https://github.com/aanaruna78/inproom/actions/runs/49089213294
+
+DECISION
+INPROOM-295,296,297: functional retest PASS; close Done.
+INPROOM-298: original audit symptoms fixed, but integration with the existing role-matrix expectations remains incomplete. Keep In Progress until the test-only compatibility update is on main and reverified.
+INPROOM-44: keep In Progress; overall sign-off withheld for that remaining regression-suite failure.
+No new duplicate bug created: the expectation conflict is a follow-through item on298's changed audit behavior.
+
+BASELINE RESULTS (unmodified product and existing tests)
+90 targeted tests pass (87.81s): QA's original9 probes unchanged;13 newly committed fix regressions; existing registry/broker/write/ledger/resilience/dedicated broker/approval/instance suites.
+An additional positive agent-write probe passes (1.96s): valid approval -> agent-stage write sent once; repeated ref reuses ledger and provider result. Its setup was corrected to supply the agent task's required question; the initial setup422 was a QA fixture issue, not a product finding.
+Ruff/format, web TypeScript, OpenAPI/process schema and RBAC-document drift checks pass.
+Alembic upgrade head confirms dedicated QA DB current at0044; no new migration required.
+Focused full actor/tenant suite on unmodified main:20 failed,32 passed,3481 deselected (63.21s). Failures are all the stale-entry POST tool cases' old audit assertion, not incorrect access decisions. Exact failure below.
+
+FIX VERIFICATION
+295: HR page300/unknown page rejected before fake adapter, deleted local page rejected, valid new-page creation still works. Jira wrong key prefix rejected and ABC issue accepted. Original out-of-space QA probe passes.
+296: for_agent has proposal= and dispatches writes through shared gates. Missing proposal and free input return controlled/audited refusals. Positive approved agent write and ledger reuse also pass.
+297: named hash is checked before completed-effect reuse. Wrong SHA256 now409 PROPOSAL_CHANGED with current hash; exact ref reused, one fake send total. Original QA probe passes.
+298: stale entry, bad input shape, NUL and held-instance cases now each produce exactly one tool.call/DENIED audit, with correct code and no payload. Prior correctly audited refusals remain single records. Original4 QA cases and new regression cases pass.
+
+REMAINING EXPECTATION CONFLICT (298)
+Existing tests/security/process_routes.py sends expected_entry999 for POST tools intentionally, so a project-authorized actor reaches PROCESS_STATE_CHANGED409 before stage checks. tests/security/test_rbac_matrix.py::test_route_x_role currently asserts denials==[] for these business refusals (aroundline806). The298 fix correctly adds one tool.call/DENIED audit. Thus20 actor cases fail only the no-audit assertion; response/status assertions pass. Do not remove the new audit to satisfy the old test.
+
+CONCRETE PROPOSED TEST-ONLY UPDATE
+Attached role-matrix-expectation.patch (4 lines) changes only the POST tools business-refusal branch:
+- require PROCESS_STATE_CHANGED;
+- require exactly one tool.call denial on the expected project;
+- retain existing403/404 permission-denial and other-route assertions unchanged.
+This was applied ONLY in the isolated QA worktree for diagnosis, not on main. Ruff/format and git diff --check pass. With this patch, the SAME selected full role/tenant suite passes52/52 (58.95s). That result is evidence for the proposed patch, not a claim that unmodified main passes. No application-code change is needed for the remaining failure.
+Recommended next step: apply/commit the supplied test expectation patch, run the focused matrix/CI, and request final retest of298/story44.
+
+EVIDENCE/BOUNDARIES
+Logs include targeted,agent-positive,roles (unmodified),role-first-failure,roles-with-proposed-patch,checks,migrate and patch checks. Bundle includes both independent QA files, updated runbook and SHA256 checksums. Full reproduction examples below.
+Tests use local PostgreSQL/object store, isolated fixture tenants, signed identities and supplied fake write adapter. No real write adapter installed or exercised; no external system write. No full repository/browser/load test claimed. Updated docs/AGENTS.md followed; no intrusive assessments.
+QA checkout:/tmp/inproom-44-retest-20261213 (baseline5f2c413). Owner's original workspace remains unchanged except new QA report/positive probe and ignored artifacts. Existing modified AGENTS.md and prior QA files preserved. No product changes, commits, pushes or merges by QA. Proposed test patch remains uncommitted in the isolated worktree only.
+
+REPRODUCE FROM apps/api (local test settings exported, real model routes disabled)
+python -m pytest -q tests/qa_inproom44.py tests/test_tool_broker_qa_fixes_integration.py tests/test_tool_registry_unit.py tests/test_tool_broker_integration.py tests/test_tool_writes_integration.py tests/test_tool_writes_resilience_integration.py tests/security/test_tool_broker_security.py tests/test_process_approvals_integration.py tests/test_process_approval_races_integration.py tests/test_process_instances_integration.py tests/test_process_instances_api_integration.py --tb=short
+python -m pytest -q tests/qa_inproom44_retest_extension.py --tb=short
+INPROOM_FULL_MATRIX=1 python -m pytest -q tests/security/test_rbac_matrix.py tests/security/test_tenant_isolation.py -k tools --tb=short
+
+Report:docs/qa/INPROOM-44-retest-20261213.txt.

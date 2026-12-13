@@ -1,0 +1,60 @@
+INPROOM-44 independent QA — 13 December 2026 (Asia/Kolkata)
+Verdict: FAIL. Sign-off withheld. Return story In Progress for fixes and retest.
+Baseline: 9bf8cbe711e41470dfd702f840a5e7ee7e7dda57 (origin/main).
+CI49084242821 independently verified completed/success on this exact SHA:
+https://github.com/aanaruna78/inproom/actions/runs/49084242821
+All three implementation sub-tasks292,293,294 were Done with the story In Review.
+
+EXECUTED CHECKS
+Migration0044: pass on new dedicated inproom_qa44_test DB; no development DB reset.
+Existing targeted suites:68 passed in49.93s. Registry/error mapping/input schemas, broker reads, write gates/ledger, crashes/timeouts/races, dedicated broker role/ownership cases and approval/instance regressions.
+Independent acceptance probes:7 failed,2 passed in7.08s; failures group into4 bugs below. The two passing probes confirm success/failure writes are audited as tool.write. The failed audit probes concern denied attempts, not those write outcomes.
+Sampled tool route/role/tenant cases:10 passed,756 deselected in3.76s.
+Expanded full actor matrix for the two tool routes plus their tenant cases:52 passed,3481 deselected in47.33s. This is exhaustive for the selected tool routes, not the whole repository matrix.
+Schema-to-migration and forced-RLS/policy checks:2 passed,12 deselected in0.77s.
+Ruff lint/format, OpenAPI/process-definition schema and RBAC document drift, web TypeScript:pass. Independent probe file also Ruff clean/formatted.
+Existing warnings only:AnyIO alias deprecation, pgvector/computed-default reflection.
+
+FILED BUGS (each blocks INPROOM-44)
+INPROOM-295 (High), sub-task293, AC1/2/5:
+Confluence target source/page membership not checked. Project selects ENG; local fake page300 belongs to HR. Submit/approve target {source_id:<ENG UUID>,page_id:"300"}; confluence.write returns200 ledger:sent and the fake adapter receives that mismatched target. _in_scope validates only ACTIVE source_id, not referenced page membership. Expected TOOL_SCOPE_DENIED before adapter invocation. This is a framework contract failure proved against the supplied fake, not a claim of a real unauthorized write. No live adapter is installed.
+Probe:test_confluence_target_page_matches_selected_space.
+
+INPROOM-296 (Medium), sub-task292, AC1/2/4:
+for_agent on an allowed confluence.write agent stage with authorized starter raises AssertionError in broker.run (assert t.adapter is not None), instead of a controlled missing-proposal/unavailable error. It always takes the read dispatch path; its signature cannot name a proposal. Expected shared write gates/ledger support or stable refusal, preserving approval requirements. Model tasks choosing tools remain out of scope; the direct internal entry point is in scope.
+Probe:test_agent_write_has_a_controlled_missing_proposal_error.
+
+INPROOM-297 (Medium), sub-task293, AC2:
+After a legitimate fake write succeeds, a NEW request key naming the same entry/version with sha256 all zeros returns200 ledger:reused. Expected409 PROPOSAL_CHANGED. The completed-effect fast path runs before identity/hash validation. Correct receipt reuse must still validate which proposal the caller named. Only1 fake send occurred; no duplicate-write claim or requirement to re-send/re-evaluate all historical freshness gates.
+Probe:test_ledger_retry_still_checks_named_hash.
+
+INPROOM-298 (Medium), sub-task294, AC1/6 and handoff scenario2:
+Wrong expected_entry, invalid input shape, NUL query and held-instance calls correctly return409/422, but produce no tool.call/DENIED audit. All4 cases independently observed count0 instead of1. Expected consistent denied-attempt telemetry promised by story/handoff, without payload/secrets. Existing baseline test checks audit count for its earlier403/404 cases only. Runbook's narrower403/404 wording should be reconciled with the handoff/story.
+Probe:test_refused_call_has_tool_call_denial_audit[entry/invalid/nul/held].
+
+DUPLICATE CHECK/LINKS
+Searched all INPROOM Bugs for broker/tool.call/tool ledger and TOOL_SCOPE_DENIED/TOOL_INPUT_INVALID/for_agent/ledger reuse. Existing291,254,284,283 concern other resolved behavior, not these findings; no matching duplicate. Created295–298, linked Blocks to44 and Relates to affected292/293/294. Each description has setup, payload/actions, observed/expected results, locations, limits and test identity.
+
+HANDOFF SCENARIOS AND AC COVERAGE
+1.Reads/listing:registry schemas/availability, knowledge retrieve, Jira selected-source reads/rate-limit recovery, Confluence page visibility, git source selection pass existing tests. ci.read and uninstalled public write adapters give controlled unavailable as documented. Existing knowledge.search adapter delegates to the existing scoped search; registry/unit coverage passes.
+2.Refusals:off-stage/unknown, role/read-only, cross-source/project, stale entry, invalid/NUL input and held-instance responses pass baseline. Complete denial telemetry fails298. Out-of-space write target fails295.
+3.Write gates:write_mode, exact fresh approval, source/rights changes, superseded proposal, project scope/quorum/expiry policy and approved body/target passing tests. Post-success named-hash validation fails297. Target source/page relationship fails295.
+4.At-most-once:known result reuse, refusal reuse, not_sent retry, crash grace then hold, timeout/unknown hold, settle send_again/fail and two concurrent calls pass with fake provider. No autonomous repeated provider write observed in these baseline cases.
+5.Agent steps:read tool/starter membership and read-only checks pass existing tests. Write dispatch fails296.
+6.Project/tenant isolation:52 focused full-role/tenant cases pass; declared source UUID checks pass.295 is a different target-membership gap within the local fake site.
+AC6:runbook/contracts/web types and write audit/outbox exist and checks pass; denied telemetry gaps tracked298.
+
+SCOPE/DEVIATION
+No real Jira/Confluence/Git/CI write adapter is installed. This is an explicit agreed story boundary, not itself a filed defect. Writes were tested only through tests/fakes/tool_writes.py. External provider functionality and credentials were not exercised. No production/external system writes or intrusive assessments were performed.
+No full-repository suite, browser UI or production-load test claimed. Screens and real write adapters are outside this story.
+
+REPRODUCE
+Checkout baseline9bf8cbe, migrate a dedicated local database to0044, export normal local test settings with INPROOM_MODELS and INPROOM_MODEL_ROUTES empty. From apps/api:
+python -m pytest -q tests/test_tool_registry_unit.py tests/test_tool_broker_integration.py tests/test_tool_writes_integration.py tests/test_tool_writes_resilience_integration.py tests/security/test_tool_broker_security.py tests/test_process_approvals_integration.py tests/test_process_approval_races_integration.py tests/test_process_instances_integration.py tests/test_process_instances_api_integration.py --tb=short
+python -m pytest -q tests/qa_inproom44.py --tb=short
+INPROOM_FULL_MATRIX=1 python -m pytest -q tests/security/test_rbac_matrix.py tests/security/test_tenant_isolation.py -k tools --tb=short
+python -m pytest -q tests/test_rls_integration.py -k 'test_code_schema_matches_migrated_database or test_rls_forced_and_policy_present_on_every_table'
+
+ARTIFACTS/CHANGES
+Report:docs/qa/INPROOM-44-20261213.txt; independent source:apps/api/tests/qa_inproom44.py (run explicitly; excluded by normal filename collection). Bundle includes logs, probe, helpers/fake, baseline broker/target code, migration and runbook with checksums.
+QA used isolated checkout /tmp/inproom-44-qa-20261213 to preserve user's modified docs/AGENTS.md and prior untracked artifacts. No product fixes, commits or pushes. Only new QA source/report and ignored build evidence added to original workspace. Fix295–298 and return for QA retest; do not close story yet.

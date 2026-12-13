@@ -1,0 +1,34 @@
+INPROOM-291 / INPROOM-43 final QA — 13 December 2026 (Asia/Kolkata)
+Verdict: PASS. Close INPROOM-291 and INPROOM-43 as Done.
+
+Baseline: 302b9a4b30818740cece778263964b48458f108b on origin/main.
+Product fix: d8a63e4cf946a0fdfce405dc2564659dac990aed (0043).
+QA probes/reports committed by owner in 8763917; ADR-012 recorded Accepted in 302b9a4 with Arunachalam's approval.
+CI independently verified completed/success:
+- Fix d8a63e4: run49076366838, https://github.com/aanaruna78/inproom/actions/runs/49076366838
+- Tested head302b9a4: run49077887071, https://github.com/aanaruna78/inproom/actions/runs/49077887071
+
+Executed in an isolated detached worktree to preserve the owner's modified AGENTS.md and local untracked QA files. Application module location confirmed within that worktree. Original workspace not fast-forwarded/overwritten.
+Dedicated existing inproom_qa43_test database upgraded from0042 to0043; no development DB reset. No live model or external write executed. Standard functional/integration/regression tests within updated AGENTS.md scope.
+
+RESULTS
+57 targeted tests passed in39.40s: both independent QA files, proposal unit/integration, approval/migration, race, process instance/API and dedicated process security suites. All11 independent QA cases pass unchanged, including the formerly failing migration test and INPROOM-288/289/290 regression probes.
+82 sampled process-instance route-role/tenant boundary tests passed,674 deselected,20.58s. Not an exhaustive matrix.
+Ruff lint and format: pass (356 files); OpenAPI/process-definition schema and RBAC-document drift checks:pass; web TypeScript:pass.
+Migration upgrade0043:pass. Read-only backfill verification: no NULL proposal process_version; historical entry2 proposals retain process_version1 while current instances are version2, matching the first subsequent migration's original version. RLS enabled and forced on process_instances/process_steps/process_proposals after migration.
+Only existing AnyIO alias deprecation warning observed.
+
+INPROOM-291 RETEST
+Original independent probe passes: one approval out of two remains pending after migration to a one-approver definition. Historical GET no longer reports approved, and approvals.require rejects with APPROVAL_STALE.
+Additional committed regression test confirms proposal.process_version=1, needed2, one approver; the new entry has no proposal and refuses a vote with PROPOSAL_REQUIRED; submitting a new proposal there records process_version2, and one approval can finish it. The old proposal still remains pending afterwards.
+Implementation review: policy_stage loads the proposal's recorded immutable definition version, used by historical read rendering and require; migration0043 backfills that version from journal entries.
+
+STORY CLOSEOUT
+INPROOM-285/286/287 and bugs288/289/290 verified Done in Jira. INPROOM-42 dependency Done. Only remaining291 now passes. ADR-012 is recorded Accepted with owner approval. Prior QA findings are resolved; current regression checks pass. QA sign-off granted for INPROOM-43.
+
+REPRODUCTION
+In a checkout of302b9a4 with dependencies and a dedicated test DB at migration0043, export local settings with real model routes disabled, then run from apps/api:
+python -m pytest -q tests/test_qa_inproom43.py tests/test_qa_inproom43_retest.py tests/test_process_proposals_unit.py tests/test_process_proposals_integration.py tests/test_process_approvals_integration.py tests/test_process_approval_races_integration.py tests/test_process_instances_integration.py tests/test_process_instances_api_integration.py tests/security/test_process_approval_security.py tests/security/test_process_instance_security.py --tb=short
+python -m pytest -q tests/security/test_rbac_matrix.py tests/security/test_tenant_isolation.py -k process-instances
+
+No full-suite, browser, production-load or live-provider execution is claimed. No new product code or tests changed by QA, no commits/pushes. This final report and evidence bundle are the only new workspace artifacts; user's existing files preserved. No requested standard QA check skipped.
