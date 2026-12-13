@@ -30,6 +30,8 @@ def instance_body(method: str, path: str) -> dict | None:
             "proposal_version": 1,
             "proposal_sha256": "0" * 64,
         }
+    if "/tools/" in path:  # INPROOM-292
+        return {"expected_entry": STALE, "input": {}}
     if path.endswith("/settle"):
         return {"decision": "fail", "reason": "security suite"}
     return {"reason": "security suite"}  # hold, resume, cancel

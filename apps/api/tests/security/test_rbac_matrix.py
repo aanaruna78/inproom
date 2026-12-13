@@ -272,6 +272,12 @@ ROUTE_RULES: dict[tuple[str, str], tuple[str, str | None]] = {
         "project",
         "project.read",
     ),
+    # INPROOM-292: the broker then checks the stage, the caller on it and the tool's own permission.
+    ("POST", "/v1/projects/{project_id}/process-instances/{instance_id}/tools/{tool}"): (
+        "project",
+        "project.read",
+    ),
+    ("GET", "/v1/projects/{project_id}/process-instances/{instance_id}/tools"): ("project", "project.read"),
     ("GET", "/v1/model-keys"): ("tenant", "tenant.model_key.manage"),
     ("GET", "/v1/model-keys/{key_id}"): ("connection", "tenant.model_key.manage"),
     ("PUT", "/v1/model-keys/{key_id}/secret"): ("connection", "tenant.model_key.manage"),
@@ -338,6 +344,8 @@ BUSINESS_RULE = {
     # INPROOM-285: a stale expected_entry (409); the world's instance has no proposal version 1 (404).
     ("POST", "/v1/projects/{project_id}/process-instances/{instance_id}/proposals"): "409",
     ("GET", "/v1/projects/{project_id}/process-instances/{instance_id}/proposals/{version}"): "404",
+    # INPROOM-292: a stale expected_entry (409) before any stage or tool check.
+    ("POST", "/v1/projects/{project_id}/process-instances/{instance_id}/tools/{tool}"): "409",
     # The shared world never runs the derive job: authorized readers get 409 NOT_PARSED (INPROOM-167).
     (
         "GET",
@@ -617,6 +625,7 @@ def _call(client, method, path, world: World, headers):
         key="sdlc" if path.startswith("/v1/process-definitions/") else f"doc:{world.document['document_id']}",
         edge_id=world.edge_id,
         task="knowledge.answer@1",
+        tool="knowledge.retrieve",
         key_id=world.model_key,
         instance_id=world.instance,
     )

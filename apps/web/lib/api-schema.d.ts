@@ -1502,6 +1502,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{project_id}/process-instances/{instance_id}/tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The current stage's tools: read or write, scope, the permission each needs, its input schema */
+        get: operations["list_tools_v1_projects__project_id__process_instances__instance_id__tools_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/process-instances/{instance_id}/tools/{tool}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run a tool for the current stage entry: it must be on the stage's tools, you must act on the stage, and its input must stay inside the project's sources. Checked immediately before the call. Requires Idempotency-Key */
+        post: operations["call_tool_v1_projects__project_id__process_instances__instance_id__tools__tool__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects/{project_id}/process-instances/{instance_id}/votes": {
         parameters: {
             query?: never;
@@ -5671,6 +5705,37 @@ export interface components {
             /** Next Cursor */
             next_cursor: string | null;
         };
+        /** StageTool */
+        StageTool: {
+            /** Available */
+            available: boolean;
+            /** Description */
+            description: string;
+            /** Input Schema */
+            input_schema: {
+                [key: string]: unknown;
+            };
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "read" | "write";
+            /** Permission */
+            permission: string;
+            /** Scope */
+            scope: string;
+            /** Tool */
+            tool: string;
+        };
+        /** StageTools */
+        StageTools: {
+            /** Entry */
+            entry: number;
+            /** Items */
+            items: components["schemas"]["StageTool"][];
+            /** Stage */
+            stage: string;
+        };
         /** StartIn */
         StartIn: {
             /**
@@ -5909,6 +5974,39 @@ export interface components {
             /** Projects */
             projects: components["schemas"]["TenantProjectUsage"][];
             tenant: components["schemas"]["Counters"];
+        };
+        /** ToolCallIn */
+        ToolCallIn: {
+            /**
+             * Expected Entry
+             * @description The stage entry you act on
+             */
+            expected_entry: number;
+            /**
+             * Input
+             * @description The tool's input (see GET …/tools)
+             */
+            input?: {
+                [key: string]: unknown;
+            };
+        };
+        /** ToolCallOut */
+        ToolCallOut: {
+            /** Entry */
+            entry: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "read" | "write";
+            /** Result */
+            result: unknown;
+            /** Scope */
+            scope: string;
+            /** Stage */
+            stage: string;
+            /** Tool */
+            tool: string;
         };
         /** Trace */
         Trace: {
@@ -10951,6 +11049,138 @@ export interface operations {
             };
             /** @description problem+json */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_tools_v1_projects__project_id__process_instances__instance_id__tools_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                instance_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StageTools"];
+                };
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    call_tool_v1_projects__project_id__process_instances__instance_id__tools__tool__post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "idempotency-key"?: string | null;
+            };
+            path: {
+                project_id: string;
+                instance_id: string;
+                tool: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ToolCallIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolCallOut"];
+                };
+            };
+            /** @description problem+json */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            504: {
                 headers: {
                     [name: string]: unknown;
                 };

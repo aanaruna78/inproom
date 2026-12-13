@@ -9628,6 +9628,80 @@
         "title": "SpaceOptions",
         "type": "object"
       },
+      "StageTool": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "input_schema": {
+            "additionalProperties": true,
+            "title": "Input Schema",
+            "type": "object"
+          },
+          "kind": {
+            "enum": [
+              "read",
+              "write"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "permission": {
+            "title": "Permission",
+            "type": "string"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool",
+          "kind",
+          "scope",
+          "permission",
+          "available",
+          "description",
+          "input_schema"
+        ],
+        "title": "StageTool",
+        "type": "object"
+      },
+      "StageTools": {
+        "properties": {
+          "entry": {
+            "title": "Entry",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/StageTool"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "stage": {
+            "title": "Stage",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage",
+          "entry",
+          "items"
+        ],
+        "title": "StageTools",
+        "type": "object"
+      },
       "StartIn": {
         "additionalProperties": false,
         "properties": {
@@ -10286,6 +10360,69 @@
           "projects"
         ],
         "title": "TenantUsage",
+        "type": "object"
+      },
+      "ToolCallIn": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_entry": {
+            "description": "The stage entry you act on",
+            "minimum": 1.0,
+            "title": "Expected Entry",
+            "type": "integer"
+          },
+          "input": {
+            "additionalProperties": true,
+            "description": "The tool's input (see GET \u2026/tools)",
+            "title": "Input",
+            "type": "object"
+          }
+        },
+        "required": [
+          "expected_entry"
+        ],
+        "title": "ToolCallIn",
+        "type": "object"
+      },
+      "ToolCallOut": {
+        "properties": {
+          "entry": {
+            "title": "Entry",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "read",
+              "write"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "result": {
+            "title": "Result"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          },
+          "stage": {
+            "title": "Stage",
+            "type": "string"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool",
+          "kind",
+          "scope",
+          "stage",
+          "entry",
+          "result"
+        ],
+        "title": "ToolCallOut",
         "type": "object"
       },
       "Trace": {
@@ -18256,6 +18393,178 @@
         "summary": "Settle an action whose result is unknown: send it again, or treat it as failed (project admins). Requires Idempotency-Key",
         "tags": [
           "process-instances"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/process-instances/{instance_id}/tools": {
+      "get": {
+        "operationId": "list_tools_v1_projects__project_id__process_instances__instance_id__tools_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "instance_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Instance Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StageTools"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "problem+json"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "The current stage's tools: read or write, scope, the permission each needs, its input schema",
+        "tags": [
+          "process-tools"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/process-instances/{instance_id}/tools/{tool}": {
+      "post": {
+        "operationId": "call_tool_v1_projects__project_id__process_instances__instance_id__tools__tool__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "instance_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Instance Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "tool",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z][a-z0-9_.]{1,59}$",
+              "title": "Tool",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToolCallIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolCallOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "problem+json"
+          },
+          "403": {
+            "description": "problem+json"
+          },
+          "404": {
+            "description": "problem+json"
+          },
+          "409": {
+            "description": "problem+json"
+          },
+          "422": {
+            "description": "problem+json"
+          },
+          "429": {
+            "description": "problem+json"
+          },
+          "502": {
+            "description": "problem+json"
+          },
+          "503": {
+            "description": "problem+json"
+          },
+          "504": {
+            "description": "problem+json"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Run a tool for the current stage entry: it must be on the stage's tools, you must act on the stage, and its input must stay inside the project's sources. Checked immediately before the call. Requires Idempotency-Key",
+        "tags": [
+          "process-tools"
         ]
       }
     },

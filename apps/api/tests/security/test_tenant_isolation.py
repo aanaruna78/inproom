@@ -182,6 +182,11 @@ ROUTES: dict[tuple[str, str], str] = {
         "GET",
         "/v1/projects/{project_id}/process-instances/{instance_id}/proposals/{version}",
     ): "project_scoped",
+    (
+        "POST",
+        "/v1/projects/{project_id}/process-instances/{instance_id}/tools/{tool}",
+    ): "project_scoped",  # INPROOM-292
+    ("GET", "/v1/projects/{project_id}/process-instances/{instance_id}/tools"): "project_scoped",
     # INPROOM-240: customer model keys
     ("POST", "/v1/model-keys"): "tenant_collection",
     ("GET", "/v1/model-keys"): "tenant_collection",
@@ -404,6 +409,7 @@ def _request(client, method, path_template, tenant_ids: Tenant, headers):
         key=f"doc:{tenant_ids.document['document_id']}",
         edge_id=1,
         task="knowledge.answer@1",
+        tool="knowledge.retrieve",
         key_id=tenant_ids.model_key,
         instance_id=tenant_ids.instance,
     )
