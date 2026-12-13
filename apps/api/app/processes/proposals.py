@@ -60,11 +60,12 @@ def versions(conn: Connection, row: dict[str, Any], entry: int | None = None) ->
     return [dict(r) for r in conn.execute(stmt).mappings()]
 
 
-def latest(conn: Connection, row: dict[str, Any]) -> dict[str, Any] | None:
+def latest(conn: Connection, row: dict[str, Any], entry: int | None = None) -> dict[str, Any] | None:
+    """The newest version of a stage entry (the current one by default)."""
     q = process_proposals.c
     stmt = (
         select(process_proposals)
-        .where(q.instance_id == row["id"], q.entry == row["entry"])
+        .where(q.instance_id == row["id"], q.entry == (entry or row["entry"]))
         .order_by(q.version.desc())
         .limit(1)
     )

@@ -9,6 +9,7 @@ import yaml
 from app.db import tenant_session
 from app.processes import runtime
 from tests import test_confluence_sources_integration as conf
+from tests.approval_helpers import proposed
 from tests.test_documents_integration import member
 from tests.test_process_definitions_integration import publish, source, v2
 from tests.test_process_pins_integration import put
@@ -70,13 +71,11 @@ def test_people_run_an_instance_to_the_end_by_the_stage_roles(acme):
     assert (stale.status_code, stale.json()["code"]) == (409, "PROCESS_STATE_CHANGED")
     moved = post(e, url(e, iid, "events"), {"outcome": "done", "expected_entry": 1}, dev)
     assert (moved.status_code, moved.json()["stage"]) == (200, "check")
-    assert (
-        post(e, url(e, iid, "votes"), {"decision": "approve", "expected_entry": 2}, viewer).status_code == 403
-    )
-    assert (
-        post(e, url(e, iid, "votes"), {"decision": "approve", "expected_entry": 2}, tl).json()["entry"] == 2
-    )
-    done = post(e, url(e, iid, "votes"), {"decision": "approve", "expected_entry": 2, "comment": "ok"}, tl2)
+    v1 = proposed(e.client, url(e, iid), 2, dev)  # INPROOM-43: votes name the version they approve
+    approve = {"decision": "approve", "expected_entry": 2} | v1
+    assert post(e, url(e, iid, "votes"), approve, viewer).status_code == 403
+    assert post(e, url(e, iid, "votes"), approve, tl).json()["entry"] == 2
+    done = post(e, url(e, iid, "votes"), approve | {"comment": "ok"}, tl2)
     assert (done.json()["stage"], done.json()["status"]) == ("finished", "completed")
     detail = e.client.get(url(e, iid), headers=viewer).json()
     assert [(s["kind"], s["to_stage"]) for s in detail["steps"]] == [

@@ -1559,7 +1559,7 @@ Index(
     process_proposals.c.version,
 )
 
-process_votes = Table(  # INPROOM-279: one vote per person per stage entry
+process_votes = Table(  # INPROOM-279; since INPROOM-286 one vote per person per proposal version
     "process_votes",
     metadata,
     Column("id", BigInteger, Identity(), primary_key=True),
@@ -1571,9 +1571,13 @@ process_votes = Table(  # INPROOM-279: one vote per person per stage entry
     Column("decision", Text, nullable=False),
     Column("comment", Text),
     _now(),
-    UniqueConstraint("instance_id", "entry", "voter", name="uq_process_votes_voter"),
+    Column("proposal_id", UUID(as_uuid=True), ForeignKey("process_proposals.id")),  # NULL: before INPROOM-43
+    Column("proposal_sha256", Text),
+    Column("voter_roles", JSONB, nullable=False, server_default=text("'[]'::jsonb")),
+    Column("expires_at", DateTime(timezone=True)),
     CheckConstraint("decision IN ('approve','reject')", name="ck_process_votes_decision"),
 )
+Index("ix_process_votes_proposal_voter", process_votes.c.proposal_id, process_votes.c.voter)
 
 process_effects = Table(  # INPROOM-280: the effect ledger, recorded before any external action is sent
     "process_effects",

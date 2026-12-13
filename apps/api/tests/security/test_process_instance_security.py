@@ -9,6 +9,7 @@ import uuid
 import pytest
 
 from tests import test_confluence_sources_integration as conf
+from tests.approval_helpers import proposed
 from tests.auth_helpers import bearer
 from tests.test_documents_integration import member
 
@@ -74,12 +75,10 @@ def test_nobody_approves_the_stage_they_ended(env):
     base = f"/v1/projects/{env.pid}/process-instances/{iid}"
     post(env, f"{base}/evidence", {"kind": "test_plan", "ref": "p", "expected_entry": 1}, qa)
     assert post(env, f"{base}/events", {"outcome": "done", "expected_entry": 1}, qa).json()["entry"] == 2
-    own = post(env, f"{base}/votes", {"decision": "approve", "expected_entry": 2}, qa)
+    approve = {"decision": "approve", "expected_entry": 2} | proposed(env.client, base, 2, qa)
+    own = post(env, f"{base}/votes", approve, qa)
     assert (own.status_code, own.json()["code"]) == (403, "SELF_APPROVAL_FORBIDDEN")
     tester = member(env, "t", "tester")  # no approval.decide
-    assert post(env, f"{base}/votes", {"decision": "approve", "expected_entry": 2}, tester).status_code == 403
+    assert post(env, f"{base}/votes", approve, tester).status_code == 403
     assert denials(env, "approval.decide") == 2
-    assert (
-        post(env, f"{base}/votes", {"decision": "approve", "expected_entry": 2}, qa2).json()["stage"]
-        == "test_design"
-    )
+    assert post(env, f"{base}/votes", approve, qa2).json()["stage"] == "test_design"

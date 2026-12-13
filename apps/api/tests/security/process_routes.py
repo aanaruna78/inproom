@@ -24,7 +24,12 @@ def instance_body(method: str, path: str) -> dict | None:
     if path.endswith("/proposals"):  # INPROOM-285
         return {"summary": "security suite", "body": {}, "expected_entry": STALE}
     if path.endswith("/votes"):
-        return {"decision": "approve", "expected_entry": STALE}
+        return {
+            "decision": "approve",
+            "expected_entry": STALE,
+            "proposal_version": 1,
+            "proposal_sha256": "0" * 64,
+        }
     if path.endswith("/settle"):
         return {"decision": "fail", "reason": "security suite"}
     return {"reason": "security suite"}  # hold, resume, cancel

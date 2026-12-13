@@ -444,21 +444,29 @@ def vote(
     decision: str,
     expected_entry: int | None,
     comment: str | None = None,
+    *,
+    proposal_version: int | None = None,
+    proposal_sha256: str | None = None,
 ) -> dict[str, Any]:
-    """A person approves or rejects an approval stage. Enough distinct approvals move it on `approved`; one
-    rejection moves it on `rejected`. The person who ended the previous stage cannot vote."""
+    """A person approves or rejects the current proposal version of an approval stage, naming the version and
+    its SHA-256 as they reviewed it (INPROOM-286). Enough FRESH approvals of that version move the stage on
+    `approved` (see app.processes.approvals); one rejection moves it on `rejected`. Whoever ended the previous
+    stage, or submitted the version, cannot vote."""
+    from app.processes import approvals, proposals  # late: both import this module
+
     _expect(row, expected_entry)
     d = definition_of(conn, row)
     s = d.stage(row["stage"])
     assert s is not None
     if s.kind != "approval" or s.approval is None:
         raise conflict("PROCESS_OUTCOME_INVALID", f"{s.id} is a {s.kind} stage: it takes no votes")
+    p = proposals.latest(conn, row)
     decided = policy.decide(
         actor.principal.roles,
         actor.member_roles,
         "approval.decide",
         scope=s.approval.scope,
-        is_proposer=row["proposer"] is not None and row["proposer"] == actor.user_id,
+        is_proposer=actor.user_id in approvals.proposers(conn, row, p),
     )
     if not decided.allowed:
         audit.record_denied(
@@ -471,10 +479,29 @@ def vote(
             project_id=row["project_id"],
         )
         raise Forbidden("approval.decide", decided.code or policy.FORBIDDEN, decided.reason)
-    v = process_votes.c
-    added = conn.execute(
-        pg_insert(process_votes)
-        .values(
+    if p is None:
+        raise conflict("PROPOSAL_REQUIRED", f"{s.id} has no proposal yet: its proposer submits one first")
+    if proposal_version != p["version"] or proposal_sha256 != p["sha256"]:
+        raise ApiError(
+            409,
+            "PROPOSAL_CHANGED",
+            "Conflict",
+            f"The current proposal is version {p['version']}: review it and vote on it",
+            current_version=p["version"],
+            current_sha256=p["sha256"],
+        )
+    if problems := approvals.proposal_problems(conn, row, p):
+        raise ApiError(
+            409,
+            "PROPOSAL_STALE",
+            "Conflict",
+            f"Version {p['version']} cannot be approved: {'; '.join(problems)}"[:500] + ". Resubmit it",
+            reasons=problems,
+        )
+    if approvals.has_counted_vote(conn, row, s.approval.scope, p, actor.user_id):
+        raise conflict("PROCESS_VOTE_DUPLICATE", f"You already voted on version {p['version']} of {s.id}")
+    conn.execute(
+        insert(process_votes).values(
             tenant_id=row["tenant_id"],
             instance_id=row["id"],
             entry=row["entry"],
@@ -482,25 +509,23 @@ def vote(
             voter=actor.user_id,
             decision=decision,
             comment=comment,
+            proposal_id=p["id"],
+            proposal_sha256=p["sha256"],
+            voter_roles=sorted(actor.principal.roles),
+            expires_at=approvals.now() + timedelta(seconds=s.approval.expiry),
         )
-        .on_conflict_do_nothing(constraint="uq_process_votes_voter")
-        .returning(v.id)
-    ).first()
-    if added is None:
-        raise conflict("PROCESS_VOTE_DUPLICATE", f"You already voted on this entry of {s.id}")
-    _record(conn, actor, "process.voted", row, decision=decision)
+    )
+    bound = {"proposal": p["version"], "sha256": p["sha256"]}
+    _record(conn, actor, "process.voted", row, decision=decision, **bound)
     kinds = frozenset(e["kind"] for e in evidence(conn, row))
     if decision == "reject":
-        return move(conn, actor, row, d, engine.Event("rejected", roles=actor.roles, evidence=kinds))
-    approvals = conn.execute(
-        select(func.count()).where(
-            v.instance_id == row["id"], v.entry == row["entry"], v.decision == "approve"
-        )
-    ).scalar_one()
-    if approvals < s.approval.approvers:
+        event = engine.Event("rejected", roles=actor.roles, evidence=kinds)
+        return move(conn, actor, row, d, event, detail=bound)
+    if approvals.assess(conn, row, s, p)["status"] != "approved":
         return row
-    event = engine.Event("approved", roles=actor.roles, evidence=kinds, approvals=approvals)
-    return move(conn, actor, row, d, event, detail={"approvals": approvals})
+    approved = approvals.require(conn, actor, row, p)
+    event = engine.Event("approved", roles=actor.roles, evidence=kinds, approvals=len(approved["approvers"]))
+    return move(conn, actor, row, d, event, detail=bound | {"approvers": approved["approvers"]})
 
 
 def add_evidence(

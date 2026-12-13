@@ -93,6 +93,118 @@
         "title": "AnswerInput",
         "type": "object"
       },
+      "Approval": {
+        "properties": {
+          "approvals": {
+            "description": "Who approved this version and still counts",
+            "items": {
+              "type": "string"
+            },
+            "title": "Approvals",
+            "type": "array"
+          },
+          "needed": {
+            "title": "Needed",
+            "type": "integer"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "approved",
+              "stale",
+              "rejected",
+              "superseded"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "votes": {
+            "items": {
+              "$ref": "#/components/schemas/ApprovalVote"
+            },
+            "title": "Votes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "status",
+          "reasons",
+          "approvals",
+          "needed",
+          "votes"
+        ],
+        "title": "Approval",
+        "type": "object"
+      },
+      "ApprovalVote": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "comment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment"
+          },
+          "decision": {
+            "title": "Decision",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "fresh": {
+            "title": "Fresh",
+            "type": "boolean"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "voter": {
+            "title": "Voter",
+            "type": "string"
+          }
+        },
+        "required": [
+          "voter",
+          "decision",
+          "comment",
+          "at",
+          "expires_at",
+          "fresh",
+          "reasons"
+        ],
+        "title": "ApprovalVote",
+        "type": "object"
+      },
       "Approvals": {
         "additionalProperties": false,
         "properties": {
@@ -6763,6 +6875,9 @@
       },
       "ProposalOut": {
         "properties": {
+          "approval": {
+            "$ref": "#/components/schemas/Approval"
+          },
           "at": {
             "format": "date-time",
             "title": "At",
@@ -6835,7 +6950,8 @@
           "sources",
           "sha256",
           "proposer",
-          "at"
+          "at",
+          "approval"
         ],
         "title": "ProposalOut",
         "type": "object"
@@ -10813,11 +10929,25 @@
             "minimum": 1.0,
             "title": "Expected Entry",
             "type": "integer"
+          },
+          "proposal_sha256": {
+            "description": "Its SHA-256, as you reviewed it",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Proposal Sha256",
+            "type": "string"
+          },
+          "proposal_version": {
+            "description": "The proposal version you reviewed (INPROOM-286)",
+            "minimum": 1.0,
+            "title": "Proposal Version",
+            "type": "integer"
           }
         },
         "required": [
           "decision",
-          "expected_entry"
+          "expected_entry",
+          "proposal_version",
+          "proposal_sha256"
         ],
         "title": "VoteIn",
         "type": "object"

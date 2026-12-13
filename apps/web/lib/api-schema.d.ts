@@ -2121,6 +2121,45 @@ export interface components {
             /** Question */
             question: string;
         };
+        /** Approval */
+        Approval: {
+            /**
+             * Approvals
+             * @description Who approved this version and still counts
+             */
+            approvals: string[];
+            /** Needed */
+            needed: number;
+            /** Reasons */
+            reasons: string[];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "approved" | "stale" | "rejected" | "superseded";
+            /** Votes */
+            votes: components["schemas"]["ApprovalVote"][];
+        };
+        /** ApprovalVote */
+        ApprovalVote: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Comment */
+            comment: string | null;
+            /** Decision */
+            decision: string;
+            /** Expires At */
+            expires_at: string | null;
+            /** Fresh */
+            fresh: boolean;
+            /** Reasons */
+            reasons: string[];
+            /** Voter */
+            voter: string;
+        };
         /** Approvals */
         Approvals: {
             /**
@@ -4599,6 +4638,7 @@ export interface components {
         };
         /** ProposalOut */
         ProposalOut: {
+            approval: components["schemas"]["Approval"];
             /**
              * At
              * Format: date-time
@@ -6089,6 +6129,16 @@ export interface components {
             decision: "approve" | "reject";
             /** Expected Entry */
             expected_entry: number;
+            /**
+             * Proposal Sha256
+             * @description Its SHA-256, as you reviewed it
+             */
+            proposal_sha256: string;
+            /**
+             * Proposal Version
+             * @description The proposal version you reviewed (INPROOM-286)
+             */
+            proposal_version: number;
         };
         /** VoteOut */
         VoteOut: {

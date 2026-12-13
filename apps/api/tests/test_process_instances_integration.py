@@ -47,6 +47,25 @@ def act(e, iid, fn, *args, **kwargs):
         return fn(conn, *args[:1], row, *args[1:], **kwargs)
 
 
+def propose(e, iid, who, entry, summary="the plan"):
+    """Submit a proposal to the approval stage (INPROOM-285); returns what a vote names (INPROOM-286)."""
+    from app.processes import proposals
+
+    with tenant_session(e.tenant) as conn:
+        row = runtime.load(conn, uuid.UUID(e.pid), iid, lock=True)
+        p, _ = proposals.submit(
+            conn,
+            who,
+            row,
+            summary=summary,
+            body={"s": summary},
+            target=None,
+            source_ids=[],
+            expected_entry=entry,
+        )
+    return {"proposal_version": p["version"], "proposal_sha256": p["sha256"]}
+
+
 def refused(e, iid, fn, *args, **kwargs):
     with pytest.raises((ApiError, Forbidden)) as caught:
         act(e, iid, fn, *args, **kwargs)
@@ -77,9 +96,11 @@ def test_sdlc_moves_by_people_and_votes_and_queues_its_agent_stage(env):
     assert (row["stage"], row["entry"], row["proposer"]) == ("requirements_review", 2, "po")
     assert row["due_at"] is not None  # the approval stage has a timeout
     assert refused(env, iid, runtime.end_stage, po, "done", 2) == "PROCESS_OUTCOME_INVALID"  # votes move it
-    assert refused(env, iid, runtime.vote, po, "approve", 2) == "SELF_APPROVAL_FORBIDDEN"
-    assert refused(env, iid, runtime.vote, dev, "approve", 2) == "FORBIDDEN"
-    row = act(env, iid, runtime.vote, po2, "approve", 2)
+    assert refused(env, iid, runtime.vote, po2, "approve", 2) == "PROPOSAL_REQUIRED"
+    v1 = propose(env, iid, po, 2)
+    assert refused(env, iid, runtime.vote, po, "approve", 2, **v1) == "SELF_APPROVAL_FORBIDDEN"
+    assert refused(env, iid, runtime.vote, dev, "approve", 2, **v1) == "FORBIDDEN"
+    row = act(env, iid, runtime.vote, po2, "approve", 2, **v1)
     assert (row["stage"], row["entry"], row["status"]) == ("research", 3, "active")
     with tenant_session(env.tenant) as conn:
         steps = runtime.journal(conn, iid)
@@ -92,7 +113,9 @@ def test_sdlc_moves_by_people_and_votes_and_queues_its_agent_stage(env):
     assert steps[1]["evidence"] == [{"kind": "document", "ref": "confluence:ENG/123"}]
     assert (job["source_kind"], job["status"], job["hints"]) == ("process", "QUEUED", {"entry": 3})
     audits = "SELECT count(*) FROM audit_events WHERE tenant_id=:t AND action LIKE :a AND outcome=:o"
-    assert env.q(audits, a="process.%", o="SUCCESS") == 5  # started, evidence added (once), two moves, a vote
+    assert (
+        env.q(audits, a="process.%", o="SUCCESS") == 6
+    )  # started, evidence (once), proposed, 2 moves, a vote
     assert env.events("process.advanced") == 2
     assert env.q(audits, a="approval.decide", o="DENIED") == 2
     assert env.q(audits, a="process.execute", o="DENIED") == 1
@@ -120,15 +143,17 @@ def test_votes_count_distinct_approvals_and_one_rejection_sends_it_back(env):
     )
     act(env, iid, runtime.add_evidence, dev, "document", "doc-1", 1)
     act(env, iid, runtime.end_stage, dev, "done", 1)
-    row = act(env, iid, runtime.vote, tl, "approve", 2, "fine")
+    v1 = propose(env, iid, dev, 2)
+    row = act(env, iid, runtime.vote, tl, "approve", 2, "fine", **v1)
     assert (row["stage"], row["entry"]) == ("check", 2)  # one of two approvals
-    assert refused(env, iid, runtime.vote, tl, "approve", 2) == "PROCESS_VOTE_DUPLICATE"
-    row = act(env, iid, runtime.vote, tl2, "reject", 2)
+    assert refused(env, iid, runtime.vote, tl, "approve", 2, **v1) == "PROCESS_VOTE_DUPLICATE"
+    row = act(env, iid, runtime.vote, tl2, "reject", 2, **v1)
     assert (row["stage"], row["entry"]) == ("work", 3)
     act(env, iid, runtime.add_evidence, dev, "document", "doc-2", 3)
     act(env, iid, runtime.end_stage, dev, "done", 3)
-    act(env, iid, runtime.vote, tl, "approve", 4)  # a new entry: earlier votes do not count
-    row = act(env, iid, runtime.vote, tl2, "approve", 4)
+    v2 = propose(env, iid, dev, 4)  # a new entry: earlier proposals and votes do not count
+    act(env, iid, runtime.vote, tl, "approve", 4, **v2)
+    row = act(env, iid, runtime.vote, tl2, "approve", 4, **v2)
     assert (row["stage"], row["status"], row["due_at"]) == ("finished", "completed", None)
     assert row["finished_at"] is not None
     assert refused(env, iid, runtime.end_stage, dev, "done", 5) == "PROCESS_NOT_ACTIVE"

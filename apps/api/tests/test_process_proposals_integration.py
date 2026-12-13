@@ -69,7 +69,9 @@ def test_the_proposer_submits_immutable_versions_pinned_to_revisions(at_check):
     assert v2.json()["sha256"] != v1["sha256"]
     listed = x.client.get(x.base + "/proposals", headers=x.h()).json()
     assert [p["version"] for p in listed] == [1, 2]
-    assert x.client.get(x.base + "/proposals/1", headers=x.h()).json() == v1
+    one = x.client.get(x.base + "/proposals/1", headers=x.h()).json()
+    assert (one | {"approval": None}) == (v1 | {"approval": None})
+    assert one["approval"]["status"] == "superseded"  # v2 exists
     missing = x.client.get(x.base + "/proposals/9", headers=x.h())
     assert (missing.status_code, missing.json()["code"]) == (404, "PROPOSAL_NOT_FOUND")
     audited = "SELECT count(*) FROM audit_events WHERE tenant_id=:t AND action='process.proposed'"

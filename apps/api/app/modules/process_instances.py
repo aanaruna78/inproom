@@ -29,7 +29,7 @@ from app.db_schema import process_instances
 from app.idempotency import request_fingerprint, run_idempotent
 from app.modules.settings import PROCESS_KEY
 from app.pagination import MAX_LIMIT, Page, apply_keyset, next_cursor
-from app.processes import proposals, runtime
+from app.processes import approvals, proposals, runtime
 
 router = APIRouter(tags=["process-instances"])
 PROBLEM = {"description": "problem+json"}
@@ -65,6 +65,8 @@ class EventIn(_In):
 class VoteIn(_In):
     decision: Literal["approve", "reject"]
     expected_entry: int = Field(ge=1)
+    proposal_version: int = Field(ge=1, description="The proposal version you reviewed (INPROOM-286)")
+    proposal_sha256: str = Field(pattern=r"^[0-9a-f]{64}$", description="Its SHA-256, as you reviewed it")
     comment: str | None = Field(default=None, max_length=1000)
 
 
@@ -109,6 +111,24 @@ class PinnedSource(BaseModel):
     revision_id: uuid.UUID
 
 
+class ApprovalVote(BaseModel):
+    voter: str
+    decision: str
+    comment: str | None
+    at: datetime
+    expires_at: datetime | None
+    fresh: bool
+    reasons: list[str]
+
+
+class Approval(BaseModel):
+    status: Literal["pending", "approved", "stale", "rejected", "superseded"]
+    reasons: list[str]
+    approvals: list[str] = Field(description="Who approved this version and still counts")
+    needed: int
+    votes: list[ApprovalVote]
+
+
 class ProposalOut(BaseModel):
     version: int
     stage: str
@@ -120,6 +140,7 @@ class ProposalOut(BaseModel):
     sha256: str
     proposer: str
     at: datetime
+    approval: Approval
 
 
 class InstanceOut(BaseModel):
@@ -213,8 +234,9 @@ def _detail(conn: Connection, row: dict[str, Any]) -> dict[str, Any]:
     return body.model_dump(mode="json")
 
 
-def _proposal(p: dict[str, Any]) -> dict[str, Any]:
-    return ProposalOut(**p).model_dump(mode="json")
+def _proposal(conn: Connection, row: dict[str, Any], p: dict[str, Any]) -> dict[str, Any]:
+    stage = runtime.definition_of(conn, row).stage(p["stage"])
+    return ProposalOut(**p, approval=approvals.assess(conn, row, stage, p)).model_dump(mode="json")
 
 
 def _key(idempotency_key: str | None) -> str:
@@ -380,7 +402,16 @@ def vote(
     idempotency_key: Annotated[str | None, Header()] = None,
 ) -> JSONResponse:
     def change(conn, actor, row):
-        return runtime.vote(conn, actor, row, payload.decision, payload.expected_entry, payload.comment)
+        return runtime.vote(
+            conn,
+            actor,
+            row,
+            payload.decision,
+            payload.expected_entry,
+            payload.comment,
+            proposal_version=payload.proposal_version,
+            proposal_sha256=payload.proposal_sha256,
+        )
 
     return _on_instance(
         request, principal, project_id, instance_id, "project.read", idempotency_key, payload, change
@@ -425,7 +456,7 @@ def submit_proposal(
             source_ids=payload.sources,
             expected_entry=payload.expected_entry,
         )
-        return (201 if created else 200), _proposal(out)
+        return (201 if created else 200), _proposal(conn, row, out)
 
     return run_idempotent(principal.tenant_id, _key(idempotency_key), fingerprint, handle)
 
@@ -442,7 +473,7 @@ def list_proposals(
     with tenant_session(principal.tenant_id) as conn:
         authorize(conn, principal, request, "project.read", project_id)
         row = runtime.load(conn, project_id, instance_id)
-        return [_proposal(p) for p in proposals.versions(conn, row)]
+        return [_proposal(conn, row, p) for p in proposals.versions(conn, row)]
 
 
 @router.get(
@@ -461,7 +492,7 @@ def get_proposal(
     with tenant_session(principal.tenant_id) as conn:
         authorize(conn, principal, request, "project.read", project_id)
         row = runtime.load(conn, project_id, instance_id)
-        return _proposal(proposals.get(conn, row, version))
+        return _proposal(conn, row, proposals.get(conn, row, version))
 
 
 def _admin_route(action: str, summary: str, body_type: type[BaseModel], call: Any) -> None:

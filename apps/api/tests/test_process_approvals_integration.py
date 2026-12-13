@@ -1,0 +1,160 @@
+"""INPROOM-286 (story INPROOM-43 AC 1, 2, 4): an approval applies to the exact proposal version the approver
+reviewed, and counts only while it is fresh. A changed or outdated proposal needs fresh approval."""
+
+import uuid
+
+import pytest
+from sqlalchemy import text
+
+from app.db import tenant_session
+from app.processes import approvals, proposals, runtime
+from tests import test_confluence_sources_integration as conf
+from tests.test_documents_integration import member
+from tests.test_model_api_integration import e  # noqa: F401 - fixture
+from tests.test_process_proposals_integration import at_check, post, propose  # noqa: F401 - fixture
+
+pytestmark = pytest.mark.integration
+env = conf.env
+
+
+def vote(x, who, p, decision="approve", entry=2):
+    body = {"decision": decision, "expected_entry": entry, "proposal_version": p["version"]}
+    return post(x, x.base + "/votes", body | {"proposal_sha256": p["sha256"]}, who)
+
+
+def status(x, version):
+    return x.client.get(f"{x.base}/proposals/{version}", headers=x.h()).json()["approval"]
+
+
+def leads(x):
+    return member(x, "tl", "tech_lead"), member(x, "tl2", "tech_lead")
+
+
+def new_revision(x):
+    """The proposal's source document gets revision 2."""
+    doc = x.q("SELECT external_id FROM source_objects WHERE id=:i", i=x.doc)
+    url = f"/v1/projects/{x.pid}/documents/{doc}"
+    files = {"file": ("adr-1.md", b"# ADR-1 Queues\n\nWe now use the queue named osprey.")}
+    r = x.client.put(url, files=files, headers=x.h(**{"If-Match": '"1"'}))
+    assert r.status_code == 200 and r.json()["seq"] == 2, r.text
+
+
+def test_approvals_of_an_older_version_do_not_count(at_check):  # noqa: F811
+    x = at_check
+    tl, tl2 = leads(x)
+    v1 = propose(x).json()
+    assert vote(x, tl, v1).json()["stage"] == "check"  # one of two
+    v2 = propose(x, body={"steps": ["a", "b", "c"]}).json()
+    old = vote(x, tl2, v1)
+    assert (old.status_code, old.json()["code"]) == (409, "PROPOSAL_CHANGED")
+    assert (old.json()["current_version"], old.json()["current_sha256"]) == (2, v2["sha256"])
+    forged = vote(x, tl2, v2 | {"sha256": "0" * 64})
+    assert forged.json()["code"] == "PROPOSAL_CHANGED"
+    assert status(x, 1)["status"] == "superseded"
+    assert vote(x, tl2, v2).json()["stage"] == "check"  # tl's approval was of v1: one fresh of two
+    assert status(x, 2) | {"votes": None} == {
+        "status": "pending",
+        "reasons": ["1 of 2 approvals"],
+        "approvals": ["tl2"],
+        "needed": 2,
+        "votes": None,
+    }
+    done = vote(x, tl, v2)
+    assert (done.json()["stage"], done.json()["status"]) == ("finished", "completed")
+    detail = x.client.get(x.base, headers=x.h()).json()
+    moved = [s for s in detail["steps"] if s["outcome"] == "approved"][0]
+    assert moved["detail"] == {"proposal": 2, "sha256": v2["sha256"], "approvers": ["tl2", "tl"]}
+
+
+def test_a_changed_or_withheld_source_makes_the_version_stale_until_resubmitted(at_check, owner_engine):  # noqa: F811
+    x = at_check
+    tl, tl2 = leads(x)
+    v1 = propose(x).json()
+    assert vote(x, tl, v1).status_code == 200
+    new_revision(x)
+    stale = vote(x, tl2, v1)
+    assert (stale.status_code, stale.json()["code"]) == (409, "PROPOSAL_STALE")
+    assert stale.json()["reasons"] == [f"source {x.doc} changed after revision {x.rev}"]
+    assert status(x, 1)["status"] == "stale"
+    v2 = propose(x).json()  # the same content, resubmitted: it pins the new revision, so it is a new version
+    assert v2["version"] == 2 and v2["sources"][0]["revision_id"] != str(x.rev)
+    assert vote(x, tl, v2).status_code == 200
+    with owner_engine.begin() as c:  # now the document is withheld from the project
+        c.execute(text("UPDATE source_objects SET status='RESTRICTED' WHERE id=:i"), {"i": x.doc})
+    withheld = vote(x, tl2, v2)
+    assert withheld.json()["reasons"] == [f"source {x.doc} is no longer visible to the project"]
+    assert x.q("SELECT stage FROM process_instances WHERE tenant_id=:t") == "check"
+
+
+def test_an_expired_approval_does_not_count_and_can_be_given_again(at_check, owner_engine):  # noqa: F811
+    x = at_check
+    tl, tl2 = leads(x)
+    v1 = propose(x).json()
+    assert vote(x, tl, v1).status_code == 200
+    assert vote(x, tl, v1).json()["code"] == "PROCESS_VOTE_DUPLICATE"  # while it is fresh
+    with owner_engine.begin() as c:
+        c.execute(text("UPDATE process_votes SET expires_at = now() - interval '1 s' WHERE voter='tl'"))
+    assert vote(x, tl2, v1).json()["stage"] == "check"  # tl's approval expired: one fresh of two
+    a = status(x, 1)
+    assert (a["status"], a["approvals"]) == ("stale", ["tl2"])
+    assert a["reasons"] == ["the approval by tl expired"]
+    done = vote(x, tl, v1)  # tl reviews the same version again
+    assert done.json()["stage"] == "finished"
+
+
+def test_the_default_expiry_is_seven_days_unless_the_stage_sets_one(at_check):  # noqa: F811
+    x = at_check
+    tl, _ = leads(x)
+    assert vote(x, tl, propose(x).json()).status_code == 200
+    days = x.q("SELECT extract(epoch FROM expires_at - at) / 86400 FROM process_votes WHERE tenant_id=:t")
+    assert round(float(days), 2) == 7.0
+
+
+def test_an_approver_who_lost_the_right_no_longer_counts(at_check):  # noqa: F811
+    x = at_check
+    tl, tl2 = leads(x)
+    v1 = propose(x).json()
+    assert vote(x, tl, v1).status_code == 200
+    r = x.client.put(f"/v1/projects/{x.pid}/members/tl", json={"roles": ["developer"]}, headers=x.h())
+    assert r.status_code == 200, r.text
+    assert vote(x, tl2, v1).json()["stage"] == "check"
+    assert status(x, 1)["reasons"] == ["tl may no longer decide plan approvals"]
+
+
+def test_require_checks_again_before_the_approval_is_used(at_check):  # noqa: F811
+    x = at_check
+    tl, tl2 = leads(x)
+    v1 = propose(x).json()
+    vote(x, tl, v1)
+    assert vote(x, tl2, v1).json()["stage"] == "finished"
+    actor = runtime.Actor(runtime.Principal(user_id="broker", tenant_id=x.tenant), frozenset())
+
+    def require():
+        with tenant_session(x.tenant) as conn:
+            row = runtime.load(conn, uuid.UUID(x.pid), uuid.UUID(x.base.rsplit("/", 1)[1]))
+            p = proposals.versions(conn, row, entry=2)[0]
+            return approvals.require(conn, actor, row, p)
+
+    assert require()["approvers"] == ["tl", "tl2"]  # fresh: a tool may act on it
+    new_revision(x)
+    with pytest.raises(runtime.ApiError) as caught:
+        require()
+    assert (caught.value.code, caught.value.extra["approval_status"]) == ("APPROVAL_STALE", "stale")
+    assert caught.value.extra["reasons"] == [f"source {x.doc} changed after revision {x.rev}"]
+    denied = "SELECT count(*) FROM audit_events WHERE tenant_id=:t AND action=:a AND outcome='DENIED'"
+    assert x.q(denied, a="approval.require") == 1
+
+
+def test_a_vote_needs_a_proposal_and_the_submitter_cannot_approve(at_check):  # noqa: F811
+    x = at_check
+    tl, _ = leads(x)
+    none = post(
+        x,
+        x.base + "/votes",
+        {"decision": "approve", "expected_entry": 2, "proposal_version": 1, "proposal_sha256": "0" * 64},
+        tl,
+    )
+    assert (none.status_code, none.json()["code"]) == (409, "PROPOSAL_REQUIRED")
+    v1 = propose(x, x.h()).json()  # a project admin submits
+    own = vote(x, x.h(), v1)
+    assert (own.status_code, own.json()["code"]) == (403, "SELF_APPROVAL_FORBIDDEN")

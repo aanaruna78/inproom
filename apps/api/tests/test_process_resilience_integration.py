@@ -18,6 +18,7 @@ from app.modules import models
 from app.processes import runtime
 from app.sync import queue, worker
 from tests import test_confluence_sources_integration as conf
+from tests.approval_helpers import proposed
 from tests.test_model_api_integration import answer, e, fake  # noqa: F401 - fixtures
 from tests.test_process_definitions_integration import publish
 from tests.test_process_instances_integration import act, admin, person, start
@@ -289,15 +290,19 @@ def test_sdlc_runs_end_to_end_through_the_api_and_the_worker(e, fake):  # noqa: 
         post(f"/{iid}/evidence", {"kind": kind, "ref": f"{kind}-{entry}", "expected_entry": entry}, who)
         return post(f"/{iid}/events", {"outcome": "done", "expected_entry": entry}, who)
 
+    def approve(proposer, voter, entry):  # INPROOM-43: votes name the proposal version they approve
+        bound = proposed(e.client, f"{base}/{iid}", entry, proposer)
+        return post(f"/{iid}/votes", {"decision": "approve", "expected_entry": entry} | bound, voter)
+
     assert work(po, "document", 1)["stage"] == "requirements_review"
-    assert post(f"/{iid}/votes", {"decision": "approve", "expected_entry": 2}, po2)["stage"] == "research"
+    assert approve(po, po2, 2)["stage"] == "research"
     drain(e)  # the agent stage, once
     assert len(fake.requests) == 1
     assert work(tl, "document", 4)["stage"] == "plan_review"
-    assert post(f"/{iid}/votes", {"decision": "approve", "expected_entry": 5}, tl2)["stage"] == "development"
+    assert approve(tl, tl2, 5)["stage"] == "development"
     assert work(dev, "pull_request", 6)["stage"] == "verification"
     assert work(rev, "test_result", 7)["stage"] == "release_review"
-    final = post(f"/{iid}/votes", {"decision": "approve", "expected_entry": 8}, rm)
+    final = approve(rev, rm, 8)
     assert (final["stage"], final["status"]) == ("released", "completed")
     steps = e.client.get(f"{base}/{iid}", headers=e.h()).json()["steps"]
     assert [s["to_stage"] for s in steps if s["kind"] == "move"] == [
@@ -333,11 +338,15 @@ def test_stlc_runs_end_to_end_with_a_defect_loop(env):
             post(f"/{iid}/evidence", {"kind": kind, "ref": f"{kind}-{entry}", "expected_entry": entry}, who)
         return post(f"/{iid}/events", {"outcome": outcome, "expected_entry": entry}, who)["stage"]
 
+    def approve(proposer, voter, entry):  # INPROOM-43: votes name the proposal version they approve
+        bound = proposed(env.client, f"{base}/{iid}", entry, proposer)
+        return post(f"/{iid}/votes", {"decision": "approve", "expected_entry": entry} | bound, voter)
+
     assert work(qa, "test_plan", 1) == "test_plan_review"
-    assert post(f"/{iid}/votes", {"decision": "approve", "expected_entry": 2}, qa2)["stage"] == "test_design"
+    assert approve(qa, qa2, 2)["stage"] == "test_design"
     assert work(tester, "document", 3) == "execution"
     assert work(tester, None, 4, "rejected") == "defect_fixing"  # a defect
     assert work(dev, "defect", 5) == "execution"
     assert work(tester, "test_result", 6) == "sign_off"
-    final = post(f"/{iid}/votes", {"decision": "approve", "expected_entry": 7}, qa2)
+    final = approve(tester, qa2, 7)
     assert (final["stage"], final["status"]) == ("signed_off", "completed")
