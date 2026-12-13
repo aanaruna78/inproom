@@ -24,6 +24,7 @@ from tests.fakes.github import OTHER_TOKEN, VALID_TOKEN
 from tests.model_key_helpers import KEY_BODY, seed_key
 from tests.security import process_routes
 from tests.security.conftest import record_rbac
+from tests.security.requirement_routes import DRAFT_DOCUMENT, requirements_body
 from tests.security.test_tenant_isolation import app_routes
 from tests.test_authz_policy import EXPECTED
 
@@ -308,6 +309,29 @@ ROUTE_RULES: dict[tuple[str, str], tuple[str, str | None]] = {
         "project",
         "project.source.manage",
     ),
+    # INPROOM-305: requirement drafts
+    ("POST", "/v1/projects/{project_id}/requirements"): ("project", "project.requirements.edit"),
+    ("GET", "/v1/projects/{project_id}/requirements"): ("project", "project.read"),
+    ("GET", "/v1/projects/{project_id}/requirements/{draft_id}"): ("project", "project.read"),
+    ("PATCH", "/v1/projects/{project_id}/requirements/{draft_id}"): ("project", "project.requirements.edit"),
+    ("POST", "/v1/projects/{project_id}/requirements/{draft_id}/documents"): (
+        "project",
+        "project.requirements.edit",
+    ),
+    ("POST", "/v1/projects/{project_id}/requirements/{draft_id}/documents/link"): (
+        "project",
+        "project.requirements.edit",
+    ),
+    ("PUT", "/v1/projects/{project_id}/requirements/{draft_id}/documents/{document_id}"): (
+        "project",
+        "project.requirements.edit",
+    ),
+    ("DELETE", "/v1/projects/{project_id}/requirements/{draft_id}/documents/{document_id}"): (
+        "project",
+        "project.requirements.edit",
+    ),
+    ("GET", "/v1/projects/{project_id}/requirements/{draft_id}/revisions"): ("project", "project.read"),
+    ("GET", "/v1/projects/{project_id}/requirements/{draft_id}/revisions/{n}"): ("project", "project.read"),
 }
 # Audit action recorded for a denial when it differs from the permission (listing projects of a workspace
 # the caller cannot see is audited as a project read).
@@ -327,6 +351,7 @@ CREATED = {
     ("POST", "/v1/projects/{project_id}/graph/edges"),
     ("POST", "/v1/projects/{project_id}/memory/snapshots"),
     ("POST", "/v1/projects/{project_id}/process-instances"),  # INPROOM-281
+    ("POST", "/v1/projects/{project_id}/requirements"),  # INPROOM-305
 }
 # Tenant POSTs that create nothing: success is 200 (INPROOM-274 validation).
 CHECKS = {("POST", "/v1/process-definitions/validate")}
@@ -430,6 +455,8 @@ class World:
     edge_id: int = 0  # that edge, to review
     model_key: str = ""  # INPROOM-240
     instance: str = ""  # INPROOM-281: an STLC process instance
+    draft: str = ""  # INPROOM-305: a requirement draft
+    draft_document: str = ""  # ...and a document uploaded into it
 
 
 WORLD_DOCUMENT = ("world.md", b"# World document")  # PUT re-sends these bytes: same seq, repeatable
@@ -566,7 +593,26 @@ def _build_world(db_client, tokens) -> World:
         edge_id,
         str(seed_key(tenant)),
         process_routes.start(db_client, project["id"], owner),
+        *_draft(db_client, project["id"], owner),
     )
+
+
+def _draft(client, project_id: str, owner: dict) -> tuple[str, str]:
+    base = f"/v1/projects/{project_id}/requirements"
+    r = client.post(base, json={"title": "World draft", "text": "The world's requirements"}, headers=owner)
+    assert r.status_code == 201, r.text
+    draft = r.json()["id"]
+    r = client.post(f"{base}/{draft}/documents", files={"files": DRAFT_DOCUMENT}, headers=owner)
+    assert r.status_code == 200 and r.json()["files"][0]["outcome"] == "added", r.text
+    return draft, r.json()["files"][0]["document_id"]
+
+
+def _draft_ready(client, world: World) -> int:
+    """Whatever ran before: the world's document is in the draft again. Returns the draft's version."""
+    base = f"/v1/projects/{world.project['id']}/requirements/{world.draft}"
+    r = client.post(f"{base}/documents/link", json={"document_id": world.draft_document}, headers=world.owner)
+    assert r.status_code == 200, r.text
+    return r.json()["version"]
 
 
 def _tenant_allows(roles: tuple[str, ...], permission: str) -> bool:
@@ -616,7 +662,10 @@ def _pick(path: str, git: dict, jira: dict, confluence: dict) -> dict:
 
 
 def _call(client, method, path, world: World, headers):
-    url = path.format(
+    requirements = "/requirements/{draft_id}" in path
+    version = _draft_ready(client, world) if requirements else 0
+    template = path.replace("{document_id}", world.draft_document) if requirements else path
+    url = template.format(
         workspace_id=world.workspace["id"],
         project_id=world.project["id"],
         user_id="target",
@@ -643,6 +692,8 @@ def _call(client, method, path, world: World, headers):
         key_id=world.model_key,
         instance_id=world.instance,
         chain="write:00000000-0000-0000-0000-000000000000:jira.write",
+        draft_id=world.draft,
+        n=1,
     )
     if path.endswith("/export"):  # INPROOM-300: an export needs a bounded range
         url += "?from=2026-01-01T00:00:00Z&to=2026-02-01T00:00:00Z"
@@ -662,6 +713,14 @@ def _call(client, method, path, world: World, headers):
     if (body := process_routes.instance_body(method, path)) is not None:
         kwargs["json"] = body
         kwargs["headers"]["Idempotency-Key"] = uuid.uuid4().hex
+    elif (body := requirements_body(method, path)) is not None:
+        kwargs.update(body)
+        if path.endswith("/link"):
+            kwargs["json"] = {"document_id": world.draft_document}
+        if method == "PATCH":
+            kwargs["headers"]["If-Match"] = f'"{version}"'
+        elif method == "PUT":
+            kwargs["headers"]["If-Match"] = '"1"'
     elif method == "POST" and path == "/v1/connections":
         kwargs["json"] = {"display_name": f"c-{uuid.uuid4().hex[:8]}", "token": VALID_TOKEN}
     elif method == "PUT" and path == "/v1/tenant/model-defaults":

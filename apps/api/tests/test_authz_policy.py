@@ -23,6 +23,8 @@ EXPECTED: dict[str, set[str]] = {
     "project.content.upload": {ADMIN, PO, TL, QL},  # INPROOM-28 plan (agreed in Jira)
     "project.graph.curate": {ADMIN, PO, TL, QL},  # INPROOM-34 plan (agreed in Jira)
     "project.memory.publish": {ADMIN, PO, TL, QL},  # INPROOM-35 plan (agreed in Jira)
+    "project.requirements.edit": {ADMIN, PO, TL, DEV},  # INPROOM-46 decision (agreed 2026-12-13)
+    "project.requirements.approve": {ADMIN, PO},  # INPROOM-46 decision (agreed 2026-12-13)
     "audit.read": {ADMIN},
     "artifact.propose": {ADMIN, PO, TL, DEV, QL, TS},
     "artifact.review": {ADMIN, PO, TL, DEV, REV, QL, TS, RM},
@@ -162,6 +164,8 @@ def test_auditor_stays_read_only_whatever_project_role_they_hold(role):
         "project.content.upload",
         "project.graph.curate",
         "project.memory.publish",
+        "project.requirements.edit",
+        "project.requirements.approve",
         "process.execute",
     ):
         assert policy.decide(auditor, frozenset({role}), permission).code == policy.FORBIDDEN

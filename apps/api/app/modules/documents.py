@@ -23,7 +23,7 @@ from app.api_errors import ApiError, conflict, precondition_failed
 from app.auth import CurrentPrincipal
 from app.authz import authorize
 from app.config import get_settings
-from app.content import ingest
+from app.content import ingest, scan
 from app.content import store as blobs
 from app.content.revisions import record_revision
 from app.content.sniff import SUPPORTED, Unsupported, detect
@@ -46,6 +46,7 @@ class UploadedDocument(BaseModel):
     seq: int
     created: bool
     status: str
+    scan: str = scan.NOT_SCANNED  # "clean" or "not_scanned" (INPROOM-305)
     first_seen_at: datetime | None = None
 
 
@@ -75,6 +76,41 @@ async def _read(file: UploadFile) -> bytes:
     if not data:
         raise ApiError(422, "EMPTY_UPLOAD", "Empty upload", "The file has no content")
     return data
+
+
+def scanned(data: bytes, principal, request: Request, project_id: uuid.UUID, filename: str) -> str:
+    """The malware scan verdict ("clean" or "not_scanned"), or the refusal (INPROOM-305). Call it after
+    authorizing, outside any transaction: the scanner may take seconds."""
+    try:
+        return scan.scan(data)
+    except scan.Infected as exc:
+        audit.record_denied(
+            principal,
+            "content.upload",
+            "document",
+            None,
+            trace_id=getattr(request.state, "trace_id", None),
+            reason=f"malware found in {filename}: {exc.signature}",
+            project_id=project_id,
+        )
+        raise ApiError(
+            422,
+            "DOCUMENT_INFECTED",
+            "Malware found",
+            f"{filename} was refused: the malware scanner found {exc.signature}. Nothing was stored",
+            signature=exc.signature,
+        ) from None
+    except scan.TooLarge as exc:
+        raise ApiError(413, "SCAN_LIMIT_EXCEEDED", "Too large to scan", str(exc)) from None
+    except scan.Unavailable as exc:
+        raise ApiError(
+            503,
+            "SCANNER_UNAVAILABLE",
+            "Malware scanner unavailable",
+            f"{exc}. Nothing was stored; try again shortly",
+            retryable=True,
+            headers={"Retry-After": "30"},
+        ) from None
 
 
 def _writable(conn: Connection, tenant: uuid.UUID, project: dict[str, Any]) -> None:
@@ -112,6 +148,7 @@ def _store(
     media_type: str,
     title: str,
     filename: str,
+    scanned_as: str = scan.NOT_SCANNED,
 ) -> UploadedDocument:
     done = record_revision(
         conn,
@@ -125,7 +162,12 @@ def _store(
         media_type=media_type,
         title=title,
         uri=None,
-        acl={"visibility": "project", "uploaded_by": principal.user_id, "filename": filename},
+        acl={
+            "visibility": "project",
+            "uploaded_by": principal.user_id,
+            "filename": filename,
+            "scan": scanned_as,
+        },
     )
     return UploadedDocument(
         document_id=document_id,
@@ -137,6 +179,7 @@ def _store(
         seq=done.seq,
         created=done.created,
         status=done.status,
+        scan=scanned_as,
     )
 
 
@@ -173,6 +216,9 @@ async def upload(
     data = await _read(file)
     filename = clean_filename(file.filename)
     media_type = sniff(data, filename)
+    with tenant_session(principal.tenant_id) as conn:  # before the scan, which runs outside transactions
+        authorize(conn, principal, request, "project.content.upload", project_id)
+    verdict = scanned(data, principal, request, project_id, filename)
     name = (title or "").strip() or filename
     document_id = str(uuid.uuid4())
     body = {"sha256": blobs.sha256(data), "filename": filename, "title": name}
@@ -180,9 +226,15 @@ async def upload(
     def handler(conn: Connection) -> tuple[int, dict[str, Any]]:
         access = authorize(conn, principal, request, "project.content.upload", project_id, lock=True)
         _writable(conn, principal.tenant_id, access.project)
-        result = _store(conn, principal, project_id, document_id, data, media_type, name, filename)
+        result = _store(conn, principal, project_id, document_id, data, media_type, name, filename, verdict)
         _audit(
-            conn, principal, request, "content.upload", project_id, document_id, body | {"type": media_type}
+            conn,
+            principal,
+            request,
+            "content.upload",
+            project_id,
+            document_id,
+            body | {"type": media_type, "scan": verdict},
         )
         return 201, result.model_dump(mode="json")
 
@@ -210,6 +262,9 @@ async def replace(
     filename = clean_filename(file.filename)
     media_type = sniff(data, filename)
     with tenant_session(principal.tenant_id) as conn:
+        authorize(conn, principal, request, "project.content.upload", project_id)
+    verdict = scanned(data, principal, request, project_id, filename)
+    with tenant_session(principal.tenant_id) as conn:
         access = authorize(conn, principal, request, "project.content.upload", project_id, lock=True)
         _writable(conn, principal.tenant_id, access.project)
         item = _item(conn, project_id, str(document_id))
@@ -222,7 +277,9 @@ async def replace(
         if if_match.strip('"') != str(item["revisions"]):
             raise precondition_failed(f"The document is at revision {item['revisions']}")
         name = (title or "").strip() or item["title"]
-        result = _store(conn, principal, project_id, str(document_id), data, media_type, name, filename)
+        result = _store(
+            conn, principal, project_id, str(document_id), data, media_type, name, filename, verdict
+        )
         _audit(
             conn,
             principal,
@@ -230,7 +287,7 @@ async def replace(
             "content.replace",
             project_id,
             str(document_id),
-            {"sha256": result.content_sha256, "filename": filename, "seq": result.seq},
+            {"sha256": result.content_sha256, "filename": filename, "seq": result.seq, "scan": verdict},
         )
     response.headers["ETag"] = f'"{result.seq}"'
     return result

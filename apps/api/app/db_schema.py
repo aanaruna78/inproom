@@ -591,7 +591,7 @@ sync_jobs = Table(
     Column("finished_at", DateTime(timezone=True)),
     CheckConstraint(
         "source_kind IN ('git','jira','confluence','connection','migration','derive','purge','sweep','code',"
-        "'embed', 'graph', 'process', 'audit_purge')",
+        "'embed', 'graph', 'process', 'audit_purge', 'requirements')",
         name="ck_sync_jobs_kind",
     ),
     CheckConstraint("reason IN ('webhook','schedule','manual','recovery')", name="ck_sync_jobs_reason"),
@@ -619,7 +619,7 @@ source_sync_state = Table(
     PrimaryKeyConstraint("source_kind", "source_id", name="pk_source_sync_state"),
     CheckConstraint(
         "source_kind IN ('git','jira','confluence','connection','migration','derive','purge','sweep','code',"
-        "'embed', 'graph', 'process', 'audit_purge')",
+        "'embed', 'graph', 'process', 'audit_purge', 'requirements')",
         name="ck_source_sync_state_kind",
     ),
 )
@@ -1651,4 +1651,188 @@ tenant_audit_settings = Table(  # no row: the default of 7 years
     Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     Column("updated_by", Text, nullable=False),
     CheckConstraint("retention_years BETWEEN 1 AND 10", name="ck_tenant_audit_settings_years"),
+)
+
+
+# ------------------------------------------------------- requirement intake (INPROOM-305, INPROOM-46)
+REQUIREMENT_KINDS = "'functional','non_functional','constraint','assumption'"
+FINDING_KINDS = (
+    "'ambiguity','conflict','duplicate','missing_constraint','open_question','missing_acceptance_criteria',"
+    "'vague_wording','insufficient_detail','low_confidence','parse_failed','source_inaccessible','uncited'"
+)
+ANALYSIS_ACTIVE = "status IN ('queued','waiting','running')"
+
+
+def _draft_fk() -> Column:
+    return Column("draft_id", UUID(as_uuid=True), ForeignKey("requirement_drafts.id"), nullable=False)
+
+
+requirement_drafts = Table(  # one requirement draft of a project: typed text and linked documents
+    "requirement_drafts",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")),
+    _tenant_fk(),
+    Column("project_id", UUID(as_uuid=True), ForeignKey("projects.id"), nullable=False),
+    Column("title", Text, nullable=False),
+    Column("text", Text, nullable=False, server_default=text("''")),
+    Column("status", Text, nullable=False, server_default=text("'draft'")),
+    Column("version", Integer, nullable=False, server_default=text("1")),  # If-Match
+    Column("revision", Integer, nullable=False, server_default=text("1")),  # the current revision's n
+    Column("created_by", Text, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("updated_by", Text, nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    CheckConstraint("status IN ('draft','analyzed','approved')", name="ck_requirement_drafts_status"),
+    CheckConstraint("char_length(title) BETWEEN 1 AND 300", name="ck_requirement_drafts_title"),
+    CheckConstraint("char_length(text) <= 50000", name="ck_requirement_drafts_text"),
+)
+Index(
+    "ix_requirement_drafts_project",
+    requirement_drafts.c.tenant_id,
+    requirement_drafts.c.project_id,
+    requirement_drafts.c.updated_at,
+)
+
+requirement_revisions = Table(  # insert-only: every save, with each document pinned to its revision
+    "requirement_revisions",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")),
+    _tenant_fk(),
+    _draft_fk(),
+    Column("n", Integer, nullable=False),
+    Column("title", Text, nullable=False),
+    Column("text", Text, nullable=False),
+    Column("documents", JSONB, nullable=False),  # [{document_id, seq, sha256, filename, media_type}]
+    Column("sha256", Text, nullable=False),
+    Column("created_by", Text, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    UniqueConstraint("draft_id", "n", name="uq_requirement_revisions_n"),
+    CheckConstraint("n >= 1", name="ck_requirement_revisions_n"),
+    CheckConstraint("sha256 ~ '^[0-9a-f]{64}$'", name="ck_requirement_revisions_sha256"),
+)
+
+requirement_draft_documents = Table(  # which project documents a draft uses; unlinking keeps the document
+    "requirement_draft_documents",
+    metadata,
+    _tenant_fk(),
+    Column(
+        "draft_id", UUID(as_uuid=True), ForeignKey("requirement_drafts.id"), primary_key=True, nullable=False
+    ),
+    Column("document_id", Text, primary_key=True, nullable=False),  # the upload's external_id
+    Column("added_by", Text, nullable=False),
+    Column("added_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("removed_at", DateTime(timezone=True)),
+)
+
+requirement_analyses = Table(  # one analysis of one exact draft revision (a `requirements` job)
+    "requirement_analyses",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")),
+    _tenant_fk(),
+    Column("project_id", UUID(as_uuid=True), ForeignKey("projects.id"), nullable=False),
+    _draft_fk(),
+    Column("revision", Integer, nullable=False),
+    Column("status", Text, nullable=False, server_default=text("'queued'")),
+    Column("error", JSONB),
+    Column("attempts", Integer, nullable=False, server_default=text("0")),
+    Column("requested_by", Text, nullable=False),
+    Column("requester_roles", JSONB, nullable=False, server_default=text("'[]'::jsonb")),
+    Column("call_id", UUID(as_uuid=True)),
+    Column("task", Text, nullable=False),
+    Column("prompt_version", Text, nullable=False),
+    Column("model", Text),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("started_at", DateTime(timezone=True)),
+    Column("finished_at", DateTime(timezone=True)),
+    CheckConstraint(
+        "status IN ('queued','waiting','running','succeeded','failed')", name="ck_requirement_analyses_status"
+    ),
+)
+Index(
+    "uq_requirement_analyses_active",
+    requirement_analyses.c.draft_id,
+    requirement_analyses.c.revision,
+    unique=True,
+    postgresql_where=text(ANALYSIS_ACTIVE),
+)
+Index("ix_requirement_analyses_draft", requirement_analyses.c.tenant_id, requirement_analyses.c.draft_id)
+
+extracted_requirements = Table(  # what an analysis understood, each item cited; reviewed in place
+    "extracted_requirements",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")),
+    _tenant_fk(),
+    Column("analysis_id", UUID(as_uuid=True), ForeignKey("requirement_analyses.id"), nullable=False),
+    _draft_fk(),
+    Column("n", Integer, nullable=False),
+    Column("kind", Text, nullable=False),
+    Column("text", Text, nullable=False),
+    Column("original_text", Text, nullable=False),
+    Column("confidence", Text, nullable=False),
+    Column("source", Text, nullable=False),
+    Column("anchors", JSONB, nullable=False, server_default=text("'[]'::jsonb")),
+    Column("review", Text, nullable=False, server_default=text("'proposed'")),
+    Column("reviewed_by", Text),
+    Column("reviewed_at", DateTime(timezone=True)),
+    Column("version", Integer, nullable=False, server_default=text("1")),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    UniqueConstraint("analysis_id", "n", name="uq_extracted_requirements_n"),
+    CheckConstraint(f"kind IN ({REQUIREMENT_KINDS})", name="ck_extracted_requirements_kind"),
+    CheckConstraint("confidence IN ('high','medium','low')", name="ck_extracted_requirements_confidence"),
+    CheckConstraint("source IN ('model','user')", name="ck_extracted_requirements_source"),
+    CheckConstraint(
+        "review IN ('proposed','confirmed','edited','rejected')", name="ck_extracted_requirements_review"
+    ),
+    CheckConstraint("char_length(text) BETWEEN 1 AND 4000", name="ck_extracted_requirements_text"),
+)
+
+requirement_findings = Table(  # ambiguities, conflicts, gaps and failures an analysis found
+    "requirement_findings",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")),
+    _tenant_fk(),
+    Column("analysis_id", UUID(as_uuid=True), ForeignKey("requirement_analyses.id"), nullable=False),
+    _draft_fk(),
+    Column("n", Integer, nullable=False),
+    Column("kind", Text, nullable=False),
+    Column("detail", Text, nullable=False),
+    Column("anchors", JSONB, nullable=False, server_default=text("'[]'::jsonb")),
+    Column("requirements", JSONB, nullable=False, server_default=text("'[]'::jsonb")),  # related item n
+    Column("resolved", Boolean, nullable=False, server_default=text("false")),
+    Column("resolution", Text),
+    Column("resolved_by", Text),
+    Column("resolved_at", DateTime(timezone=True)),
+    Column("version", Integer, nullable=False, server_default=text("1")),
+    UniqueConstraint("analysis_id", "n", name="uq_requirement_findings_n"),
+    CheckConstraint(f"kind IN ({FINDING_KINDS})", name="ck_requirement_findings_kind"),
+)
+
+requirement_notes = Table(  # insert-only: standalone notes on a draft
+    "requirement_notes",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")),
+    _tenant_fk(),
+    _draft_fk(),
+    Column("text", Text, nullable=False),
+    Column("author", Text, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    CheckConstraint("char_length(text) BETWEEN 1 AND 10000", name="ck_requirement_notes_text"),
+)
+
+requirement_baselines = Table(  # insert-only: an approved, cited requirements baseline (feeds E07)
+    "requirement_baselines",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")),
+    _tenant_fk(),
+    Column("project_id", UUID(as_uuid=True), ForeignKey("projects.id"), nullable=False),
+    _draft_fk(),
+    Column("revision", Integer, nullable=False),
+    Column("analysis_id", UUID(as_uuid=True), ForeignKey("requirement_analyses.id"), nullable=False),
+    Column("requirements", JSONB, nullable=False),
+    Column("open_questions", JSONB, nullable=False),
+    Column("sha256", Text, nullable=False),
+    Column("approved_by", Text, nullable=False),
+    Column("approved_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    UniqueConstraint("draft_id", "revision", name="uq_requirement_baselines_revision"),
+    CheckConstraint("sha256 ~ '^[0-9a-f]{64}$'", name="ck_requirement_baselines_sha256"),
 )

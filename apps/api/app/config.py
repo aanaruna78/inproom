@@ -94,6 +94,10 @@ class Settings(BaseSettings):
     objectstore_secret_key: str | None = None
     objectstore_timeout_s: int = 5
     content_max_bytes: int = 25 * 1024 * 1024
+    clamav_address: str | None = None  # INPROOM-305: host:port of clamd; unset: uploads are "not_scanned"
+    clamav_timeout_seconds: float = 30.0
+    requirements_max_files: int = 20  # INPROOM-305: files per upload request into a requirement draft
+    requirements_parse_wait_seconds: int = 900  # INPROOM-306: how long an analysis waits for parsing
     # Retention purge per project (INPROOM-160); orphaned blobs are only collected after this grace period.
     content_purge_interval_seconds: int = 86400
     audit_purge_interval_seconds: int = 86400  # INPROOM-301: evidence and audit-event retention

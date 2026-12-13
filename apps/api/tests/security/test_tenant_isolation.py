@@ -24,6 +24,7 @@ from tests.fakes.github import VALID_TOKEN
 from tests.model_key_helpers import KEY_BODY, seed_key
 from tests.security import process_routes
 from tests.security.conftest import record
+from tests.security.requirement_routes import requirements_body
 
 pytestmark = pytest.mark.integration
 
@@ -145,6 +146,17 @@ ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/v1/projects/{project_id}/documents"): "project_scoped",
     ("PUT", "/v1/projects/{project_id}/documents/{document_id}"): "project_scoped",
     ("DELETE", "/v1/projects/{project_id}/documents/{document_id}"): "project_scoped",
+    # INPROOM-305: requirement drafts
+    ("POST", "/v1/projects/{project_id}/requirements"): "project_scoped",
+    ("GET", "/v1/projects/{project_id}/requirements"): "project_scoped",
+    ("GET", "/v1/projects/{project_id}/requirements/{draft_id}"): "project_scoped",
+    ("PATCH", "/v1/projects/{project_id}/requirements/{draft_id}"): "project_scoped",
+    ("POST", "/v1/projects/{project_id}/requirements/{draft_id}/documents"): "project_scoped",
+    ("POST", "/v1/projects/{project_id}/requirements/{draft_id}/documents/link"): "project_scoped",
+    ("PUT", "/v1/projects/{project_id}/requirements/{draft_id}/documents/{document_id}"): "project_scoped",
+    ("DELETE", "/v1/projects/{project_id}/requirements/{draft_id}/documents/{document_id}"): "project_scoped",
+    ("GET", "/v1/projects/{project_id}/requirements/{draft_id}/revisions"): "project_scoped",
+    ("GET", "/v1/projects/{project_id}/requirements/{draft_id}/revisions/{n}"): "project_scoped",
     ("GET", "/v1/projects/{project_id}/content/{kind}/{source_id}/{external_id}"): "project_scoped",
     ("GET", "/v1/projects/{project_id}/content/{kind}/{source_id}/{external_id}/revisions/{seq}/raw"): (
         "project_scoped"
@@ -424,6 +436,8 @@ def _request(client, method, path_template, tenant_ids: Tenant, headers):
         key_id=tenant_ids.model_key,
         instance_id=tenant_ids.instance,
         chain="write:00000000-0000-0000-0000-000000000000:jira.write",
+        draft_id=tenant_ids.project["id"],  # any id: the project check comes first
+        n=1,
     )
     if path_template.endswith("/export"):  # INPROOM-300: an export needs a bounded range
         path += "?from=2026-01-01T00:00:00Z&to=2026-02-01T00:00:00Z"
@@ -444,6 +458,10 @@ def _request(client, method, path_template, tenant_ids: Tenant, headers):
     if (body := process_routes.instance_body(method, path_template)) is not None:
         kwargs["json"] = body
         kwargs["headers"]["Idempotency-Key"] = uuid.uuid4().hex
+    elif (body := requirements_body(method, path_template)) is not None:
+        kwargs.update(body)
+        if method in ("PATCH", "PUT"):
+            kwargs["headers"]["If-Match"] = '"1"'
     elif path_template == "/v1/connections" and method == "POST":
         kwargs["json"] = {"display_name": f"x-{uuid.uuid4().hex[:6]}", "token": VALID_TOKEN}
     elif method == "PUT" and path_template == "/v1/tenant/model-defaults":

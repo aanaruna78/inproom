@@ -29,6 +29,8 @@ tenant_admin overrides the cap.
 | project.content.upload | propose | ✓ | ✓ | ✓ |  |  | ✓ |  |  |  |
 | project.graph.curate | propose | ✓ | ✓ | ✓ |  |  | ✓ |  |  |  |
 | project.memory.publish | propose | ✓ | ✓ | ✓ |  |  | ✓ |  |  |  |
+| project.requirements.edit | propose | ✓ | ✓ | ✓ | ✓ |  |  |  |  |  |
+| project.requirements.approve | approve | ✓ | ✓ |  |  |  |  |  |  |  |
 | audit.read | read | ✓ |  |  |  |  |  |  |  |  |
 | artifact.propose | propose | ✓ | ✓ | ✓ | ✓ |  | ✓ | ✓ |  |  |
 | artifact.review | propose | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |
