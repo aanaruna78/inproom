@@ -1,0 +1,77 @@
+INPROOM-43 independent QA — 13 December 2026 (Asia/Kolkata)
+Revision: b7189599dd0a244badc6a62267d1e18ecf957818 (main).
+Verdict: FAIL. Sign-off withheld; story remains In Review for fixes.
+
+Tracked findings (each bug blocks INPROOM-43)
+-------------------------------------------
+INPROOM-288 / QA43-01 (High): Valid exponent numbers break durable hashing.
+Submitting amount: 1e20 in body or target returns 201, but the unmodified
+proposal immediately has status stale: "version 1 no longer matches its
+SHA-256". PostgreSQL JSONB normalizes the exponent value to an integer;
+the hash was calculated before persistence over a different JSON spelling.
+The first authorized vote with the exact returned hash gets 409
+PROPOSAL_STALE. Both body and target cases independently reproduce.
+Fix criteria: stable canonical numbers through persistence/replay and
+successful fresh approval, while preserving tamper detection.
+
+INPROOM-289 / QA43-02 (Medium): No historical proposal read after advancement.
+Submit v1 at entry 2, then have two tech leads approve it. The instance
+reaches finished at entry 3. GET /proposals/1 now returns 404
+PROPOSAL_NOT_FOUND; GET /proposals returns 200 []. The row still exists,
+but approved content, sources, votes and later freshness cannot be read
+through a supported historical API. The routes intentionally default to
+the current entry; the gap is the lack of an entry/id-based alternative.
+Fix/scope criteria: support an unambiguous historical read, or explicitly
+resolve this scope gap. Retest approved/stale views and project isolation.
+
+INPROOM-290 / QA43-03 (Medium): NUL input causes HTTP 500.
+A valid JSON escape \u0000 in body, target or summary passes the input
+boundary and reaches PostgreSQL. Each case returns 500 Internal Server
+Error. With exception propagation enabled, body yields DataError /
+UntranslatableCharacter: unsupported Unicode escape sequence; \u0000
+cannot be converted to text (proposals.py insert).
+Fix criteria: structured 422 PROPOSAL_INVALID with the offending path,
+no partial proposal/vote/change event, corrected submission still works,
+and ordinary Unicode remains supported.
+
+Evidence and reproduction
+-------------------------
+Independent probes: apps/api/tests/test_qa_inproom43.py (new local file).
+Results: 6 failed in 5.21s (2 numeric cases, 1 historical read, 3 NUL cases).
+Each bug includes steps, observed responses, code links and retest criteria.
+The attached evidence ZIP includes the complete tests and execution logs.
+
+Run from repository root, after creating/migrating the dedicated test DB:
+  make -s --eval='qa43-independent: ; @cd apps/api && uv run pytest -q tests/test_qa_inproom43.py' qa43-independent INPROOM_MODELS= INPROOM_MODEL_ROUTES= INPROOM_TEST_DATABASE_URL=postgresql+psycopg://inproom:inproom@localhost:56432/inproom_qa43_test INPROOM_OBJECTSTORE_URL=http://localhost:19333
+
+Environment: local PostgreSQL 16 / pgvector, migrations through 0042;
+FastAPI TestClient with local signed test tokens; isolated tenants and
+application-role RLS. NUL probes disable TestClient exception rethrow to
+observe the real HTTP 500 response. No real model provider was called.
+Only the dedicated inproom_qa43_test database was recreated; development
+data was not reset. No application fixes, commits or pushes were made.
+
+Other checks
+------------
+- 63 existing targeted tests passed in 41.21s. Coverage: proposal hashing,
+  submission/replay/concurrency/immutability; vote freshness, expiry,
+  membership/source changes, require; races; SDLC/STLC through the API and
+  worker; story security and RLS/schema checks.
+- Focused sampled role/route and cross-tenant checks: 87 passed,
+  669 deselected in 25.65s.
+- Ruff lint/format, TypeScript, OpenAPI/process-definition schema and
+  RBAC-document drift checks passed on the delivered revision. The new
+  independent QA test file also passes Ruff checks.
+- Existing warnings only: AnyIO alias deprecation; pgvector reflection;
+  computed search_tsv default reflection.
+- CI independently verified completed/success for all delivered commits:
+  65e2c961a3a1e8355f3c59a7ac3aa9378d76184d — run 49065560085
+  ce3abbecf3ee946ec91e6c327de157754a0985aa — run 49066808196
+  b7189599dd0a244badc6a62267d1e18ecf957818 — run 49067672343
+- No full-suite, exhaustive role matrix or browser run is claimed.
+- ADR-012 remains Proposed; the handoff says its acceptance follows QA
+  pass and product-owner approval. It is not a resolved closeout item yet.
+
+Logs: build/qa-inproom43-20261213/{database,targeted,independent,boundaries,checks}.txt
+Report: docs/qa/INPROOM-43-20261213.txt
+Do not close INPROOM-43 until findings are fixed/resolved and QA passes.

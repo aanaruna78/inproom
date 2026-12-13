@@ -1,0 +1,38 @@
+INPROOM-43 fix verification — 13 December 2026 (Asia/Kolkata)
+Tested main c1b4a9ece0ea2bd68ef8aad44a647f306a55cefa.
+CI independently verified completed/success on this SHA:
+https://github.com/aanaruna78/inproom/actions/runs/49069669963
+
+DECISIONS
+INPROOM-288: PASS; close Done.
+INPROOM-289: PASS for historical API availability/entry identity and source freshness; close Done. Separate migration-policy defect is already tracked as INPROOM-291.
+INPROOM-290: PASS; close Done.
+INPROOM-43: no overall pass/closure; remains In Review pending INPROOM-291.
+
+RESULTS
+Targeted proposals, approvals, process instances, races and dedicated security suites, plus both independent QA files: 55 passed, 1 failed in 34.79s.
+The sole failure is test_qa_lowering_future_quorum_does_not_approve_an_unapproved_historical_proposal (existing INPROOM-291).
+All 6 original bug reproductions and the 4 other independent retest cases passed. The historical-read reproduction uses the newly supported params entry=p.entry on both GETs, as permitted by INPROOM-289's retest criteria.
+Sampled process-instance route/role and tenant boundaries: 82 passed, 674 deselected in 19.48s. This is not an exhaustive role matrix.
+make lint, contracts-check, rbac-matrix-check: pass (Ruff, formatting, TypeScript, OpenAPI, process-definition schema and RBAC documentation drift).
+No full suite, browser test or live provider execution claimed.
+
+288 EVIDENCE
+Body and target 1e20 retain hashes after persistence; two authorized approvals complete the stage. Developer regression cases also include 1e-7, decimals, large integer, list, zero; both original and stored-form replays return version1. The stored-row tampering test still rejects changed content. Existing pre-fix corrupt rows are not repaired; handoff instructs resubmission.
+
+289 EVIDENCE
+Both GET routes accept explicit earlier entry while defaulting to the current entry. Tests read rejected version1 at entry2 and approved version1 at entry4 with distinct hashes. Votes remain visible. Source revision changes make historical approvals stale. Unknown entries give404, entry0 gives422, foreign projects are masked404. Dedicated security suites pass.
+
+290 EVIDENCE
+Summary NUL and nested body/target NUL strings return422 PROPOSAL_INVALID. Nested keys in both body and target are also refused with paths. Raw1e400 is refused at body.nested[0]. Invalid proposals store no proposal or outbox event; developer tests also check no successful proposal audit. Corrected ordinary Unicode proposal is accepted and intact. Additional instance text boundary checks pass.
+
+REMAINING BLOCKER — INPROOM-291 (existing bug; no duplicate created)
+At entry2, v1 requires2 approvers and receives just1: status pending, needed2. Publish v2 lowering quorum to1, pin it, and migrate the instance (no new proposal/vote). Historical GET for entry2 now says approved, needed1. approvals.require on that historical proposal returns successfully with the lone approver. Old partial approval is reinterpreted under the current process definition. This remains reproducible on c1b4a9e and blocks story sign-off. No external action/tool was executed.
+
+ENVIRONMENT AND SCOPE
+Local PostgreSQL/pgvector and object store, existing dedicated inproom_qa43_test database; application-role tenant RLS and isolated fixture tenants, signed test tokens, fake source provider. Database was not reset and no application code, original QA files, commits or pushes were changed. Test settings disable real model routes. Existing development data was not reset.
+
+REPRODUCE (repository root)
+make -s --eval='qa43-retest: ; @cd apps/api && uv run pytest -q tests/test_qa_inproom43.py tests/test_qa_inproom43_retest.py tests/test_process_proposals_unit.py tests/test_process_proposals_integration.py tests/test_process_approvals_integration.py tests/test_process_approval_races_integration.py tests/test_process_instances_integration.py tests/test_process_instances_api_integration.py tests/security/test_process_approval_security.py tests/security/test_process_instance_security.py --tb=short' qa43-retest INPROOM_MODELS= INPROOM_MODEL_ROUTES= INPROOM_TEST_DATABASE_URL=postgresql+psycopg://inproom:inproom@localhost:56432/inproom_qa43_test INPROOM_OBJECTSTORE_URL=http://localhost:19333
+
+Evidence: targeted.txt, boundaries.txt, checks.txt, both independent QA files, current runbook, SHA256SUMS.txt. Original QA report remains unchanged.
