@@ -1608,3 +1608,35 @@ process_effects = Table(  # INPROOM-280: the effect ledger, recorded before any 
         name="ck_process_effects_status",
     ),
 )
+
+
+evidence_records = Table(  # INPROOM-299: append-only, hash-chained evidence of each external mutation
+    "evidence_records",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")),
+    _tenant_fk(),
+    Column("project_id", UUID(as_uuid=True), nullable=False),
+    Column("chain", Text, nullable=False),  # the mutation's key, e.g. write:<proposal id>:<tool>
+    Column("instance_id", UUID(as_uuid=True), nullable=False),  # no FK: evidence outlives instances
+    Column("seq", Integer, nullable=False),
+    Column("kind", Text, nullable=False),
+    Column("actor", JSONB, nullable=False),
+    Column("payload", JSONB, nullable=False),
+    Column("prev_sha256", Text, nullable=False),
+    Column("sha256", Text, nullable=False),
+    Column("recorded_at", DateTime(timezone=True), nullable=False),
+    UniqueConstraint("tenant_id", "chain", "seq", name="uq_evidence_records_seq"),
+    CheckConstraint("seq >= 1", name="ck_evidence_records_seq"),
+    CheckConstraint(
+        "kind IN ('proposal','approval','sent','result','settled')", name="ck_evidence_records_kind"
+    ),
+    CheckConstraint("prev_sha256 ~ '^[0-9a-f]{64}$'", name="ck_evidence_records_prev"),
+    CheckConstraint("sha256 ~ '^[0-9a-f]{64}$'", name="ck_evidence_records_sha256"),
+)
+Index(
+    "ix_evidence_records_project",
+    evidence_records.c.tenant_id,
+    evidence_records.c.project_id,
+    evidence_records.c.recorded_at,
+)
+Index("ix_evidence_records_instance", evidence_records.c.tenant_id, evidence_records.c.instance_id)

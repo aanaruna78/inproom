@@ -10,6 +10,7 @@ from sqlalchemy import Connection, insert
 from app.auth import Principal
 from app.db import tenant_session
 from app.db_schema import audit_events
+from app.evidence.redact import scrub_text
 
 
 def payload_hash(payload: Any) -> str | None:
@@ -39,7 +40,7 @@ def _row(
         "target_type": target_type,
         "target_id": target_id,
         "outcome": outcome,
-        "reason": reason,
+        "reason": scrub_text(reason) if reason else reason,  # scrubbed at write (INPROOM-299)
         "payload_sha256": payload_hash(payload),
         "trace_id": trace_id,
     }

@@ -222,6 +222,11 @@ CATALOG: dict[str, tuple[str, str, str]] = {
         " nothing was written.",
         "Call the tool again: it sends the same approved proposal once.",
     ),
+    "SENDER_STOPPED": (  # INPROOM-299
+        "Sender stopped",
+        "A tool write was being sent when its sender stopped, so whether it was written is unknown.",
+        "Check the target system, then a project admin settles it: send again, or fail.",
+    ),
     "INTERNAL_ERROR": (
         "Sync error",
         "INPROOM hit an unexpected error while syncing; it retries automatically.",

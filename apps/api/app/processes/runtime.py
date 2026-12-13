@@ -628,6 +628,9 @@ def settle(conn: Connection, actor: Actor, row: dict[str, Any], decision: str, r
     )
     if effect is None:  # the hold says unknown, so the ledger has the row; never guess
         raise conflict("PROCESS_NOTHING_TO_SETTLE", "No action of this instance has an unknown result")
+    from app.evidence.redact import scrub_text
+
+    reason = scrub_text(reason)  # scrubbed at write (INPROOM-299)
     status = "settled" if decision == "send_again" else "failed"
     error = None if decision == "send_again" else {"code": "SETTLED_AS_FAILED", "message": reason[:300]}
     conn.execute(
@@ -641,7 +644,11 @@ def settle(conn: Connection, actor: Actor, row: dict[str, Any], decision: str, r
     _record(conn, actor, "process.settled", out, decision=decision, effect=effect["key"])
     if effect["tool"] is not None:
         # A tool write (INPROOM-293): its stage is a person's. send_again lets the next call send it once
-        # more; fail records it as not done. Neither moves the stage.
+        # more; fail records it as not done. Neither moves the stage. Its evidence chain records the
+        # settlement (INPROOM-299).
+        from app.evidence import tool_writes as evidence
+
+        evidence.settled(conn, out, effect["key"], evidence.person(actor), decision, reason)
         return out
     d = definition_of(conn, out)
     if decision == "send_again":

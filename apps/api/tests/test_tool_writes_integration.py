@@ -41,7 +41,7 @@ def test_a_write_applies_exactly_the_approved_proposal_once(selected, fake):
     out = first.json()
     assert (out["ledger"], out["result"], out["proposal"]) == (
         "sent",
-        {"id": "W-1", "tool": "confluence.write"},
+        {"id": "W-1", "tool": "confluence.write", "version": 1},
         {"entry": 2, "version": 1},
     )
     [sent] = fake.attempts

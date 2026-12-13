@@ -448,7 +448,22 @@ def writes_gate(
             tool=t.name,
             retryable=False,
         )
-    return p | {"approvers": approved["approvers"]}, target.model_dump(mode="json")
+    approval = {  # the approval as used, for the evidence ledger (INPROOM-299)
+        "scope": scope,
+        "needed": needed,
+        "stage_needed": a["needed"],
+        "project": {
+            "required_scopes": list(rules.required_scopes),
+            "min_approvers": rules.min_approvers,
+            "expiry_hours": rules.expiry_hours,
+        },
+        "approvers": sorted(recent),
+        "votes": [
+            {k: v.get(k) for k in ("voter", "decision", "at", "expires_at", "fresh", "comment")}
+            for v in a["votes"]
+        ],
+    }
+    return p | {"approvers": approved["approvers"], "approval": approval}, target.model_dump(mode="json")
 
 
 def _effect(conn: Connection, key: str, lock: bool = False) -> dict[str, Any] | None:
@@ -475,6 +490,178 @@ def _reused(name: str, e: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any
     )
 
 
+class _DryRun(Exception):  # noqa: N818 - rolls back a rehearsal of phase 1
+    def __init__(self, plan: dict[str, Any]):
+        self.plan = plan
+
+
+def _prepare(
+    conn: Connection,
+    request: Request,
+    principal: Principal,
+    project_id: uuid.UUID,
+    instance_id: uuid.UUID,
+    name: str,
+    ref: dict[str, Any] | None,
+    raw_input: dict[str, Any],
+    expected_entry: int,
+    *,
+    agent: bool,
+    before: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Phase 1, under the instance lock: every check and gate; then a reuse, an in-progress answer, a hold of
+    a sender that stopped, or the write recorded as `started` with its evidence (proposal and approval as
+    used, then this send). Returns what to do next."""
+    from datetime import timedelta
+
+    from sqlalchemy import func, insert, update
+
+    from app.authz.guard import authorize
+    from app.db_schema import process_effects
+    from app.evidence import tool_writes as evidence
+    from app.processes import approvals
+    from app.tools import writes
+
+    trace = getattr(request.state, "trace_id", None)
+    access = authorize(conn, principal, request, "project.read", project_id)
+    row = runtime.load(conn, project_id, instance_id, lock=True)
+    actor = runtime.Actor(principal, access.member_roles, trace)
+    t, _ = check(conn, actor, row, name, raw_input, expected_entry, agent=agent)
+    meta = {"tool": name, "kind": t.kind, "scope": t.scope, "stage": row["stage"], "entry": row["entry"]}
+    if t.kind != "write":
+        raise _deny(actor, row, name, 422, "TOOL_INPUT_INVALID", f"{name} is not a write: send no proposal")
+    if ref is None:
+        raise _refuse_write(
+            actor,
+            row,
+            name,
+            409,
+            "PROPOSAL_REQUIRED",
+            f"{name} applies an approved proposal: name it (entry, version, sha256)",
+        )
+    try:
+        found = proposals.get(conn, row, ref["version"], ref["entry"])
+    except ApiError:
+        raise _refuse_write(
+            actor,
+            row,
+            name,
+            409,
+            "PROPOSAL_REQUIRED",
+            f"no proposal version {ref['version']} at entry {ref['entry']}",
+        ) from None
+    if found["sha256"] != ref["sha256"]:  # before any reuse: a receipt needs the exact proposal too
+        raise _refuse_write(
+            actor,
+            row,
+            name,
+            409,
+            "PROPOSAL_CHANGED",
+            "the proposal's hash is not the one named",
+            current_sha256=found["sha256"],
+        )
+    key = effect_key(found["id"], name)
+    e = _effect(conn, key, lock=True)
+    if e is not None and e["status"] in ("succeeded", "failed"):
+        return {
+            "done": _reused(name, e, meta | {"proposal": {"entry": ref["entry"], "version": ref["version"]}})
+        }
+    if e is not None and e["status"] == "started":
+        adapter = writes.adapter(name)
+        limit = (adapter.timeout_s if adapter else 0) + IN_FLIGHT_MARGIN_S
+        if e["sent_at"] is not None and e["sent_at"] > approvals.now() - timedelta(seconds=limit):
+            raise ApiError(
+                409,
+                "TOOL_WRITE_IN_PROGRESS",
+                "The write is in progress",
+                f"{name} for this proposal is being sent; try again shortly",
+                tool=name,
+                retryable=True,
+            )
+        why = f"{name}: the sender stopped; whether it was written is unknown"
+        conn.execute(update(process_effects).where(process_effects.c.id == e["id"]).values(status="unknown"))
+        evidence.result(
+            conn,
+            row,
+            key,
+            evidence.system("the sender stopped before recording a result"),
+            {"status": "unknown", "error": {"code": "SENDER_STOPPED", "message": why}},
+        )
+        runtime.hold(conn, actor, row, runtime.EFFECT_UNKNOWN, why)
+        return {"held": True}
+    p, target = writes_gate(conn, actor, row, access.project, t, ref)
+    if before is None:  # a rehearsal, or an adapter without `before`: nothing is recorded yet
+        return {"send": True, "p": p, "target": target, "key": key, "meta": meta}
+    values = {"status": "started", "sent_at": func.now(), "finished_at": None, "error": None}
+    if e is None:
+        conn.execute(
+            insert(process_effects).values(
+                tenant_id=row["tenant_id"],
+                instance_id=row["id"],
+                key=key,
+                entry=row["entry"],
+                attempt=row["attempt"],
+                action=name,
+                repeatable=False,
+                request_sha256=p["sha256"],
+                proposal_id=p["id"],
+                tool=name,
+                **values,
+            )
+        )
+        sends = 1
+    else:  # settled by an admin, or not sent before
+        conn.execute(
+            update(process_effects)
+            .where(process_effects.c.id == e["id"])
+            .values(sends=process_effects.c.sends + 1, **values)
+        )
+        sends = e["sends"] + 1
+    who = evidence.agent(conn, actor, row) if agent else evidence.person(actor)
+    adapter = writes.adapter(name)
+    evidence.started(
+        conn,
+        row,
+        key,
+        who,
+        p,
+        p["approval"],
+        {
+            "tool": name,
+            "target": target,
+            "key": key,
+            "send": sends,
+            "adapter": type(adapter).__name__ if adapter else None,
+            "stage": row["stage"],
+            "entry": row["entry"],
+        }
+        | before,
+    )
+    return {"send": True, "p": p, "target": target, "key": key, "meta": meta, "who": who}
+
+
+def _before(adapter: Any, call: Call, name: str, target: dict[str, Any]) -> dict[str, Any]:
+    """The target as it was before the write, from the adapter, if it can tell. Never blocks the write."""
+    if not hasattr(adapter, "before"):
+        return {"before": None, "before_unavailable": "the adapter cannot read the target"}
+    try:
+        return {"before": adapter.before(call, name, target)}
+    except Exception as exc:  # noqa: BLE001 - a before receipt is evidence, not a gate
+        return {"before": None, "before_error": type(exc).__name__}
+
+
+def _evidence_failed(name: str, exc: Exception) -> ApiError:
+    log.error("evidence write failed: %s", str(exc)[:300], extra={"tool": name})
+    return ApiError(
+        503,
+        "EVIDENCE_WRITE_FAILED",
+        "The evidence ledger could not be written",
+        f"{name}: nothing was sent; try again",
+        tool=name,
+        retryable=True,
+    )
+
+
 def write(
     request: Request,
     principal: Principal,
@@ -489,116 +676,43 @@ def write(
     agent: bool = False,
 ) -> dict[str, Any]:
     """Apply an approved proposal with a write tool, at most once on its own:
-    1. under the instance lock: every check and gate, then the write recorded as `started`; committed;
+    0. a rehearsal of phase 1 (rolled back), then, once every check and gate passes, the before receipt;
+    1. under the instance lock: every check and gate again, then the write recorded as `started`, with its
+       evidence (INPROOM-299); committed;
     2. the adapter sends the approved body to the approved target, outside any transaction;
     3. under the lock again: the result recorded (`succeeded`, `failed` or `not_sent`), or, when it is not
-       known, the instance held (PROCESS_EFFECT_UNKNOWN) for a project admin to settle.
-    A write already in the ledger with a result is reused, never sent again."""
-    from datetime import timedelta
-
-    from sqlalchemy import func, insert, update
-
-    from app.authz.guard import authorize
+       known, the instance held (PROCESS_EFFECT_UNKNOWN) for a project admin to settle; with its evidence.
+    A write already in the ledger with a result is reused, never sent again. If its evidence cannot be
+    written, nothing is sent (EVIDENCE_WRITE_FAILED)."""
     from app.db import tenant_session
-    from app.db_schema import process_effects
-    from app.processes import approvals
+    from app.evidence import ledger, redact
     from app.tools import writes
 
     trace = getattr(request.state, "trace_id", None)
-    with tenant_session(principal.tenant_id) as conn:
-        access = authorize(conn, principal, request, "project.read", project_id)
-        row = runtime.load(conn, project_id, instance_id, lock=True)
-        actor = runtime.Actor(principal, access.member_roles, trace)
-        t, _ = check(conn, actor, row, name, raw_input, expected_entry, agent=agent)
-        meta = {"tool": name, "kind": t.kind, "scope": t.scope, "stage": row["stage"], "entry": row["entry"]}
-        if t.kind != "write":
-            raise _deny(
-                actor, row, name, 422, "TOOL_INPUT_INVALID", f"{name} is not a write: send no proposal"
-            )
-        if ref is None:
-            raise _refuse_write(
-                actor,
-                row,
-                name,
-                409,
-                "PROPOSAL_REQUIRED",
-                f"{name} applies an approved proposal: name it (entry, version, sha256)",
-            )
-        try:
-            found = proposals.get(conn, row, ref["version"], ref["entry"])
-        except ApiError:
-            raise _refuse_write(
-                actor,
-                row,
-                name,
-                409,
-                "PROPOSAL_REQUIRED",
-                f"no proposal version {ref['version']} at entry {ref['entry']}",
-            ) from None
-        if found["sha256"] != ref["sha256"]:  # before any reuse: a receipt needs the exact proposal too
-            raise _refuse_write(
-                actor,
-                row,
-                name,
-                409,
-                "PROPOSAL_CHANGED",
-                "the proposal's hash is not the one named",
-                current_sha256=found["sha256"],
-            )
-        key = effect_key(found["id"], name)
-        e = _effect(conn, key, lock=True)
-        if e is not None and e["status"] in ("succeeded", "failed"):
-            return _reused(name, e, meta | {"proposal": {"entry": ref["entry"], "version": ref["version"]}})
-        if e is not None and e["status"] == "started":
-            adapter = writes.adapter(name)
-            limit = (adapter.timeout_s if adapter else 0) + IN_FLIGHT_MARGIN_S
-            if e["sent_at"] is not None and e["sent_at"] > approvals.now() - timedelta(seconds=limit):
-                raise ApiError(
-                    409,
-                    "TOOL_WRITE_IN_PROGRESS",
-                    "The write is in progress",
-                    f"{name} for this proposal is being sent; try again shortly",
-                    tool=name,
-                    retryable=True,
-                )
-            conn.execute(
-                update(process_effects).where(process_effects.c.id == e["id"]).values(status="unknown")
-            )
-            runtime.hold(
-                conn,
-                actor,
-                row,
-                runtime.EFFECT_UNKNOWN,
-                f"{name}: the sender stopped; whether it was written is unknown",
-            )
-            held = True
-        else:
-            held = False
-            p, target = writes_gate(conn, actor, row, access.project, t, ref)
-            values = {"status": "started", "sent_at": func.now(), "finished_at": None, "error": None}
-            if e is None:
-                conn.execute(
-                    insert(process_effects).values(
-                        tenant_id=row["tenant_id"],
-                        instance_id=row["id"],
-                        key=key,
-                        entry=row["entry"],
-                        attempt=row["attempt"],
-                        action=name,
-                        repeatable=False,
-                        request_sha256=p["sha256"],
-                        proposal_id=p["id"],
-                        tool=name,
-                        **values,
-                    )
-                )
-            else:  # settled by an admin, or not sent before
-                conn.execute(
-                    update(process_effects)
-                    .where(process_effects.c.id == e["id"])
-                    .values(sends=process_effects.c.sends + 1, **values)
-                )
-    if held:  # committed above: the hold stands whatever happens next
+    args = (request, principal, project_id, instance_id, name, ref, raw_input, expected_entry)
+    call = Call(request, principal, project_id, transports)
+    try:
+        with tenant_session(principal.tenant_id) as conn:
+            raise _DryRun(_prepare(conn, *args, agent=agent, before=None))
+    except _DryRun as dry:
+        rehearsal = dry.plan
+    except ledger.EvidenceWriteFailed as exc:
+        raise _evidence_failed(name, exc) from None
+    if "done" in rehearsal:
+        return rehearsal["done"]
+    before: dict[str, Any] = {"before": None}
+    if rehearsal.get("send"):
+        adapter = writes.adapter(name)
+        assert adapter is not None
+        before = redact.scrub(_before(adapter, call, name, rehearsal["target"]))
+    try:
+        with tenant_session(principal.tenant_id) as conn:
+            plan = _prepare(conn, *args, agent=agent, before=before)
+    except ledger.EvidenceWriteFailed as exc:
+        raise _evidence_failed(name, exc) from None
+    if "done" in plan:
+        return plan["done"]
+    if plan.get("held"):  # committed above: the hold stands whatever happens next
         raise ApiError(
             409,
             runtime.EFFECT_UNKNOWN,
@@ -606,14 +720,14 @@ def write(
             f"{name}: the instance is held until a project admin settles it",
             tool=name,
         )
+    p, target, key, meta = plan["p"], plan["target"], plan["key"], plan["meta"]
 
     adapter = writes.adapter(name)
     assert adapter is not None
-    call = Call(request, principal, project_id, transports)
     outcome: dict[str, Any]
     try:
         result = adapter.send(call, name, target, p["body"], key)
-        outcome = {"status": "succeeded", "result": result}
+        outcome = {"status": "succeeded", "result": redact.scrub(result)}
     except writes.Refused as exc:
         outcome = {"status": "failed", "error": {"code": exc.code, "message": exc.message[:300]}}
     except writes.NotSent as exc:
@@ -623,6 +737,44 @@ def write(
             "tool write result unknown", extra={"tool": name, "key": key, "error": type(exc).__name__}
         )
         outcome = {"status": "unknown", "error": {"code": type(exc).__name__, "message": str(exc)[:300]}}
+    if outcome.get("error"):
+        outcome["error"] = redact.scrub(outcome["error"])
+
+    try:
+        _finish(principal, project_id, instance_id, name, key, plan, outcome, meta, p, trace)
+    except ledger.EvidenceWriteFailed as exc:  # sent, but its result is not recorded: never send it again
+        log.error("evidence write failed after sending", extra={"tool": name, "key": key, "error": str(exc)})
+        raise ApiError(
+            503,
+            "EVIDENCE_WRITE_FAILED",
+            "The result could not be recorded",
+            f"{name} was sent, but its result could not be recorded. Do not resend it: the next call holds "
+            "the instance for a project admin to settle",
+            tool=name,
+            retryable=False,
+        ) from None
+    log.info("tool write", extra={"tool": name, "key": key, "outcome": outcome["status"]})
+    return _answer(name, outcome, meta, p)
+
+
+def _finish(
+    principal: Principal,
+    project_id: uuid.UUID,
+    instance_id: uuid.UUID,
+    name: str,
+    key: str,
+    plan: dict[str, Any],
+    outcome: dict[str, Any],
+    meta: dict[str, Any],
+    p: dict[str, Any],
+    trace: str | None,
+) -> None:
+    """Phase 3, under the lock: the result, its evidence, a hold if it is unknown, and its audit, together."""
+    from sqlalchemy import func, update
+
+    from app.db import tenant_session
+    from app.db_schema import process_effects
+    from app.evidence import tool_writes as evidence
 
     with tenant_session(principal.tenant_id) as conn:
         row = runtime.load(conn, project_id, instance_id, lock=True)
@@ -638,6 +790,10 @@ def write(
                 finished_at=func.now() if done else None,
             )
         ).rowcount
+        if changed:  # the result's evidence commits with it; a late result after a hold changes nothing
+            evidence.result(conn, row, key, plan["who"], outcome)
+        else:
+            log.warning("tool write result after the write was settled", extra={"tool": name, "key": key})
         actor = runtime.Actor(principal, frozenset(), trace)
         if changed and outcome["status"] == "unknown" and row["status"] == "active":
             runtime.hold(
@@ -652,7 +808,9 @@ def write(
             "outcome": outcome["status"],
         }
         runtime._record(conn, actor, "tool.write", row, **detail)
-    log.info("tool write", extra={"tool": name, "key": key, "outcome": outcome["status"]})
+
+
+def _answer(name: str, outcome: dict[str, Any], meta: dict[str, Any], p: dict[str, Any]) -> dict[str, Any]:
     if outcome["status"] == "succeeded":
         return meta | {
             "result": outcome["result"],
