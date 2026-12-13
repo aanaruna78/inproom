@@ -3,6 +3,7 @@ events, for a project or the tenant; exports are NDJSON over bounded ranges, aud
 
 import hashlib
 import json
+import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -182,3 +183,39 @@ def test_who_may_read(written):
         "SELECT count(*) FROM audit_events WHERE tenant_id=:t AND outcome='DENIED' AND action='audit.read'"
     )
     assert denied == 3
+
+
+def test_a_project_sees_only_its_own_evidence_and_events(written, owner_engine):
+    """Another project's chain and events in the same tenant never appear in this project's routes
+    (a break-round survivor, INPROOM-301)."""
+    x = written
+    other = str(uuid.uuid4())
+    with owner_engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO evidence_records (id, tenant_id, project_id, chain, instance_id, seq, kind, "
+                "actor, payload, prev_sha256, sha256, recorded_at) SELECT gen_random_uuid(), tenant_id, :p, "
+                "'write:elsewhere', instance_id, seq, kind, actor, payload, prev_sha256, sha256, "
+                "recorded_at FROM evidence_records WHERE tenant_id=:t"
+            ),
+            {"t": x.tenant, "p": other},
+        )
+        conn.execute(
+            text(
+                "INSERT INTO audit_events (tenant_id, project_id, actor_id, action, target_type, outcome) "
+                "VALUES (:t, :p, 'x', 'elsewhere.probe', 'project', 'SUCCESS')"
+            ),
+            {"t": x.tenant, "p": other},
+        )
+    base = f"/v1/projects/{x.pid}"
+    chains = x.client.get(f"{base}/evidence", headers=x.h()).json()["items"]
+    assert [c["chain"] for c in chains] == [x.chain]
+    exported = lines(x.client.get(f"{base}/evidence/export", params=span(), headers=x.h()))
+    assert [c["chain"] for c in exported[1:-1]] == [x.chain]
+    assert x.client.get(f"{base}/evidence/write:elsewhere", headers=x.h()).status_code == 404
+    events = x.client.get(f"{base}/audit-events", params={"limit": 100}, headers=x.h()).json()["items"]
+    assert events and "elsewhere.probe" not in {e["action"] for e in events}
+    dumped = lines(x.client.get(f"{base}/audit-events/export", params=span(), headers=x.h()))[1:-1]
+    assert "elsewhere.probe" not in {e["action"] for e in dumped}
+    tenant = lines(x.client.get("/v1/evidence/export", params=span(), headers=x.h()))
+    assert {c["chain"] for c in tenant[1:-1]} == {x.chain, "write:elsewhere"}  # the tenant sees both
