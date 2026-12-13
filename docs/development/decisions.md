@@ -13,7 +13,7 @@
 | ADR-009 | SaaS-first with architecture compatible with VPC/on-prem | Evaluate | Commercial deployment flexibility |
 | ADR-010 | Kubernetes conditional on scale, not required for first local pilot | Evaluate | Operational simplicity |
 | ADR-011 | Encrypted BYOK credentials via key management and tool broker | Proposed | Credential isolation |
-| ADR-012 | Immutable approval/audit events, exact proposal-version binding | **Accepted** 2026-12-13 ([record](#adr-012)) | Reproducibility |
+| ADR-012 | Immutable approval/audit events, exact proposal-version binding; hash-chained evidence of external changes, kept for the tenant's retention period | **Accepted** 2026-12-13, amended 2026-12-13 ([record](#adr-012)) | Reproducibility, auditability |
 
 ## Approval records
 
@@ -94,6 +94,14 @@ Approvals and audit events are immutable, and an approval binds to one exact pro
   - The cost: a changed source or a new version needs fresh approvals, and approvals that expire must be given again.
 - **Alternatives:** signing approvals with a key management service was not chosen, so approvals keep working during a KMS outage; integrity rests on the insert-only tables and the recomputed hash. A tamper-evident chain over audit events was not built.
 - **Review when:** approvals must be verifiable outside the database (for example by an external auditor), or a regulation asks for signed approval records.
+- **Amended:** 13 December 2026, after QA signed off INPROOM-45. **Approved by:** Arunachalam.
+  - **Built in:** E06-S05, INPROOM-45 (INPROOM-299 to 301; QA fixes INPROOM-302 to 304). See [audit evidence](../operations/audit-evidence.md).
+  - **Evidence of external changes:** every tool write leaves an append-only evidence chain. It covers the proposal, the approval as used (approvers, votes, quorum, scope and project rules), each send with its before receipt, each result with its after receipt or error, and each settlement. Each row carries the SHA-256 of its canonical content and the previous row's hash, one chain per write. This replaces "a tamper-evident chain over audit events was not built" for external changes; audit events themselves stay insert-only rows, not chained.
+  - **Integrity on every read:** queries and exports recompute each chain and reconcile it with the effect ledger: outcome, send count, receipt, error and settlement. A write with no evidence is reported, not hidden. Problems are listed, never repaired.
+  - **Secrets:** they are scrubbed before anything is stored. A secret becomes `[redacted:<12 hex of its SHA-256>]`, and scrubbing is idempotent, so the same secret keeps one marker everywhere. Approved proposal bodies are stored as approved.
+  - **Retention:** each tenant keeps evidence and audit events for 1 to 10 years, 7 by default. A daily purge, the only delete path, removes finished chains and events older than that. It never removes a chain whose write is still open, never removes anything less than a year old, and audits every purge. This is the one exception to "nothing is rewritten".
+  - **Access:** reading and exporting need `audit.read`: project admins and auditors for a project, tenant admins and auditors for the tenant. Exports are NDJSON over at most 93 days, with a hash-covered trailer, and are audited at the start and the end.
+  - **Still not chosen:** signing with a key management service, or anchoring chains outside the database. An owner with database access could rewrite a whole chain consistently, and an export kept elsewhere, with its trailer hash, is the external check. Review this when evidence must be verifiable without trusting the database.
 
 ## Review checklist
 Validate deployment and tenancy model, graph implementation, source-version protocol, Jira/Confluence field mappings, Git provider scope, model-provider API terms, data retention/residency, threat model, test sandbox security, quality evaluation, and ownership of production sign-off. Each approved ADR should record date, decision makers, alternatives and operational consequences.
