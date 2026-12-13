@@ -1440,7 +1440,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The proposal versions of the current stage entry, oldest first */
+        /** The proposal versions of a stage entry, oldest first: the current entry, or `entry` for an earlier one (for example the entry an approval moved on from) */
         get: operations["list_proposals_v1_projects__project_id__process_instances__instance_id__proposals_get"];
         put?: never;
         /** Submit the next proposal version to the current approval stage (its proposer or a project admin). The same content as the latest version answers 200 with it. Requires Idempotency-Key */
@@ -1458,7 +1458,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One proposal version of the current stage entry */
+        /** One proposal version, with its approval now: of the current stage entry, or of `entry` */
         get: operations["get_proposal_v1_projects__project_id__process_instances__instance_id__proposals__version__get"];
         put?: never;
         post?: never;
@@ -10669,7 +10669,10 @@ export interface operations {
     };
     list_proposals_v1_projects__project_id__process_instances__instance_id__proposals_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The stage entry (each numbers its versions from 1); the current one by default */
+                entry?: number | null;
+            };
             header?: never;
             path: {
                 project_id: string;
@@ -10781,7 +10784,10 @@ export interface operations {
     };
     get_proposal_v1_projects__project_id__process_instances__instance_id__proposals__version__get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The stage entry (each numbers its versions from 1); the current one by default */
+                entry?: number | null;
+            };
             header?: never;
             path: {
                 project_id: string;

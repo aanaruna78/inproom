@@ -9,15 +9,21 @@ Each version carries the SHA-256 of its canonical content (summary, body, target
 and sources in a stable order). Votes name a version and this hash (INPROOM-286), and the hash is recomputed
 whenever an approval is used.
 
+The hash covers the body and target as PostgreSQL stores and returns them (JSONB rewrites numbers such as
+1e20), so a stored row always hashes to its record (INPROOM-288). Content PostgreSQL cannot store (a NUL
+character, a non-finite number) is refused with its path before anything is written (INPROOM-290).
+
 The caller holds the instance row lock (`runtime.load(..., lock=True)`), so versions are consecutive.
 """
 
 import hashlib
 import json
+import math
 import uuid
 from typing import Any
 
-from sqlalchemy import Connection, insert, select
+from sqlalchemy import Connection, bindparam, insert, select, text
+from sqlalchemy.dialects.postgresql import JSONB
 
 from app import audit
 from app.api_errors import ApiError, conflict
@@ -73,17 +79,44 @@ def latest(conn: Connection, row: dict[str, Any], entry: int | None = None) -> d
     return dict(found) if found else None
 
 
-def get(conn: Connection, row: dict[str, Any], version: int) -> dict[str, Any]:
+def get(conn: Connection, row: dict[str, Any], version: int, entry: int | None = None) -> dict[str, Any]:
+    """One version of a stage entry (the current one by default)."""
     q = process_proposals.c
-    stmt = select(process_proposals).where(
-        q.instance_id == row["id"], q.entry == row["entry"], q.version == version
-    )
+    entry = entry or row["entry"]
+    stmt = select(process_proposals).where(q.instance_id == row["id"], q.entry == entry, q.version == version)
     found = conn.execute(stmt).mappings().first()
     if found is None:
         raise ApiError(
-            404, "PROPOSAL_NOT_FOUND", "Proposal not found", f"No version {version} at this stage entry"
+            404, "PROPOSAL_NOT_FOUND", "Proposal not found", f"No version {version} at stage entry {entry}"
         )
     return dict(found)
+
+
+def unstorable(value: Any, path: str) -> list[dict[str, str]]:
+    """Where `value` holds what PostgreSQL cannot store: a NUL character in a string or key, or a number that
+    is not finite (JSON's 1e400 reads as infinity)."""
+    if isinstance(value, str):
+        return [{"path": path, "message": "must not contain the NUL character"}] if "\x00" in value else []
+    if isinstance(value, float) and not math.isfinite(value):
+        return [{"path": path, "message": "must be a finite number"}]
+    errors: list[dict[str, str]] = []
+    if isinstance(value, dict):
+        for k, v in value.items():
+            if "\x00" in str(k):
+                errors.append({"path": path, "message": "keys must not contain the NUL character"})
+            errors += unstorable(v, f"{path}.{k}")
+    elif isinstance(value, list):
+        for i, v in enumerate(value):
+            errors += unstorable(v, f"{path}[{i}]")
+    return errors
+
+
+_AS_STORED = text("SELECT CAST(:v AS jsonb)").bindparams(bindparam("v", type_=JSONB))
+
+
+def as_stored(conn: Connection, value: Any) -> Any:
+    """`value` exactly as a JSONB column stores and returns it."""
+    return None if value is None else conn.execute(_AS_STORED, {"v": value}).scalar_one()
 
 
 def may_propose(actor: runtime.Actor, row: dict[str, Any]) -> bool:
@@ -157,6 +190,9 @@ def submit(
             project_id=row["project_id"],
         )
         raise ApiError(403, "PROPOSAL_NOT_ALLOWED", "Forbidden", reason)
+    if errors := unstorable(summary, "summary") + unstorable(body, "body") + unstorable(target, "target"):
+        raise _invalid(errors[:20])
+    body, target = as_stored(conn, body), as_stored(conn, target)
     if len(json.dumps(body, ensure_ascii=False).encode()) > MAX_BODY_BYTES:
         raise _invalid([{"path": "body", "message": f"at most {MAX_BODY_BYTES} bytes as JSON"}])
     sources = pin(conn, row["project_id"], source_ids)

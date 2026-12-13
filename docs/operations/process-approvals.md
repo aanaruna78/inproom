@@ -17,11 +17,11 @@ Both have forced row-level security by tenant. Neither can be changed or deleted
 
 - **Who:** the stage's proposer (the person who ended the previous stage) or a project admin. Anyone else gets 403 `PROPOSAL_NOT_ALLOWED`, audited as `process.propose`.
 - **Where:** only to an approval stage, at the current entry. Anything else gets 409 `PROCESS_OUTCOME_INVALID` or `PROCESS_STATE_CHANGED`.
-- **Limits:** the body is at most 256 KB as JSON, with up to 100 sources. Each source must be visible to the project, and it is pinned to its current revision. Breaking a limit gives 422 `PROPOSAL_INVALID`, with the path.
-- **The hash:** SHA-256 over canonical JSON of summary, body, target and the pinned sources (keys sorted, sources ordered by object id).
+- **Limits:** the body is at most 256 KB as JSON, with up to 100 sources. Each source must be visible to the project, and it is pinned to its current revision. No string or key may contain the NUL character, and every number must be finite (PostgreSQL stores neither). Breaking a limit gives 422 `PROPOSAL_INVALID`, with the path (for example `body.draft.text[1]`), and nothing is stored.
+- **The hash:** SHA-256 over canonical JSON of summary, body, target and the pinned sources (keys sorted, sources ordered by object id). Body and target are hashed **as PostgreSQL stores them**: JSONB rewrites some numbers (`1e20` is returned as `100000000000000000000`), and the API returns the stored form. A stored row therefore always hashes to its record, and only a real change to the row makes it stale (INPROOM-288).
 - **Versions:** the same content as the latest version is a replay (200, the same version). New content, or the same content after a source changed, is the next version (201). Concurrent submissions get consecutive versions.
 
-`GET …/proposals` lists the current entry's versions, oldest first. `GET …/proposals/{version}` returns one version. Each comes with its `approval`:
+`GET …/proposals` lists the current entry's versions, oldest first. `GET …/proposals/{version}` returns one version. Both take `?entry=N` to read an earlier stage entry: once an approval moves the stage on, or a rejection sends it back, its proposals stay readable there (INPROOM-289). Each entry numbers its versions from 1, so entry and version together name one proposal. The journal's `approved` and `rejected` moves record the version, and each move's `entry` is the one it starts, so the approval stage's entry is the move's entry minus one. Each comes with its `approval`, computed now:
 - `status`: one of `pending`, `approved`, `stale`, `superseded` or `rejected`;
 - `reasons`;
 - `approvals`: the fresh approvers;
@@ -68,6 +68,7 @@ Freshness is computed when it is needed, from the stored rows. Nothing is rewrit
 ## Common situations
 
 - **"Why is my approval not counted?"** Read `GET …/proposals/{version}`: each vote has `fresh` and its reasons.
+- **"What exactly was approved?"** After the stage moves on, read `GET …/proposals/{version}?entry=N` with the approval stage's entry. It returns the content, the pinned sources, the votes and whether the approval would still be fresh now.
 - **A source document changed during review.** The version is `stale`. The proposer submits again; the same content then pins the new revision as the next version, and approvers vote on it.
 - **An approver left the project.** Their approvals stop counting. Another approver of the scope votes.
 - **Approvals are slow and expire.** Set `approval.expires_seconds` on the stage in a new definition version, and migrate (see [process-definitions.md](process-definitions.md)).

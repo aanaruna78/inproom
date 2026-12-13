@@ -17827,6 +17827,25 @@
               "title": "Instance Id",
               "type": "string"
             }
+          },
+          {
+            "description": "The stage entry (each numbers its versions from 1); the current one by default",
+            "in": "query",
+            "name": "entry",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The stage entry (each numbers its versions from 1); the current one by default",
+              "title": "Entry"
+            }
           }
         ],
         "responses": {
@@ -17863,7 +17882,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "The proposal versions of the current stage entry, oldest first",
+        "summary": "The proposal versions of a stage entry, oldest first: the current entry, or `entry` for an earlier one (for example the entry an approval moved on from)",
         "tags": [
           "process-instances"
         ]
@@ -17999,6 +18018,25 @@
               "title": "Version",
               "type": "integer"
             }
+          },
+          {
+            "description": "The stage entry (each numbers its versions from 1); the current one by default",
+            "in": "query",
+            "name": "entry",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The stage entry (each numbers its versions from 1); the current one by default",
+              "title": "Entry"
+            }
           }
         ],
         "responses": {
@@ -18031,7 +18069,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "One proposal version of the current stage entry",
+        "summary": "One proposal version, with its approval now: of the current stage entry, or of `entry`",
         "tags": [
           "process-instances"
         ]

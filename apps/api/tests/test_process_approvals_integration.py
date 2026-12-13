@@ -176,3 +176,67 @@ def test_a_stored_version_changed_behind_the_api_no_longer_counts(at_check, owne
     r = vote(x, tl2, v1)
     assert (r.status_code, r.json()["code"]) == (409, "PROPOSAL_STALE")
     assert x.q("SELECT stage FROM process_instances WHERE tenant_id=:t") == "check"
+
+
+def test_an_approved_proposal_stays_readable_by_its_entry_after_the_stage_moves(at_check):  # noqa: F811
+    """INPROOM-289: reads default to the current stage entry; `entry` reads an earlier one, so an approved,
+    rejected or superseded version stays inspectable with its votes and its freshness now."""
+    x = at_check
+    tl, tl2 = leads(x)
+    rejected = propose(x).json()
+    assert vote(x, tl, rejected, decision="reject").json()["stage"] == "work"  # entry 3
+    evidence = {"kind": "document", "ref": "spec-2", "expected_entry": 3}
+    assert post(x, x.base + "/evidence", evidence, x.dev).status_code == 200
+    ended = post(x, x.base + "/events", {"outcome": "done", "expected_entry": 3}, x.dev)
+    assert ended.json()["entry"] == 4, ended.text
+    approved = propose(x, expected_entry=4, body={"steps": ["a", "b", "c"]}).json()
+    assert approved["version"] == 1  # each entry numbers its versions from 1
+    assert vote(x, tl, approved, entry=4).status_code == 200
+    assert vote(x, tl2, approved, entry=4).json()["stage"] == "finished"
+
+    def read(path, **params):
+        return x.client.get(x.base + path, params=params, headers=x.h())
+
+    assert read("/proposals").json() == []  # the current entry (finished) has none
+    assert read("/proposals/1").json()["code"] == "PROPOSAL_NOT_FOUND"
+    two, four = read("/proposals/1", entry=2).json(), read("/proposals/1", entry=4).json()
+    assert (two["sha256"], two["approval"]["status"]) == (rejected["sha256"], "rejected")
+    assert (four["sha256"], four["approval"]["status"]) == (approved["sha256"], "approved")
+    assert four["approval"]["approvals"] == ["tl", "tl2"] and len(four["approval"]["votes"]) == 2
+    assert [p["version"] for p in read("/proposals", entry=4).json()] == [1]
+    new_revision(x)
+    later = read("/proposals/1", entry=4).json()["approval"]
+    assert later["status"] == "stale"
+    assert later["reasons"] == [f"source {x.doc} changed after revision {x.rev}"]
+    assert read("/proposals/1", entry=9).status_code == 404
+
+
+def test_text_postgresql_cannot_store_is_a_422_not_a_500(at_check):  # noqa: F811
+    """INPROOM-290, for every process instance input: a NUL character or a non-finite number is refused
+    before anything is written."""
+    x = at_check
+    x.client._transport.raise_server_exceptions = False
+    try:
+        nul = "a\x00b"
+        p = propose(x).json()
+        tl, _ = leads(x)
+        base = f"/v1/projects/{x.pid}/process-instances"
+        ballot = {"decision": "approve", "expected_entry": 2, "proposal_version": 1, "comment": nul}
+        cases = [
+            (x.base + "/votes", ballot | {"proposal_sha256": p["sha256"]}, tl),
+            (x.base + "/hold", {"reason": nul}, x.h()),
+            (base, {"process": "acme-delivery", "title": nul}, x.h()),
+            (base, {"process": "acme-delivery", "title": "t", "inputs": {"research": {"q": nul}}}, x.h()),
+            (x.base + "/evidence", {"kind": "document", "ref": nul, "expected_entry": 2}, x.dev),
+        ]
+        for path, body, headers in cases:
+            r = post(x, path, body, headers)
+            assert r.status_code == 422, (path, r.status_code, r.text)
+        raw = b'{"process": "acme-delivery", "title": "t", "inputs": {"research": {"n": 1e400}}}'
+        headers = x.h() | {"Idempotency-Key": uuid.uuid4().hex, "Content-Type": "application/json"}
+        assert x.client.post(base, content=raw, headers=headers).status_code == 422
+    finally:
+        x.client._transport.raise_server_exceptions = True
+    assert x.q("SELECT count(*) FROM process_votes WHERE tenant_id=:t") == 0
+    assert x.q("SELECT count(*) FROM process_instances WHERE tenant_id=:t") == 1
+    assert x.q("SELECT status FROM process_instances WHERE tenant_id=:t") == "active"

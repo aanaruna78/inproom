@@ -127,3 +127,57 @@ def test_concurrent_submissions_get_consecutive_versions(at_check):
         t.join()
     assert codes == [201] * 4
     assert [p["version"] for p in x.client.get(x.base + "/proposals", headers=x.h()).json()] == [1, 2, 3, 4]
+
+
+@pytest.mark.parametrize("field", ["body", "target"])
+def test_numbers_keep_their_hash_through_storage(at_check, field):
+    """INPROOM-288: JSONB rewrites numbers (1e20 becomes 100000000000000000000). The hash covers what is
+    stored, so the row hashes to its record, replays stay stable and the version can be approved."""
+    from tests.test_process_approvals_integration import leads, vote
+
+    x = at_check
+    value = {"amount": 1e20, "small": 1e-7, "ratio": 1.5, "big": 12345678901234567890, "list": [2e3, -0.0]}
+    first = propose(x, **{field: value})
+    assert first.status_code == 201, first.text
+    p = first.json()
+    assert p["sha256"] == proposals.digest(p["summary"], p["body"], p["target"], p["sources"])
+    assert p["approval"]["status"] == "pending"
+    again = propose(x, **{field: value})
+    assert (again.status_code, again.json()["version"]) == (200, 1)
+    same = propose(x, **{field: p[field]})  # the stored form is the same content
+    assert (same.status_code, same.json()["version"]) == (200, 1)
+    tl, tl2 = leads(x)
+    assert vote(x, tl, p).status_code == 200
+    assert vote(x, tl2, p).json()["stage"] == "finished"
+
+
+@pytest.mark.parametrize(
+    ("changes", "path"),
+    [
+        ({"summary": "before\x00after"}, "summary"),
+        ({"body": {"draft": {"text": ["ok", "before\x00after"]}}}, "body.draft.text[1]"),
+        ({"body": {"bad\x00key": 1}}, "body"),
+        ({"target": {"page": "before\x00after"}}, "target.page"),
+    ],
+)
+def test_content_postgresql_cannot_store_is_refused_with_its_path(at_check, changes, path):
+    """INPROOM-290: a NUL character anywhere is a 422 with its path, not a 500; nothing is stored, and a
+    corrected proposal is accepted afterwards."""
+    x = at_check
+    r = propose(x, **changes)
+    assert (r.status_code, r.json()["code"]) == (422, "PROPOSAL_INVALID"), r.text
+    assert path in [err["path"] for err in r.json()["errors"]]
+    assert x.q("SELECT count(*) FROM process_proposals WHERE tenant_id=:t") == 0
+    sql = "SELECT count(*) FROM audit_events WHERE tenant_id=:t AND action='process.proposed'"
+    assert x.q(sql) == 0
+    fixed = propose(x, summary="Plan: café ✓ 日本", body={"draft": "naïve — ok"})
+    assert fixed.status_code == 201 and fixed.json()["summary"] == "Plan: café ✓ 日本"
+
+
+def test_a_number_too_large_to_be_finite_is_refused(at_check):
+    x = at_check
+    raw = b'{"summary": "s", "body": {"amount": 1e400}, "sources": [], "expected_entry": 2}'
+    headers = x.dev | {"Idempotency-Key": uuid.uuid4().hex, "Content-Type": "application/json"}
+    r = x.client.post(x.base + "/proposals", content=raw, headers=headers)
+    assert (r.status_code, r.json()["code"]) == (422, "PROPOSAL_INVALID"), r.text
+    assert r.json()["errors"] == [{"path": "body.amount", "message": "must be a finite number"}]

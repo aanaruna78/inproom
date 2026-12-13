@@ -14,7 +14,7 @@ Permissions (agreed 2026-12-05):
 
 import uuid
 from datetime import datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, ClassVar, Literal
 
 from fastapi import APIRouter, Body, Header, Path, Query, Request
 from fastapi.responses import JSONResponse
@@ -39,6 +39,17 @@ ONE = BASE + "/{instance_id}"
 
 class _In(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    # Proposals report these with their own code (PROPOSAL_INVALID) when they are submitted.
+    _storable_checked_later: ClassVar[bool] = False
+
+    @model_validator(mode="after")
+    def _storable(self) -> "_In":
+        """PostgreSQL stores no NUL character and no non-finite number: refuse them as a 422, not a 500."""
+        if not self._storable_checked_later:
+            for name in type(self).model_fields:
+                if errors := proposals.unstorable(getattr(self, name), name):
+                    raise ValueError(f"{errors[0]['path']}: {errors[0]['message']}")
+        return self
 
 
 class StartIn(_In):
@@ -90,7 +101,14 @@ class MigrateIn(_In):
         return self
 
 
+EntryQuery = Annotated[
+    int | None,
+    Query(ge=1, description="The stage entry (each numbers its versions from 1); the current one by default"),
+]
+
+
 class ProposalIn(_In):
+    _storable_checked_later: ClassVar[bool] = True
     summary: str = Field(min_length=1, max_length=500, description="What is proposed, in a line or two")
     body: dict[str, Any] | list[Any] = Field(
         description="The draft or diff to approve, as JSON (256 KB at most)"
@@ -464,22 +482,29 @@ def submit_proposal(
 @router.get(
     ONE + "/proposals",
     response_model=list[ProposalOut],
-    summary="The proposal versions of the current stage entry, oldest first",
+    summary=(
+        "The proposal versions of a stage entry, oldest first: the current entry, or `entry` for an earlier "
+        "one (for example the entry an approval moved on from)"
+    ),
     responses={404: PROBLEM},
 )
 def list_proposals(
-    request: Request, principal: CurrentPrincipal, project_id: uuid.UUID, instance_id: uuid.UUID
+    request: Request,
+    principal: CurrentPrincipal,
+    project_id: uuid.UUID,
+    instance_id: uuid.UUID,
+    entry: EntryQuery = None,
 ) -> list[dict[str, Any]]:
     with tenant_session(principal.tenant_id) as conn:
         authorize(conn, principal, request, "project.read", project_id)
         row = runtime.load(conn, project_id, instance_id)
-        return [_proposal(conn, row, p) for p in proposals.versions(conn, row)]
+        return [_proposal(conn, row, p) for p in proposals.versions(conn, row, entry)]
 
 
 @router.get(
     ONE + "/proposals/{version}",
     response_model=ProposalOut,
-    summary="One proposal version of the current stage entry",
+    summary="One proposal version, with its approval now: of the current stage entry, or of `entry`",
     responses={404: PROBLEM},
 )
 def get_proposal(
@@ -488,11 +513,12 @@ def get_proposal(
     project_id: uuid.UUID,
     instance_id: uuid.UUID,
     version: Annotated[int, Path(ge=1)],
+    entry: EntryQuery = None,
 ) -> dict[str, Any]:
     with tenant_session(principal.tenant_id) as conn:
         authorize(conn, principal, request, "project.read", project_id)
         row = runtime.load(conn, project_id, instance_id)
-        return _proposal(conn, row, proposals.get(conn, row, version))
+        return _proposal(conn, row, proposals.get(conn, row, version, entry))
 
 
 def _admin_route(action: str, summary: str, body_type: type[BaseModel], call: Any) -> None:

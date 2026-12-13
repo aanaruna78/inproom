@@ -29,6 +29,7 @@ Base: `/v1/projects/{project_id}/process-instances`. Every POST needs an `Idempo
 
 - A read-only caller (for example `auditor`) acts on no stage, whatever their project roles.
 - Every refusal is audited as `DENIED` (`process.execute` or `approval.decide`).
+- Text and JSON that PostgreSQL cannot store (a NUL character, a non-finite number) get 422 before anything is written (INPROOM-290).
 - Holds, resumes, cancels, settles and migrations are audited and written to the outbox.
 
 ## How agent steps run
