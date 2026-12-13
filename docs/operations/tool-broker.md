@@ -23,11 +23,11 @@ The registry (`app/tools/registry.py`) declares each tool with its kind, the per
 1. the project is visible to the caller (404 otherwise), the entry is the current one (409 `PROCESS_STATE_CHANGED`), and the instance is active (409 `PROCESS_NOT_ACTIVE`);
 2. the tool exists (404 `TOOL_UNKNOWN`) and is on the current stage's `tools` (403 `TOOL_NOT_ON_STAGE`);
 3. a read-only caller (for example `auditor`) never runs a tool, whatever their project roles (403 `PROCESS_ACTOR_NOT_ALLOWED`);
-4. a person must be able to work on the stage; an agent step calls only on its own agent stage, as the person who started the instance, with their memberships read again now (403 `PROCESS_ACTOR_NOT_ALLOWED`);
+4. a person must be able to work on the stage; an agent step calls only on its own agent stage, as the person who started the instance, with their memberships read again now (403 `PROCESS_ACTOR_NOT_ALLOWED`). An agent's write goes through `broker.for_agent(…, proposal=…)` and the same gates and ledger as a person's; without a proposal it gets 409 `PROPOSAL_REQUIRED` (INPROOM-296);
 5. the tool's permission (403 `FORBIDDEN`);
 6. reads: the input matches the schema, with no NUL character and only finite numbers (422 `TOOL_INPUT_INVALID`), and stays inside the tool's scope (403 `TOOL_SCOPE_DENIED`). Writes take no input (422): they apply a proposal.
 
-The 403 and 404 refusals of steps 2 to 6 are audited as `tool.call` (`DENIED`), with the tool and the reason.
+Every refusal of these checks, and of the write gates, is audited as `tool.call` (`DENIED`): the tool, the code and the reason, never the input (INPROOM-298).
 
 **Read failures** are mapped to codes that each carry `retryable`: `TOOL_CREDENTIAL_INVALID`, `TOOL_NOT_FOUND_OR_NO_ACCESS`, `TOOL_RATE_LIMITED` (with `retry_after`), `TOOL_PROVIDER_UNAVAILABLE` and 504 `TOOL_TIMEOUT`. The instance stays usable.
 
@@ -46,7 +46,7 @@ They run under the instance lock, immediately before sending:
 | 409 `APPROVAL_SCOPE_NOT_REQUIRED` | The stage's approval scope is not in the project's `approvals.required_scopes` |
 | 409 `APPROVAL_STALE` ("N of M approvals within…") | Fewer fresh approvals than the stricter of the stage's quorum and the project's `min_approvers`, within the project's `expiry_hours` |
 | 422 `TOOL_TARGET_INVALID` | The proposal's target does not suit the tool. Submit a proposal with a valid target |
-| 403 `TOOL_SCOPE_DENIED` | The target is outside the project's active sources (another project's source included) |
+| 403 `TOOL_SCOPE_DENIED` | The target is outside the project's active sources (another project's source included); a Confluence page that is not current in the named source's space (another space's, unknown, deleted, restricted or excluded); a Jira issue whose key is not in the named source's Jira project (INPROOM-295). A target without a page or issue (create) needs only the source |
 | 503 `TOOL_UNAVAILABLE` | The tool has no adapter |
 
 The adapter receives the proposal's stored target and body, never anything from the call.
@@ -61,7 +61,7 @@ Each write is one row in `process_effects` (migration 0044 adds `proposal_id`, `
 
 | Ledger status | Meaning | The next call |
 |---|---|---|
-| `succeeded` | Written | Returns the stored result, `ledger: "reused"`; nothing is sent |
+| `succeeded` | Written | Returns the stored result, `ledger: "reused"`; nothing is sent. The call must still name the proposal's exact hash (409 `PROPOSAL_CHANGED` otherwise, INPROOM-297) |
 | `failed` | The provider refused it, or an admin settled it as failed | 409 `TOOL_WRITE_FAILED`, `ledger: "reused"`, with `provider_code` |
 | `not_sent` | Nothing reached the provider | Sends it (502 `TOOL_PROVIDER_UNAVAILABLE`, `retryable: true`, was the answer) |
 | `started`, younger than the adapter's `timeout_s` + 60 s | Being sent | 409 `TOOL_WRITE_IN_PROGRESS`, `retryable: true` |
