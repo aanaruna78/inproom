@@ -2153,6 +2153,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenant/audit-retention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How long this tenant keeps evidence and audit events */
+        get: operations["get_retention_v1_tenant_audit_retention_get"];
+        /** Set how long this tenant keeps evidence and audit events (1 to 10 years). Tenant admins only */
+        put: operations["put_retention_v1_tenant_audit_retention_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenant/model-budget": {
         parameters: {
             query?: never;
@@ -2423,6 +2441,17 @@ export interface components {
             items: components["schemas"]["AuditEvent"][];
             /** Next Cursor */
             next_cursor: string | null;
+        };
+        /** AuditRetention */
+        AuditRetention: {
+            /** Default */
+            default: boolean;
+            /** Retention Years */
+            retention_years: number;
+            /** Updated At */
+            updated_at: string | null;
+            /** Updated By */
+            updated_by: string | null;
         };
         /** Body_replace_v1_projects__project_id__documents__document_id__put */
         Body_replace_v1_projects__project_id__documents__document_id__put: {
@@ -13570,6 +13599,67 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    get_retention_v1_tenant_audit_retention_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditRetention"];
+                };
+            };
+        };
+    };
+    put_retention_v1_tenant_audit_retention_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Retention Years */
+                    retention_years: number;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditRetention"];
+                };
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

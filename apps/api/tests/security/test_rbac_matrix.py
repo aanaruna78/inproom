@@ -35,6 +35,7 @@ TENANT_EXPECTED = {
     "tenant.connection.manage": {"tenant_admin"},
     "tenant.model_key.manage": {"tenant_admin"},
     "tenant.model_policy.manage": {"tenant_admin"},
+    "tenant.audit_retention.manage": {"tenant_admin"},  # INPROOM-301
     "tenant.process.manage": {"tenant_admin"},  # INPROOM-274
     "audit.read": {"tenant_admin", "auditor"},  # INPROOM-256: tenant-wide model usage
 }
@@ -287,6 +288,8 @@ ROUTE_RULES: dict[tuple[str, str], tuple[str, str | None]] = {
     ("GET", "/v1/evidence/export"): ("tenant", "audit.read"),
     ("GET", "/v1/audit-events"): ("tenant", "audit.read"),
     ("GET", "/v1/audit-events/export"): ("tenant", "audit.read"),
+    ("GET", "/v1/tenant/audit-retention"): ("tenant", "audit.read"),  # INPROOM-301
+    ("PUT", "/v1/tenant/audit-retention"): ("tenant", "tenant.audit_retention.manage"),
     ("GET", "/v1/model-keys"): ("tenant", "tenant.model_key.manage"),
     ("GET", "/v1/model-keys/{key_id}"): ("connection", "tenant.model_key.manage"),
     ("PUT", "/v1/model-keys/{key_id}/secret"): ("connection", "tenant.model_key.manage"),
@@ -667,6 +670,8 @@ def _call(client, method, path, world: World, headers):
     elif method == "PUT" and path == "/v1/tenant/model-budget":
         kwargs["json"] = {"monthly_tokens": 1000}
         kwargs["headers"]["If-Match"] = '"0"'
+    elif method == "PUT" and path == "/v1/tenant/audit-retention":
+        kwargs["json"] = {"retention_years": 7}
     elif method == "POST" and path.startswith("/v1/process-definitions"):  # INPROOM-274: a new key each time
         from tests.test_process_definitions_unit import MINIMAL
 

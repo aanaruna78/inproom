@@ -196,6 +196,8 @@ ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/v1/evidence/export"): "tenant_collection",
     ("GET", "/v1/audit-events"): "tenant_collection",
     ("GET", "/v1/audit-events/export"): "tenant_collection",
+    ("GET", "/v1/tenant/audit-retention"): "tenant_collection",  # INPROOM-301
+    ("PUT", "/v1/tenant/audit-retention"): "tenant_collection",
     # INPROOM-240: customer model keys
     ("POST", "/v1/model-keys"): "tenant_collection",
     ("GET", "/v1/model-keys"): "tenant_collection",
@@ -450,6 +452,8 @@ def _request(client, method, path_template, tenant_ids: Tenant, headers):
     elif method == "PUT" and path_template == "/v1/tenant/model-budget":
         kwargs["json"] = {"monthly_tokens": 1000}
         kwargs["headers"]["If-Match"] = '"0"'
+    elif method == "PUT" and path_template == "/v1/tenant/audit-retention":
+        kwargs["json"] = {"retention_years": 7}
     elif path_template == "/v1/model-keys" and method == "POST":
         kwargs["json"] = KEY_BODY | {"name": f"x-{uuid.uuid4().hex[:6]}"}
         kwargs["headers"]["Idempotency-Key"] = uuid.uuid4().hex

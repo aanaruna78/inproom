@@ -96,6 +96,7 @@ class Settings(BaseSettings):
     content_max_bytes: int = 25 * 1024 * 1024
     # Retention purge per project (INPROOM-160); orphaned blobs are only collected after this grace period.
     content_purge_interval_seconds: int = 86400
+    audit_purge_interval_seconds: int = 86400  # INPROOM-301: evidence and audit-event retention
     content_orphan_grace_seconds: int = 86400
 
     @property

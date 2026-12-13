@@ -591,7 +591,7 @@ sync_jobs = Table(
     Column("finished_at", DateTime(timezone=True)),
     CheckConstraint(
         "source_kind IN ('git','jira','confluence','connection','migration','derive','purge','sweep','code',"
-        "'embed', 'graph', 'process')",
+        "'embed', 'graph', 'process', 'audit_purge')",
         name="ck_sync_jobs_kind",
     ),
     CheckConstraint("reason IN ('webhook','schedule','manual','recovery')", name="ck_sync_jobs_reason"),
@@ -619,7 +619,7 @@ source_sync_state = Table(
     PrimaryKeyConstraint("source_kind", "source_id", name="pk_source_sync_state"),
     CheckConstraint(
         "source_kind IN ('git','jira','confluence','connection','migration','derive','purge','sweep','code',"
-        "'embed', 'graph', 'process')",
+        "'embed', 'graph', 'process', 'audit_purge')",
         name="ck_source_sync_state_kind",
     ),
 )
@@ -1640,3 +1640,15 @@ Index(
     evidence_records.c.recorded_at,
 )
 Index("ix_evidence_records_instance", evidence_records.c.tenant_id, evidence_records.c.instance_id)
+
+
+# ---------------------------------------------------------------- audit retention (INPROOM-301)
+tenant_audit_settings = Table(  # no row: the default of 7 years
+    "tenant_audit_settings",
+    metadata,
+    Column("tenant_id", UUID(as_uuid=True), ForeignKey("tenants.id"), primary_key=True),
+    Column("retention_years", Integer, nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("updated_by", Text, nullable=False),
+    CheckConstraint("retention_years BETWEEN 1 AND 10", name="ck_tenant_audit_settings_years"),
+)

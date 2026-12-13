@@ -9,6 +9,7 @@ from app.errors import install_error_handlers
 from app.health import router as health_router
 from app.me import router as me_router
 from app.modules.audit_evidence import router as audit_evidence_router
+from app.modules.audit_retention import router as audit_retention_router
 from app.modules.code import router as code_router
 from app.modules.confluence_pages import router as confluence_pages_router
 from app.modules.confluence_sources import router as confluence_sources_router
@@ -91,6 +92,7 @@ def create_app() -> FastAPI:
     app.include_router(process_instances_router)
     app.include_router(process_tools_router)
     app.include_router(audit_evidence_router)
+    app.include_router(audit_retention_router)
     app.include_router(model_policy_router)
     app.include_router(webhooks_router)
     return app

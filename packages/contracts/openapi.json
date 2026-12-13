@@ -448,6 +448,49 @@
         "title": "AuditPage",
         "type": "object"
       },
+      "AuditRetention": {
+        "properties": {
+          "default": {
+            "title": "Default",
+            "type": "boolean"
+          },
+          "retention_years": {
+            "title": "Retention Years",
+            "type": "integer"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "updated_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated By"
+          }
+        },
+        "required": [
+          "retention_years",
+          "default",
+          "updated_by",
+          "updated_at"
+        ],
+        "title": "AuditRetention",
+        "type": "object"
+      },
       "Body_replace_v1_projects__project_id__documents__document_id__put": {
         "properties": {
           "file": {
@@ -22538,6 +22581,85 @@
         "summary": "Reconcile one source now (coalesced with a job already queued for it)",
         "tags": [
           "sync"
+        ]
+      }
+    },
+    "/v1/tenant/audit-retention": {
+      "get": {
+        "operationId": "get_retention_v1_tenant_audit_retention_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditRetention"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "How long this tenant keeps evidence and audit events",
+        "tags": [
+          "audit"
+        ]
+      },
+      "put": {
+        "operationId": "put_retention_v1_tenant_audit_retention_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "retention_years": {
+                    "maximum": 10.0,
+                    "minimum": 1.0,
+                    "title": "Retention Years",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "retention_years"
+                ],
+                "title": "AuditRetentionUpdate",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditRetention"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "problem+json"
+          },
+          "422": {
+            "description": "problem+json"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set how long this tenant keeps evidence and audit events (1 to 10 years). Tenant admins only",
+        "tags": [
+          "audit"
         ]
       }
     },

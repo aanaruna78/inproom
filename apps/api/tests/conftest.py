@@ -128,6 +128,15 @@ def fake_confluence(db_client, monkeypatch):
     return fake
 
 
+@pytest.fixture(autouse=True)
+def no_audit_purge_schedule(monkeypatch):
+    """The daily audit purge (INPROOM-301) is one more job per tenant on every schedule tick; suites that
+    drain the queue predate it. Its own suite switches it back on."""
+    from app.modules import audit_retention
+
+    monkeypatch.setattr(audit_retention, "AUTO_SCHEDULE", False)
+
+
 @pytest.fixture
 def no_content_jobs(monkeypatch):
     """Turn off the content pipeline's follow-up jobs: derivative producers (INPROOM-159) and the retention
