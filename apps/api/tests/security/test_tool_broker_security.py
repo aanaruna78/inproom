@@ -9,6 +9,7 @@ import uuid
 
 import pytest
 
+from app.api_errors import ApiError
 from app.authz.guard import NotFound
 from app.tools import broker, writes
 from tests import test_confluence_sources_integration as conf
@@ -160,3 +161,14 @@ def test_an_agent_whose_starter_lost_access_calls_nothing(e):  # noqa: F811
     url = f"/v1/projects/{e.pid}/process-instances/{e.iid}"
     person = call(e, url, "knowledge.retrieve", q, e.dev)  # a developer, but the stage is the agent's
     assert person.json()["code"] == "PROCESS_ACTOR_NOT_ALLOWED"
+
+
+def test_an_agent_step_never_acts_as_a_read_only_starter(e):  # noqa: F811
+    started(e, ["knowledge.retrieve"], agent_tools=["knowledge.retrieve"], key="agentic")
+    member(e, "aud", "developer")
+    auditor = broker.runtime.Principal(user_id="aud", tenant_id=e.tenant, roles=frozenset({"auditor"}))
+    q = {"query": "queue", "mode": "keyword"}
+    with pytest.raises(ApiError) as refused:  # the agent stage needs no role: only this check stops it
+        broker.for_agent(auditor, uuid.UUID(e.pid), uuid.UUID(e.iid), "knowledge.retrieve", q, 1, {})
+    assert refused.value.code == "PROCESS_ACTOR_NOT_ALLOWED"
+    assert denials(e, "%read-only%") == 1
