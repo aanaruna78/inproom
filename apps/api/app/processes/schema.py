@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 SCHEMA = "inproom.process/v1"
 STAGE_ID = r"^[a-z][a-z0-9_]{0,39}$"
 KEY = r"^[a-z][a-z0-9-]{1,39}$"
+DEFAULT_APPROVAL_EXPIRY_S = 7 * 86400  # agreed 2026-12-13 (INPROOM-43)
 MAX_STAGES, MAX_TRANSITIONS = 100, 500
 
 StageKind = Literal["human", "agent", "approval"]
@@ -51,6 +52,16 @@ class Approval(_Strict):
         max_length=40, description="An approval scope: requirement, plan, impact, test, release"
     )
     approvers: int = Field(default=1, ge=1, le=5, description="Distinct approvals needed")
+    expires_seconds: int | None = Field(
+        default=None,
+        ge=60,
+        le=90 * 86400,
+        description="How long an approval counts (INPROOM-43). Default 7 days",
+    )
+
+    @property
+    def expiry(self) -> int:
+        return self.expires_seconds or DEFAULT_APPROVAL_EXPIRY_S
 
 
 class Stage(_Strict):

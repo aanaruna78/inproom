@@ -173,6 +173,15 @@ ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/v1/projects/{project_id}/process-instances/{instance_id}/cancel"): "project_scoped",
     ("POST", "/v1/projects/{project_id}/process-instances/{instance_id}/settle"): "project_scoped",
     ("POST", "/v1/projects/{project_id}/process-instances/migrate"): "project_scoped",
+    (
+        "POST",
+        "/v1/projects/{project_id}/process-instances/{instance_id}/proposals",
+    ): "project_scoped",  # INPROOM-285
+    ("GET", "/v1/projects/{project_id}/process-instances/{instance_id}/proposals"): "project_scoped",
+    (
+        "GET",
+        "/v1/projects/{project_id}/process-instances/{instance_id}/proposals/{version}",
+    ): "project_scoped",
     # INPROOM-240: customer model keys
     ("POST", "/v1/model-keys"): "tenant_collection",
     ("GET", "/v1/model-keys"): "tenant_collection",

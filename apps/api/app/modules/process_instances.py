@@ -16,7 +16,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Body, Header, Query, Request
+from fastapi import APIRouter, Body, Header, Path, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import Connection, select
@@ -29,7 +29,7 @@ from app.db_schema import process_instances
 from app.idempotency import request_fingerprint, run_idempotent
 from app.modules.settings import PROCESS_KEY
 from app.pagination import MAX_LIMIT, Page, apply_keyset, next_cursor
-from app.processes import runtime
+from app.processes import proposals, runtime
 
 router = APIRouter(tags=["process-instances"])
 PROBLEM = {"description": "problem+json"}
@@ -86,6 +86,40 @@ class MigrateIn(_In):
         if (self.instance_ids is None) == (not self.all):
             raise ValueError("send either instance_ids or all: true")
         return self
+
+
+class ProposalIn(_In):
+    summary: str = Field(min_length=1, max_length=500, description="What is proposed, in a line or two")
+    body: dict[str, Any] | list[Any] = Field(
+        description="The draft or diff to approve, as JSON (256 KB at most)"
+    )
+    target: dict[str, Any] | None = Field(
+        default=None, description="Where it would be applied, for example a Jira project or a Confluence page"
+    )
+    sources: list[uuid.UUID] = Field(
+        default_factory=list,
+        max_length=proposals.MAX_SOURCES,
+        description="Source objects it is based on; each is pinned to its current revision",
+    )
+    expected_entry: int = Field(ge=1, description="The approval stage entry you propose to")
+
+
+class PinnedSource(BaseModel):
+    object_id: uuid.UUID
+    revision_id: uuid.UUID
+
+
+class ProposalOut(BaseModel):
+    version: int
+    stage: str
+    entry: int
+    summary: str
+    body: dict[str, Any] | list[Any]
+    target: dict[str, Any] | None
+    sources: list[PinnedSource]
+    sha256: str
+    proposer: str
+    at: datetime
 
 
 class InstanceOut(BaseModel):
@@ -177,6 +211,10 @@ def _detail(conn: Connection, row: dict[str, Any]) -> dict[str, Any]:
         **row,
     )
     return body.model_dump(mode="json")
+
+
+def _proposal(p: dict[str, Any]) -> dict[str, Any]:
+    return ProposalOut(**p).model_dump(mode="json")
 
 
 def _key(idempotency_key: str | None) -> str:
@@ -347,6 +385,83 @@ def vote(
     return _on_instance(
         request, principal, project_id, instance_id, "project.read", idempotency_key, payload, change
     )
+
+
+# ---------------------------------------------------------------- proposals (INPROOM-285 / story INPROOM-43)
+
+
+@router.post(
+    ONE + "/proposals",
+    status_code=201,
+    response_model=ProposalOut,
+    summary=(
+        "Submit the next proposal version to the current approval stage (its proposer or a project admin). "
+        "The same content as the latest version answers 200 with it. Requires Idempotency-Key"
+    ),
+    responses={200: {"model": ProposalOut}} | {s: PROBLEM for s in (400, 403, 404, 409, 422)},
+)
+def submit_proposal(
+    request: Request,
+    principal: CurrentPrincipal,
+    project_id: uuid.UUID,
+    instance_id: uuid.UUID,
+    payload: Annotated[ProposalIn, Body()],
+    idempotency_key: Annotated[str | None, Header()] = None,
+) -> JSONResponse:
+    fingerprint = request_fingerprint(
+        "POST", request.url.path, [principal.user_id, payload.model_dump(mode="json")]
+    )
+
+    def handle(conn: Connection) -> tuple[int, dict[str, Any]]:
+        access = authorize(conn, principal, request, "project.read", project_id)
+        row = runtime.load(conn, project_id, instance_id, lock=True)
+        out, created = proposals.submit(
+            conn,
+            _actor(principal, request, access.member_roles),
+            row,
+            summary=payload.summary,
+            body=payload.body,
+            target=payload.target,
+            source_ids=payload.sources,
+            expected_entry=payload.expected_entry,
+        )
+        return (201 if created else 200), _proposal(out)
+
+    return run_idempotent(principal.tenant_id, _key(idempotency_key), fingerprint, handle)
+
+
+@router.get(
+    ONE + "/proposals",
+    response_model=list[ProposalOut],
+    summary="The proposal versions of the current stage entry, oldest first",
+    responses={404: PROBLEM},
+)
+def list_proposals(
+    request: Request, principal: CurrentPrincipal, project_id: uuid.UUID, instance_id: uuid.UUID
+) -> list[dict[str, Any]]:
+    with tenant_session(principal.tenant_id) as conn:
+        authorize(conn, principal, request, "project.read", project_id)
+        row = runtime.load(conn, project_id, instance_id)
+        return [_proposal(p) for p in proposals.versions(conn, row)]
+
+
+@router.get(
+    ONE + "/proposals/{version}",
+    response_model=ProposalOut,
+    summary="One proposal version of the current stage entry",
+    responses={404: PROBLEM},
+)
+def get_proposal(
+    request: Request,
+    principal: CurrentPrincipal,
+    project_id: uuid.UUID,
+    instance_id: uuid.UUID,
+    version: Annotated[int, Path(ge=1)],
+) -> dict[str, Any]:
+    with tenant_session(principal.tenant_id) as conn:
+        authorize(conn, principal, request, "project.read", project_id)
+        row = runtime.load(conn, project_id, instance_id)
+        return _proposal(proposals.get(conn, row, version))
 
 
 def _admin_route(action: str, summary: str, body_type: type[BaseModel], call: Any) -> None:

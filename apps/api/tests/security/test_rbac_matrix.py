@@ -259,6 +259,19 @@ ROUTE_RULES: dict[tuple[str, str], tuple[str, str | None]] = {
         "project.settings.update",
     ),
     ("POST", "/v1/projects/{project_id}/process-instances/migrate"): ("project", "project.settings.update"),
+    # INPROOM-285: the proposer of the stage or a project admin submits; reading is project access.
+    ("POST", "/v1/projects/{project_id}/process-instances/{instance_id}/proposals"): (
+        "project",
+        "project.read",
+    ),
+    ("GET", "/v1/projects/{project_id}/process-instances/{instance_id}/proposals"): (
+        "project",
+        "project.read",
+    ),
+    ("GET", "/v1/projects/{project_id}/process-instances/{instance_id}/proposals/{version}"): (
+        "project",
+        "project.read",
+    ),
     ("GET", "/v1/model-keys"): ("tenant", "tenant.model_key.manage"),
     ("GET", "/v1/model-keys/{key_id}"): ("connection", "tenant.model_key.manage"),
     ("PUT", "/v1/model-keys/{key_id}/secret"): ("connection", "tenant.model_key.manage"),
@@ -322,6 +335,9 @@ BUSINESS_RULE = {
     ("POST", "/v1/projects/{project_id}/process-instances/{instance_id}/votes"): "409",
     ("POST", "/v1/projects/{project_id}/process-instances/{instance_id}/resume"): "409",
     ("POST", "/v1/projects/{project_id}/process-instances/{instance_id}/settle"): "409",
+    # INPROOM-285: a stale expected_entry (409); the world's instance has no proposal version 1 (404).
+    ("POST", "/v1/projects/{project_id}/process-instances/{instance_id}/proposals"): "409",
+    ("GET", "/v1/projects/{project_id}/process-instances/{instance_id}/proposals/{version}"): "404",
     # The shared world never runs the derive job: authorized readers get 409 NOT_PARSED (INPROOM-167).
     (
         "GET",

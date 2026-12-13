@@ -1433,6 +1433,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{project_id}/process-instances/{instance_id}/proposals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The proposal versions of the current stage entry, oldest first */
+        get: operations["list_proposals_v1_projects__project_id__process_instances__instance_id__proposals_get"];
+        put?: never;
+        /** Submit the next proposal version to the current approval stage (its proposer or a project admin). The same content as the latest version answers 200 with it. Requires Idempotency-Key */
+        post: operations["submit_proposal_v1_projects__project_id__process_instances__instance_id__proposals_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/process-instances/{instance_id}/proposals/{version}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One proposal version of the current stage entry */
+        get: operations["get_proposal_v1_projects__project_id__process_instances__instance_id__proposals__version__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects/{project_id}/process-instances/{instance_id}/resume": {
         parameters: {
             query?: never;
@@ -4207,6 +4242,19 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** PinnedSource */
+        PinnedSource: {
+            /**
+             * Object Id
+             * Format: uuid
+             */
+            object_id: string;
+            /**
+             * Revision Id
+             * Format: uuid
+             */
+            revision_id: string;
+        };
         /** PlanRequest */
         PlanRequest: {
             /**
@@ -4516,6 +4564,68 @@ export interface components {
             month: string;
             project: components["schemas"]["Counters"];
             tenant: components["schemas"]["Counters"];
+        };
+        /** ProposalIn */
+        ProposalIn: {
+            /**
+             * Body
+             * @description The draft or diff to approve, as JSON (256 KB at most)
+             */
+            body: {
+                [key: string]: unknown;
+            } | unknown[];
+            /**
+             * Expected Entry
+             * @description The approval stage entry you propose to
+             */
+            expected_entry: number;
+            /**
+             * Sources
+             * @description Source objects it is based on; each is pinned to its current revision
+             */
+            sources?: string[];
+            /**
+             * Summary
+             * @description What is proposed, in a line or two
+             */
+            summary: string;
+            /**
+             * Target
+             * @description Where it would be applied, for example a Jira project or a Confluence page
+             */
+            target?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /** ProposalOut */
+        ProposalOut: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Body */
+            body: {
+                [key: string]: unknown;
+            } | unknown[];
+            /** Entry */
+            entry: number;
+            /** Proposer */
+            proposer: string;
+            /** Sha256 */
+            sha256: string;
+            /** Sources */
+            sources: components["schemas"]["PinnedSource"][];
+            /** Stage */
+            stage: string;
+            /** Summary */
+            summary: string;
+            /** Target */
+            target: {
+                [key: string]: unknown;
+            } | null;
+            /** Version */
+            version: number;
         };
         /** Readiness */
         Readiness: {
@@ -10504,6 +10614,158 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    list_proposals_v1_projects__project_id__process_instances__instance_id__proposals_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                instance_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalOut"][];
+                };
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_proposal_v1_projects__project_id__process_instances__instance_id__proposals_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "idempotency-key"?: string | null;
+            };
+            path: {
+                project_id: string;
+                instance_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProposalIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalOut"];
+                };
+            };
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalOut"];
+                };
+            };
+            /** @description problem+json */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_proposal_v1_projects__project_id__process_instances__instance_id__proposals__version__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                instance_id: string;
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalOut"];
+                };
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
             };
         };
     };

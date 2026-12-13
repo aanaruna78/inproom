@@ -87,6 +87,7 @@ TENANT_SCOPED_TABLES = (
     "process_instances",
     "process_steps",
     "process_evidence",
+    "process_proposals",
     "process_votes",
     "process_effects",
 )
@@ -1527,6 +1528,35 @@ process_evidence = Table(  # INPROOM-279: evidence attached to a stage entry
     Column("added_by", Text, nullable=False),
     _now(),
     UniqueConstraint("instance_id", "entry", "kind", "ref", name="uq_process_evidence"),
+)
+
+process_proposals = Table(  # INPROOM-285: what an approval stage approves; immutable versions
+    "process_proposals",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")),
+    _tenant_fk(),
+    _instance_fk(),
+    Column("entry", Integer, nullable=False),
+    Column("stage", Text, nullable=False),
+    Column("version", Integer, nullable=False),
+    Column("summary", Text, nullable=False),
+    Column("body", JSONB, nullable=False),
+    Column("target", JSONB),
+    Column(
+        "sources", JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    ),  # [{object_id, revision_id}]
+    Column("sha256", Text, nullable=False),
+    Column("proposer", Text, nullable=False),
+    _now(),
+    UniqueConstraint("instance_id", "entry", "version", name="uq_process_proposals_version"),
+    CheckConstraint("version >= 1", name="ck_process_proposals_version"),
+    CheckConstraint("sha256 ~ '^[0-9a-f]{64}$'", name="ck_process_proposals_sha256"),
+)
+Index(
+    "ix_process_proposals_instance",
+    process_proposals.c.instance_id,
+    process_proposals.c.entry,
+    process_proposals.c.version,
 )
 
 process_votes = Table(  # INPROOM-279: one vote per person per stage entry

@@ -76,6 +76,16 @@ def _set(path, value):
             "unknown approval scope",
         ),
         (_set(("stages", 1, "approval"), None), "stages[1].approval", "required for approval stages"),
+        (  # INPROOM-285: approvals last from a minute to 90 days
+            _set(("stages", 1, "approval", "expires_seconds"), 30),
+            "stages[1].approval.expires_seconds",
+            "greater than or equal to 60",
+        ),
+        (
+            _set(("stages", 1, "approval", "expires_seconds"), 91 * 86400),
+            "stages[1].approval.expires_seconds",
+            "less than or equal to",
+        ),
         (_set(("stages", 0, "agent"), {"task": "knowledge.answer@1"}), "stages[0].agent", "only for them"),
         (_set(("stages", 0, "kind"), "agent"), "stages[0].agent", "required for agent stages"),
         (  # INPROOM-284: nobody could ever add it

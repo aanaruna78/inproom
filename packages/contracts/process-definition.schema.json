@@ -34,6 +34,21 @@
           "title": "Approvers",
           "type": "integer"
         },
+        "expires_seconds": {
+          "anyOf": [
+            {
+              "maximum": 7776000,
+              "minimum": 60,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How long an approval counts (INPROOM-43). Default 7 days",
+          "title": "Expires Seconds"
+        },
         "scope": {
           "description": "An approval scope: requirement, plan, impact, test, release",
           "maxLength": 40,
