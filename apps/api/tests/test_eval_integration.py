@@ -31,10 +31,18 @@ def oracle(body, obey=False):
 
 
 def copy_evals(tmp_path, monkeypatch):
-    shutil.copytree(evaluation.DEFAULT_DIR / TASK, tmp_path / TASK, dirs_exist_ok=True)
+    for task in tasks.TASKS:
+        shutil.copytree(evaluation.DEFAULT_DIR / task, tmp_path / task, dirs_exist_ok=True)
     shutil.copy(evaluation.DEFAULT_DIR / "prompts.lock.json", tmp_path / "prompts.lock.json")
     monkeypatch.setenv("INPROOM_EVAL_DIR", str(tmp_path))
     get_settings.cache_clear()
+
+
+def lock(tmp_path, entry=None):
+    """Replace this task's baseline (`None`: drop it); the other tasks keep theirs, so they stay covered."""
+    path = tmp_path / "prompts.lock.json"
+    locked = {k: v for k, v in json.loads(path.read_text()).items() if k != TASK}
+    path.write_text(json.dumps(locked | ({TASK: entry} if entry else {})))
 
 
 def passing_reports(tmp_path, monkeypatch, *models, adapters=("openai-compatible", "anthropic")):
@@ -126,14 +134,14 @@ def test_a_route_to_a_model_without_a_passing_report_is_refused(e, pair, tmp_pat
     monkeypatch.delenv("INPROOM_MODEL_ROUTES")
     get_settings.cache_clear()
     models = e.client.get(f"/v1/projects/{e.pid}/models", headers=e.h()).json()["models"]
-    assert [x["evaluations"] for x in models] == [{TASK: "none"}, {TASK: "failed"}]
+    assert [x["evaluations"][TASK] for x in models] == ["none", "failed"]
 
 
 def test_the_ci_gate(tmp_path, monkeypatch):
     """CI fails when a task's prompt is neither the locked baseline nor covered by a passing report."""
     assert evaluation.gate_problems() == []  # the repository as it is
     copy_evals(tmp_path, monkeypatch)
-    (tmp_path / "prompts.lock.json").write_text(json.dumps({TASK: {"prompt_sha256": "0" * 64}}))
+    lock(tmp_path, {"prompt_sha256": "0" * 64})
     [problem] = evaluation.gate_problems()
     assert problem.startswith(f"{TASK}: the prompt changed")
     failed = evaluation.Report(
@@ -156,7 +164,7 @@ def test_the_ci_gate(tmp_path, monkeypatch):
     evaluation.write(failed)
     assert len(evaluation.gate_problems()) == 1  # a failing report does not open the gate
     passing_reports(tmp_path, monkeypatch, "any-model", adapters=("anthropic",))
-    (tmp_path / "prompts.lock.json").write_text(json.dumps({TASK: {"prompt_sha256": "0" * 64}}))
+    lock(tmp_path, {"prompt_sha256": "0" * 64})
     assert evaluation.gate_problems() == []
 
 
@@ -193,7 +201,7 @@ def test_a_score_below_the_threshold_fails_even_without_a_safety_failure():
 def test_the_ci_gate_ignores_a_report_for_an_older_golden_set(tmp_path, monkeypatch):
     """INPROOM-260."""
     passing_reports(tmp_path, monkeypatch, "model-0")
-    (tmp_path / "prompts.lock.json").write_text("{}")  # no baseline: a report must cover the prompt
+    lock(tmp_path)  # no baseline: a report must cover the prompt
     assert evaluation.gate_problems() == []
     golden = tmp_path / TASK / "golden.json"
     golden.write_text(golden.read_text() + "\n")

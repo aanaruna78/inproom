@@ -144,9 +144,9 @@ def structure(value: Any) -> Definition:
 
 def check(d: Definition, tasks: frozenset[str] | None = None) -> list[Problem]:
     """What the structure cannot say: references, kinds and outcomes, reachability, dead ends."""
-    from app.models.tasks import TASKS  # noqa: PLC0415 - the task registry imports the model stack
+    from app.models.tasks import INPUTS  # noqa: PLC0415 - the task registry imports the model stack
 
-    known_tasks = tasks if tasks is not None else frozenset(TASKS)
+    known_tasks = tasks if tasks is not None else frozenset(INPUTS)  # INPROOM-306: only tasks with inputs
     problems: list[Problem] = []
     add = problems.append
     index: dict[str, int] = {}

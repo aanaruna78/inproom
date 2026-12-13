@@ -211,6 +211,11 @@ CATALOG: dict[str, tuple[str, str, str]] = {
         "Another worker is still running this process step, so this one waits instead of sending it twice.",
         "Nothing; it retries shortly.",
     ),
+    "PARSE_PENDING": (  # INPROOM-306
+        "Waiting for documents",
+        "A requirement analysis waits until the documents it uses have been read.",
+        "Nothing; it continues when they are ready, or fails with PARSE_TIMEOUT after the wait limit.",
+    ),
     "SETTLED_AS_FAILED": (  # INPROOM-280
         "Settled as failed",
         "A project admin decided that a process action whose result was unknown failed.",

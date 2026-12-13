@@ -2,5 +2,9 @@
   "knowledge.answer@1": {
     "prompt_sha256": "16abde17cae15d54062101a06562b17776f784094e98ed5252908f7b873055d2",
     "note": "Baseline recorded when the gate was introduced (INPROOM-257, 2026-12-02). Not evaluated on a real model: none was available. A prompt change needs a passing report from make eval-models."
+  },
+  "requirements.analyze@1": {
+    "prompt_sha256": "f2cda56783743a5a8f166be202e99aab951c4e14aeabe24b3056bad62fd788d9",
+    "note": "Baseline recorded when the task was introduced (INPROOM-306, 2026-12-13). Not evaluated on a real model. A route to it, or a prompt change, needs a passing report from make eval-models."
   }
 }

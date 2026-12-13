@@ -157,6 +157,27 @@ ROUTES: dict[tuple[str, str], str] = {
     ("DELETE", "/v1/projects/{project_id}/requirements/{draft_id}/documents/{document_id}"): "project_scoped",
     ("GET", "/v1/projects/{project_id}/requirements/{draft_id}/revisions"): "project_scoped",
     ("GET", "/v1/projects/{project_id}/requirements/{draft_id}/revisions/{n}"): "project_scoped",
+    # INPROOM-306: analyses, review, notes and baselines
+    ("POST", "/v1/projects/{project_id}/requirements/{draft_id}/analyses"): "project_scoped",
+    ("GET", "/v1/projects/{project_id}/requirements/{draft_id}/analyses"): "project_scoped",
+    ("GET", "/v1/projects/{project_id}/requirements/{draft_id}/analyses/{analysis_id}"): "project_scoped",
+    (
+        "PATCH",
+        "/v1/projects/{project_id}/requirements/{draft_id}/analyses/{analysis_id}/items/{item_id}",
+    ): "project_scoped",
+    (
+        "POST",
+        "/v1/projects/{project_id}/requirements/{draft_id}/analyses/{analysis_id}/items",
+    ): "project_scoped",
+    (
+        "PATCH",
+        "/v1/projects/{project_id}/requirements/{draft_id}/analyses/{analysis_id}/findings/{finding_id}",
+    ): "project_scoped",
+    ("POST", "/v1/projects/{project_id}/requirements/{draft_id}/notes"): "project_scoped",
+    ("GET", "/v1/projects/{project_id}/requirements/{draft_id}/notes"): "project_scoped",
+    ("POST", "/v1/projects/{project_id}/requirements/{draft_id}/approve"): "project_scoped",
+    ("GET", "/v1/projects/{project_id}/requirements/{draft_id}/baselines"): "project_scoped",
+    ("GET", "/v1/projects/{project_id}/requirements/{draft_id}/baseline"): "project_scoped",
     ("GET", "/v1/projects/{project_id}/content/{kind}/{source_id}/{external_id}"): "project_scoped",
     ("GET", "/v1/projects/{project_id}/content/{kind}/{source_id}/{external_id}/revisions/{seq}/raw"): (
         "project_scoped"
@@ -438,6 +459,9 @@ def _request(client, method, path_template, tenant_ids: Tenant, headers):
         chain="write:00000000-0000-0000-0000-000000000000:jira.write",
         draft_id=tenant_ids.project["id"],  # any id: the project check comes first
         n=1,
+        analysis_id=tenant_ids.project["id"],
+        item_id=tenant_ids.project["id"],
+        finding_id=tenant_ids.project["id"],
     )
     if path_template.endswith("/export"):  # INPROOM-300: an export needs a bounded range
         path += "?from=2026-01-01T00:00:00Z&to=2026-02-01T00:00:00Z"
@@ -460,7 +484,7 @@ def _request(client, method, path_template, tenant_ids: Tenant, headers):
         kwargs["headers"]["Idempotency-Key"] = uuid.uuid4().hex
     elif (body := requirements_body(method, path_template)) is not None:
         kwargs.update(body)
-        if method in ("PATCH", "PUT"):
+        if method in ("PATCH", "PUT") or path_template.endswith("/approve"):
             kwargs["headers"]["If-Match"] = '"1"'
     elif path_template == "/v1/connections" and method == "POST":
         kwargs["json"] = {"display_name": f"x-{uuid.uuid4().hex[:6]}", "token": VALID_TOKEN}

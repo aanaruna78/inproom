@@ -33,6 +33,7 @@ from app.modules.process_tools import router as process_tools_router
 from app.modules.processes import router as processes_router
 from app.modules.projects import router as projects_router
 from app.modules.provenance import router as provenance_router
+from app.modules.requirement_analysis import router as requirement_analysis_router
 from app.modules.requirements import router as requirements_router
 from app.modules.settings import router as settings_router
 from app.modules.source_policy import router as source_policy_router
@@ -95,6 +96,7 @@ def create_app() -> FastAPI:
     app.include_router(audit_evidence_router)
     app.include_router(audit_retention_router)
     app.include_router(requirements_router)
+    app.include_router(requirement_analysis_router)
     app.include_router(model_policy_router)
     app.include_router(webhooks_router)
     return app

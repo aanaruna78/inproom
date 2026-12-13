@@ -97,7 +97,7 @@ class PinnedDocument(BaseModel):
     media_type: str
 
 
-class Revision(BaseModel):
+class DraftRevision(BaseModel):
     n: int
     title: str
     text: str
@@ -243,8 +243,11 @@ def linked_documents(conn: Connection, project_id: uuid.UUID, draft_id: uuid.UUI
 
 
 def draft_body(conn: Connection, row: dict[str, Any]) -> dict[str, Any]:
+    from app.requirements import analysis  # INPROOM-306
+
     body = {k: row[k] for k in Draft.model_fields if k in row}
     body["documents"] = linked_documents(conn, row["project_id"], row["id"])
+    body["latest_analysis"] = analysis.latest_summary(conn, row)
     return Draft(**body).model_dump(mode="json")
 
 
@@ -763,13 +766,13 @@ def remove_document(
 # ---------------------------------------------------------------- routes: revisions
 
 
-def _revision(r: dict[str, Any]) -> Revision:
-    return Revision(**{k: r[k] for k in Revision.model_fields})
+def _revision(r: dict[str, Any]) -> DraftRevision:
+    return DraftRevision(**{k: r[k] for k in DraftRevision.model_fields})
 
 
 @router.get(
     BASE + "/{draft_id}/revisions",
-    response_model=list[Revision],
+    response_model=list[DraftRevision],
     summary="Every revision of the draft, newest first, each with its pinned documents",
     responses={403: PROBLEM, 404: PROBLEM},
 )
@@ -784,7 +787,7 @@ def list_revisions(request: Request, principal: CurrentPrincipal, project_id: uu
 
 @router.get(
     BASE + "/{draft_id}/revisions/{n}",
-    response_model=Revision,
+    response_model=DraftRevision,
     summary="One revision of the draft",
     responses={403: PROBLEM, 404: PROBLEM},
 )

@@ -224,4 +224,5 @@ from app.content.code import snapshot as _code_snapshot  # noqa: E402, F401
 from app.migration import scan as _migration_scan  # noqa: E402, F401
 from app.modules import audit_retention as _audit_retention  # noqa: E402, F401  (INPROOM-301)
 from app.processes import worker as _process_steps  # noqa: E402, F401  (INPROOM-280: registers "process")
+from app.requirements import job as _requirements  # noqa: E402, F401  (INPROOM-306: registers "requirements")
 from app.sync import handlers as _handlers  # noqa: E402, F401

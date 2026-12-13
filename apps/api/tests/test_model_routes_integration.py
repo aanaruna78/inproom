@@ -44,7 +44,7 @@ def started(e, owner_engine):
 def test_a_route_chooses_the_models_and_their_order(e, pair, monkeypatch, owner_engine):
     first, second = pair
     routes(monkeypatch, {TASK: ["m1", "m0"]})
-    [info] = listing(e).json()["tasks"]
+    [info] = [t for t in listing(e).json()["tasks"] if t["name"] == TASK]
     assert info["route"] == ["m1", "m0"]
     second.script[:] = [DOWN]
     first.script[:] = [answer(1)]
@@ -84,7 +84,7 @@ def test_every_attempt_records_what_it_ran_under(e, pair, monkeypatch, owner_eng
     first.script[:] = [{"text": "not json"}, answer(1)]  # a repair: two attempts on m0
     body = ask(e).json()
     v = body["versions"]
-    [info] = listing(e).json()["tasks"]
+    [info] = [t for t in listing(e).json()["tasks"] if t["name"] == TASK]
     assert (v["prompt_sha256"], v["route"]) == (info["prompt_sha256"], info["route_version"])
     assert (v["settings"], v["model_defaults"]) == (1, 0)
     columns = ("prompt_sha256", "route_version", "settings_version", "defaults_version")

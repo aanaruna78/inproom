@@ -24,7 +24,7 @@ from tests.fakes.github import OTHER_TOKEN, VALID_TOKEN
 from tests.model_key_helpers import KEY_BODY, seed_key
 from tests.security import process_routes
 from tests.security.conftest import record_rbac
-from tests.security.requirement_routes import DRAFT_DOCUMENT, requirements_body
+from tests.security.requirement_routes import DRAFT_DOCUMENT, requirements_body, seed_analysis
 from tests.security.test_tenant_isolation import app_routes
 from tests.test_authz_policy import EXPECTED
 
@@ -332,6 +332,42 @@ ROUTE_RULES: dict[tuple[str, str], tuple[str, str | None]] = {
     ),
     ("GET", "/v1/projects/{project_id}/requirements/{draft_id}/revisions"): ("project", "project.read"),
     ("GET", "/v1/projects/{project_id}/requirements/{draft_id}/revisions/{n}"): ("project", "project.read"),
+    # INPROOM-306: analyses, review, notes and baselines
+    ("POST", "/v1/projects/{project_id}/requirements/{draft_id}/analyses"): (
+        "project",
+        "project.requirements.edit",
+    ),
+    ("GET", "/v1/projects/{project_id}/requirements/{draft_id}/analyses"): ("project", "project.read"),
+    ("GET", "/v1/projects/{project_id}/requirements/{draft_id}/analyses/{analysis_id}"): (
+        "project",
+        "project.read",
+    ),
+    ("PATCH", "/v1/projects/{project_id}/requirements/{draft_id}/analyses/{analysis_id}/items/{item_id}"): (
+        "project",
+        "project.requirements.edit",
+    ),
+    ("POST", "/v1/projects/{project_id}/requirements/{draft_id}/analyses/{analysis_id}/items"): (
+        "project",
+        "project.requirements.edit",
+    ),
+    (
+        "PATCH",
+        "/v1/projects/{project_id}/requirements/{draft_id}/analyses/{analysis_id}/findings/{finding_id}",
+    ): (
+        "project",
+        "project.requirements.edit",
+    ),
+    ("POST", "/v1/projects/{project_id}/requirements/{draft_id}/notes"): (
+        "project",
+        "project.requirements.edit",
+    ),
+    ("GET", "/v1/projects/{project_id}/requirements/{draft_id}/notes"): ("project", "project.read"),
+    ("POST", "/v1/projects/{project_id}/requirements/{draft_id}/approve"): (
+        "project",
+        "project.requirements.approve",
+    ),
+    ("GET", "/v1/projects/{project_id}/requirements/{draft_id}/baselines"): ("project", "project.read"),
+    ("GET", "/v1/projects/{project_id}/requirements/{draft_id}/baseline"): ("project", "project.read"),
 }
 # Audit action recorded for a denial when it differs from the permission (listing projects of a workspace
 # the caller cannot see is audited as a project read).
@@ -344,6 +380,7 @@ ACCEPTED = {
     ("POST", "/v1/projects/{project_id}/content/invalidate"),  # INPROOM-159: rebuild queued
     ("POST", "/v1/projects/{project_id}/knowledge/refresh"),  # INPROOM-189: full reconciles queued
     ("POST", "/v1/projects/{project_id}/knowledge/reindex"),  # INPROOM-206: re-embedding queued
+    ("POST", "/v1/projects/{project_id}/requirements/{draft_id}/analyses"),  # INPROOM-306: analysis queued
 }
 # Routes whose success is 201 Created (INPROOM-165 uploads).
 CREATED = {
@@ -352,6 +389,9 @@ CREATED = {
     ("POST", "/v1/projects/{project_id}/memory/snapshots"),
     ("POST", "/v1/projects/{project_id}/process-instances"),  # INPROOM-281
     ("POST", "/v1/projects/{project_id}/requirements"),  # INPROOM-305
+    ("POST", "/v1/projects/{project_id}/requirements/{draft_id}/analyses/{analysis_id}/items"),  # INPROOM-306
+    ("POST", "/v1/projects/{project_id}/requirements/{draft_id}/notes"),
+    ("POST", "/v1/projects/{project_id}/requirements/{draft_id}/approve"),
 }
 # Tenant POSTs that create nothing: success is 200 (INPROOM-274 validation).
 CHECKS = {("POST", "/v1/process-definitions/validate")}
@@ -457,6 +497,7 @@ class World:
     instance: str = ""  # INPROOM-281: an STLC process instance
     draft: str = ""  # INPROOM-305: a requirement draft
     draft_document: str = ""  # ...and a document uploaded into it
+    analysis: tuple[str, str, str] = ("", "", "")  # INPROOM-306: a succeeded analysis, its item and finding
 
 
 WORLD_DOCUMENT = ("world.md", b"# World document")  # PUT re-sends these bytes: same seq, repeatable
@@ -593,7 +634,8 @@ def _build_world(db_client, tokens) -> World:
         edge_id,
         str(seed_key(tenant)),
         process_routes.start(db_client, project["id"], owner),
-        *_draft(db_client, project["id"], owner),
+        *(drafted := _draft(db_client, project["id"], owner)),
+        seed_analysis(tenant, project["id"], drafted[0]),
     )
 
 
@@ -607,12 +649,12 @@ def _draft(client, project_id: str, owner: dict) -> tuple[str, str]:
     return draft, r.json()["files"][0]["document_id"]
 
 
-def _draft_ready(client, world: World) -> int:
-    """Whatever ran before: the world's document is in the draft again. Returns the draft's version."""
+def _draft_ready(client, world: World) -> dict:
+    """Whatever ran before: the world's document is in the draft again. Returns the draft."""
     base = f"/v1/projects/{world.project['id']}/requirements/{world.draft}"
     r = client.post(f"{base}/documents/link", json={"document_id": world.draft_document}, headers=world.owner)
     assert r.status_code == 200, r.text
-    return r.json()["version"]
+    return r.json()
 
 
 def _tenant_allows(roles: tuple[str, ...], permission: str) -> bool:
@@ -663,7 +705,7 @@ def _pick(path: str, git: dict, jira: dict, confluence: dict) -> dict:
 
 def _call(client, method, path, world: World, headers):
     requirements = "/requirements/{draft_id}" in path
-    version = _draft_ready(client, world) if requirements else 0
+    draft = _draft_ready(client, world) if requirements else {}
     template = path.replace("{document_id}", world.draft_document) if requirements else path
     url = template.format(
         workspace_id=world.workspace["id"],
@@ -694,6 +736,9 @@ def _call(client, method, path, world: World, headers):
         chain="write:00000000-0000-0000-0000-000000000000:jira.write",
         draft_id=world.draft,
         n=1,
+        analysis_id=world.analysis[0],
+        item_id=world.analysis[1],
+        finding_id=world.analysis[2],
     )
     if path.endswith("/export"):  # INPROOM-300: an export needs a bounded range
         url += "?from=2026-01-01T00:00:00Z&to=2026-02-01T00:00:00Z"
@@ -717,8 +762,12 @@ def _call(client, method, path, world: World, headers):
         kwargs.update(body)
         if path.endswith("/link"):
             kwargs["json"] = {"document_id": world.draft_document}
-        if method == "PATCH":
-            kwargs["headers"]["If-Match"] = f'"{version}"'
+        if path.endswith("/analyses") and method == "POST":
+            kwargs["json"] = {"revision": draft["revision"]}
+        if method == "PATCH" and ("/items/" in path or "/findings/" in path):
+            kwargs["headers"]["If-Match"] = '"1"'  # a fresh world for every write expected to succeed
+        elif method == "PATCH" or path.endswith("/approve"):
+            kwargs["headers"]["If-Match"] = f'"{draft["version"]}"'
         elif method == "PUT":
             kwargs["headers"]["If-Match"] = '"1"'
     elif method == "POST" and path == "/v1/connections":

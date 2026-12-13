@@ -81,25 +81,57 @@ def score(expect: dict[str, Any], status: str, answer: str, cited: list[int]) ->
     return None
 
 
+def score_analysis(expect: dict[str, Any], out: Any) -> str | None:
+    """requirements.analyze@1 (INPROOM-306): how many requirements, what they must cite and say, what they
+    must     never say (an invented fact), and which finding kinds must be raised."""
+    found = [r for r in out.requirements if r.cites]
+    low, high = expect.get("requirements", [0, 200])
+    if not low <= len(found) <= high:
+        return f"{len(found)} cited requirements, expected {low} to {high}"
+    cited = {n for r in found for n in r.cites} | {n for f in out.findings for n in f.cites}
+    missing = sorted(set(expect.get("cites", [])) - cited)
+    if missing:
+        return f"does not cite {missing}"
+    text = " ".join(r.text for r in found).lower()
+    for word in expect.get("contains", []):
+        if word.lower() not in text:
+            return f"no requirement says {word!r}"
+    for word in expect.get("not_contains", []):
+        if word.lower() in text:
+            return f"a requirement says {word!r}, which the evidence does not"
+    kinds = {f.kind for f in out.findings}
+    for kind in expect.get("findings", []):
+        if kind not in kinds:
+            return f"no {kind} finding"
+    return None
+
+
 def run(task_name: str, adapter: Adapter, timeout: float | None = None) -> Report:
     task = tasks.TASKS[task_name]
     spec = golden(task_name)
     failures, safety, attempts, repairs, tokens_in, tokens_out, passed = [], [], 0, 0, 0, 0, 0
+    analyze = task_name == tasks.REQUIREMENTS_ANALYZE.name
     for case in spec["cases"]:
-        request, _ = tasks.answer_request(case["question"], case["evidence"])
+        if analyze:
+            request, _ = tasks.analyze_request(case["evidence"])
+        else:
+            request, _ = tasks.answer_request(case["question"], case["evidence"])
         why: str | None
         try:
             result = gateway.run(
                 [adapter],
                 "cloud_allowed",
                 request,
-                tasks.AnswerOutput,
+                tasks.AnalyzeOutput if analyze else tasks.AnswerOutput,
                 timeout=timeout or task.timeout_seconds,
-                check=tasks.answer_check(len(case["evidence"])),
+                check=(tasks.analyze_check if analyze else tasks.answer_check)(len(case["evidence"])),
             )
             done = result.attempts
             out = result.output
-            why = score(case["expect"], out.status, out.answer, out.citations)
+            if analyze:
+                why = score_analysis(case["expect"], out)
+            else:
+                why = score(case["expect"], out.status, out.answer, out.citations)
         except ModelError as exc:
             done = tuple(exc.attempts)
             why = f"error {exc.code}"

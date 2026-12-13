@@ -488,7 +488,7 @@ def run_task(
         settings_version = access.project["settings_version"]
         defaults_version = defaults(conn, principal.tenant_id).version
         budget_version = model_budget.ceiling(conn, principal.tenant_id)[1]
-    spec = tasks.TASKS.get(task)
+    spec = tasks.TASKS.get(task) if task in tasks.INPUTS else None  # INPROOM-306: analysis runs as a job
     if spec is None:
         raise ApiError(404, "MODEL_TASK_NOT_FOUND", "Task not found", "No such task; see GET …/models")
     if not idempotency_key:
@@ -558,7 +558,7 @@ def run_as(
             defaults(conn, principal.tenant_id).version,
             model_budget.ceiling(conn, principal.tenant_id)[1],
         )
-    spec = tasks.TASKS.get(task)
+    spec = tasks.TASKS.get(task) if task in tasks.INPUTS else None
     if spec is None:
         raise ApiError(404, "MODEL_TASK_NOT_FOUND", "Task not found", f"No task {task}")
     body = _answer(
@@ -576,6 +576,83 @@ def run_as(
             project_id=project_id,
         )
     return body
+
+
+@dataclass
+class Typed:
+    """A typed task's output and what produced it (INPROOM-306)."""
+
+    output: Any
+    call_id: uuid.UUID
+    model: str
+    redactions: dict[str, int]
+
+
+def run_typed(
+    principal: Principal,
+    project_id: uuid.UUID,
+    task: tasks.Task,
+    sent: ModelRequest,
+    output: type[BaseModel],
+    check: Any,
+    permission: str,
+    trace_id: str | None,
+    redactions: dict[str, int] | None = None,
+) -> Typed:
+    """Run a task whose evidence the caller already gathered (`requirements.analyze@1` runs as a job), with
+    the same checks and records as POST …/models/tasks/{task}: `permission` on the project now, its policy,
+    routes, budgets, keys and the model call ledger. Raises ApiError when refused or failed."""
+    request = cast(Request, _Internal(trace_id))
+    with tenant_session(principal.tenant_id) as conn:
+        access = authorize(conn, principal, request, permission, project_id)
+        if access.project["status"] == "ARCHIVED":
+            raise conflict("PROJECT_ARCHIVED", "Archived projects are read-only; restore the project first")
+        policy = effective(conn, principal.tenant_id, access.project)
+        settings = (
+            access.project["settings_version"],
+            defaults(conn, principal.tenant_id).version,
+            model_budget.ceiling(conn, principal.tenant_id)[1],
+        )
+    call_id = uuid.uuid4()
+    broker = Broker(partial(tenant_session, principal.tenant_id), principal.tenant_id, project_id, trace_id)
+    versions: Versions | None = None
+    try:
+        models = get_models()
+        if not models:
+            raise ModelNotConfigured("No model is configured for this deployment")
+        models, route_version = route(task.name, models)
+        versions = Versions(task.prompt_sha256, route_version, *settings)
+        if not any(gateway.allowed(policy, m.ref) for m in models):
+            raise ModelPolicyDenied(gateway.denial(models, policy))
+        mine = broker.adapters(models, policy)
+    except ModelError as exc:
+        raise _denied(request, principal, project_id, exc, call_id, versions) from None
+    reservations: dict[int, model_budget.Reservation] = {}
+    try:
+        result = gateway.run(
+            mine,
+            policy,
+            sent,
+            output,
+            timeout=task.timeout_seconds,
+            check=check,
+            on_start=_starter(request, principal, project_id, call_id, task, versions, reservations),
+            on_attempt=_releaser(principal, project_id, broker, reservations),
+        )
+    except ModelError as exc:
+        _record(
+            request, principal, project_id, call_id, task, sent, exc.attempts, [], exc.code, broker, versions,
+            reservations,
+        )  # fmt: skip
+        raise _denied(request, principal, project_id, exc, call_id, versions) from None
+    _record(
+        request, principal, project_id, call_id, task, sent, result.attempts, [], "succeeded", broker,
+        versions, reservations,
+    )  # fmt: skip
+    found = dict(redactions or {})
+    if broker.redacted:
+        found["MODEL_KEY"] = broker.redacted
+    return Typed(result.output, call_id, result.ref.name, found)
 
 
 def _answer(
