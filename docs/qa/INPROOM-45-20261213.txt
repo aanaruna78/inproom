@@ -1,0 +1,61 @@
+INPROOM-45 independent QA — 13 December 2026 (Asia/Kolkata)
+Verdict: FAIL. Sign-off withheld; return In Progress for fixes/retest.
+Baseline: main32e83a81c40ee8ee163ca6b2c1d38f988cd70b14.
+CI49117795325 independently verified completed/success on the exact SHA:
+https://github.com/aanaruna78/inproom/actions/runs/49117795325
+Implementation sub-tasks299/300/301 are Done; dependency44 Done.
+
+EXECUTED RESULTS
+Dedicated new inproom_qa45_test database migrated through0045/0046; no development DB reset.
+123 existing targeted tests PASS in74.35s: evidence unit/ledger, query/export, retention, broker fix/write/resilience, and approval regressions.
+276 focused full role/route and tenant-isolation cases PASS in217.17s,3507 deselected. Selection covers evidence,audit-events,audit-retention routes; it is not the full repository matrix.
+2 schema-to-migration and forced-RLS/policy checks PASS in0.54s,12 deselected.
+Independent probes:4 FAIL in3.07s, grouped into3 defects below.
+Ruff lint/format, web TypeScript, OpenAPI/process-definition schema and RBAC-document drift:PASS. QA file lint/format also pass; an early long assertion message was shortened during harness preparation.
+Existing AnyIO deprecation and schema reflection warnings only.
+
+FILED DEFECTS (all Blocks INPROOM-45)
+INPROOM-302 — High; relates299; AC3 integrity reconciliation.
+A succeeded fake write has valid immutable evidence and a mutable process_effects result. Change only the effect's receipt (fixture DB-owner operation) and read/export the chain:integrity remains {ok:true,problems:[]}. Repeat with a Refused fake write and change only its recorded error:integrity still true. Chain hashes and status/send counts remain consistent, but the receipts/errors disagree. _assemble fetches only key/status/sends/tool from effects, and ledger.integrity never compares result/error payloads. Expected explicit mismatch warnings on every relevant read/export, using consistent redaction/canonicalization. Two failing probes.
+
+INPROOM-303 — High; relates300; AC3 missing whole chains.
+Make a fresh approved fake write, then delete only its4 evidence rows as a controlled fixture integrity operation; keep its succeeded effect. Detail returns404 EVIDENCE_NOT_FOUND, list returns[], and recent-range export emits count0 without a gap warning. Thus a whole recent missing chain is hidden. _chains starts only from evidence_records, and detail exits before integrity([],effect) can report 'the write has no evidence'. Expected reconciliation for known recent effects, with clear missing evidence; preserve project/tenant isolation and distinguish legitimate retention/legacy cases. No retention purge occurred in this fixture. One failing probe.
+
+INPROOM-304 — Medium; relates299; AC2 redaction hash markers.
+Fake before/send receipts both contain {token:<same synthetic dummy secret>}. The response/effect stores the correct marker[redacted:31d7c8911ff4]; evidence before/after stores[redacted:c47829b385a0] instead (hash of the existing marker). Broker scrubs, then ledger.append scrubs again; scrub is not idempotent for secret-key values. Expected first12(SHA256(original secret)) consistently, without raw secret persistence. Raw value remains protected; this is a marker/correlation defect, not a secret-leak claim. One failing probe.
+
+AUTOMATED REPRODUCTIONS
+apps/api/tests/qa_inproom45.py (local QA source, run explicitly):
+- test_integrity_checks_effect_receipt_and_error[result-replacement0]
+- test_integrity_checks_effect_receipt_and_error[error-replacement1]
+- test_redaction_marker_is_stable_across_effect_and_evidence
+- test_missing_whole_recent_chain_is_reported_as_an_integrity_gap
+Read/export failure outputs and expected/actual values are preserved in independent.txt. No application fix was made.
+
+AC/HANDOFF COVERAGE
+AC1 chain and actors:baseline tests validate proposal/approval/sent/result/settlement rows, source/version/hash, role snapshots, person/agent/system attribution and model-call reference; before/after receipt contract and queries/exports pass existing cases. Provider writes use the supplied fake only.
+AC2 secrets:baseline key/pattern redaction, DB/export/log absence, approved-body preservation and storage normalization pass. Stable original-secret marker requirement fails304.
+AC3 integrity:baseline altered/deleted individual/extra/swapped rows and outcome/send count checks pass. Receipt/error content reconciliation fails302, and completely missing recent chains disappear303.
+AC4 failure/retry:baseline ledger-write failure prevents send, result-write failure leaves a recoverable gap, crash/timeout held/settled behavior, retry/replay and concurrent writes pass. No duplicate send observed in those cases.
+AC5 retention:default7, strict1–10 tenant-admin update, leap-year cutoff, daily job/coalescing/purge audit, finished/old deletion and open/newer-chain protection pass baseline. Direct app deletes and too-recent purge are refused in existing tests. Test data only.
+AC6 permissions/isolation:focused full role/tenant suite276 passes; project/tenant filters and auditor read-only behavior pass. Schema/RLS checks pass.
+AC7 docs/contracts/telemetry:runbook audit-evidence.md reviewed; contract/web/RBAC drift checks pass; export start/completion audit and NDJSON header/count/checksum/range validation pass baseline. Integrity export gaps remain tracked302/303.
+
+DUPLICATES/LINKS
+Searched existing INPROOM Bugs by evidence/redaction/redacted, then integrity/redaction/missing chain. Prior resolved process/broker bugs are distinct; no matching duplicate found. Created302–304 with baseline, environment, repro, actual/expected, locations, scope limitations and fix criteria. Linked each as Blocks45 and Relates to its affected sub-task. Full evidence attached to story and each bug.
+
+SCOPE/ASSUMPTIONS
+Updated docs/AGENTS.md followed. Standard unit/integration/regression and controlled fixture integrity tests in an isolated test DB; no external system mutation or intrusive assessment. Local signed tokens, fake provider transports and supplied write adapter. No real write adapter installed, as explicitly agreed. Unknown secret formats outside documented patterns are a known limit, not filed here. No full-repository/browser/load/live-provider test claimed.
+The ADR-012 amendment remains an owner-approval follow-up after QA, per handoff; no ADR changed by QA.
+QA used isolated checkout/tmp/inproom-45-qa-20261213. Existing owner files preserved. New QA source/report and ignored build evidence only; no product code change, commit or push.
+
+REPRODUCE
+Checkout32e83a8; migrate a dedicated test DB to0046; export INPROOM_TEST_DATABASE_URL and local object-store settings, disable real INPROOM_MODELS/INPROOM_MODEL_ROUTES. From apps/api:
+python -m pytest -q tests/test_evidence_unit.py tests/test_evidence_ledger_integration.py tests/test_audit_evidence_api_integration.py tests/test_audit_retention_integration.py tests/test_tool_broker_qa_fixes_integration.py tests/test_tool_writes_integration.py tests/test_tool_writes_resilience_integration.py tests/test_process_approvals_integration.py --tb=short
+python -m pytest -q tests/qa_inproom45.py --tb=short
+INPROOM_FULL_MATRIX=1 python -m pytest -q tests/security/test_rbac_matrix.py tests/security/test_tenant_isolation.py -k 'evidence or audit-events or audit-retention' --tb=short
+python -m pytest -q tests/test_rls_integration.py -k 'test_code_schema_matches_migrated_database or test_rls_forced_and_policy_present_on_every_table'
+
+Report:docs/qa/INPROOM-45-20261213.txt.
+Bundle:INPROOM-45-QA-20261213.zip, including report/probe/logs, baseline integrity/redaction/query/migration/runbook source and checksums.
+Next:fix302/303/304, add regressions and return for retest; story must not be closed yet.

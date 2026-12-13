@@ -1,0 +1,36 @@
+INPROOM-45 / INPROOM-302–304 final QA — 13 December 2026 (Asia/Kolkata)
+Baseline: main4a91db29e2ede42362af3f6ba3e3f41a861ba60c.
+Verdict: PASS; close302,303,304 and story45 Done after final checks.
+CI49125805200 independently verified completed/success on this exact SHA:
+https://github.com/aanaruna78/inproom/actions/runs/49125805200
+
+EXECUTED
+147 targeted tests pass in80.06s: original4 QA probes unchanged,20 new committed unit/integration regressions and123 baseline evidence/audit/retention/tool-write/approval tests.
+Focused full role/tenant checks: 276 passed,3507 deselected,in231.15s (3m51s).
+Ruff lint/format, web TypeScript, OpenAPI/process schema and RBAC-document drift pass. Dedicated QA DB remains at0046; no new migration required. Only existing AnyIO deprecation warning.
+No application/test changes by QA except copying the original independent probe into the isolated checkout. No diagnostic patch applied.
+
+302 VERIFIED
+Successful receipt changes and failed-error changes are reported as mismatches by detail/list/export. New regressions also cover an invented error, contradicted settlement, stopped-sender state and valid not_sent/unknown/settled/retry sequences. Current effect result/error are now loaded for comparison with immutable evidence. Both original302 cases pass.
+
+303 VERIFIED
+A recent known effect with no evidence rows appears as a zero-record chain with integrity.ok=false and 'the write has no evidence' in detail,list,project export and tenant export. Unknown keys remain404. Scope tests show the unrecorded effect only in its own instance's project/tenant. Closed old-write/retention boundary regressions pass: omitted beyond retention, reported within a longer retention. The original wholly missing recent-chain probe passes.
+
+304 VERIFIED
+The same synthetic secret now retains marker(original) in API/effect,before/after evidence and export; integrity stays OK. Idempotent scrub regressions cover secret-like keys,URL passwords,existing whole markers and other documented patterns; embedded markers in a longer secret value are still replaced whole. The original marker-correlation probe passes. No real secret/provider call used.
+
+CLOSEOUT
+Sub-tasks299/300/301 and dependency44 verified Done. Three blocking QA findings now pass; no remaining reproduced defect in this scope. Grant QA sign-off and close45.
+The ADR-012 evidence/retention amendment remains the separately agreed post-QA owner-approval follow-up; this QA does not amend/approve the ADR.
+
+BOUNDARIES
+Local PostgreSQL/object store, dedicated inproom_qa45_test DB, isolated fixture tenants,signed test identities and supplied fake write adapter. No development DB reset or live external write.
+No full-repository/browser/load/live-provider test claimed. Focused full role coverage applies only to evidence,audit-events,audit-retention routes. Updated AGENTS.md followed. No requested standard QA check skipped.
+Isolated checkout:/tmp/inproom-45-retest-20261213. Owner's original files preserved. No product changes,commits,pushes or merges. New final report/ignored evidence only.
+
+REPRODUCE (export local test settings,disable real model routes; apps/api)
+python -m pytest -q tests/qa_inproom45.py tests/test_evidence_unit.py tests/test_evidence_ledger_integration.py tests/test_evidence_qa_fixes_integration.py tests/test_audit_evidence_api_integration.py tests/test_audit_retention_integration.py tests/test_tool_broker_qa_fixes_integration.py tests/test_tool_writes_integration.py tests/test_tool_writes_resilience_integration.py tests/test_process_approvals_integration.py --tb=short
+INPROOM_FULL_MATRIX=1 python -m pytest -q tests/security/test_rbac_matrix.py tests/security/test_tenant_isolation.py -k 'evidence or audit-events or audit-retention' --tb=short
+
+Report:docs/qa/INPROOM-45-final-20261213.txt.
+Bundle:INPROOM-45-QA-final-20261213.zip (report,original probe,fix regressions,logs,runbook,checksums).
