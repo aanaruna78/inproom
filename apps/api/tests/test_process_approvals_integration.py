@@ -240,3 +240,47 @@ def test_text_postgresql_cannot_store_is_a_422_not_a_500(at_check):  # noqa: F81
     assert x.q("SELECT count(*) FROM process_votes WHERE tenant_id=:t") == 0
     assert x.q("SELECT count(*) FROM process_instances WHERE tenant_id=:t") == 1
     assert x.q("SELECT status FROM process_instances WHERE tenant_id=:t") == "active"
+
+
+def test_a_migration_never_approves_an_earlier_entrys_proposal(at_check):  # noqa: F811
+    """INPROOM-291: a proposal is assessed against the approval policy of the definition version it was
+    submitted under. Migrating to a version with a lower quorum leaves a one-of-two proposal pending, and
+    `require` refuses it; the new entry needs its own proposal and approvals."""
+    import yaml
+
+    from tests.test_process_definitions_integration import publish, v2
+    from tests.test_process_pins_integration import put
+
+    x = at_check
+    tl, tl2 = leads(x)
+    old = propose(x).json()
+    assert vote(x, tl, old).json()["stage"] == "check"  # one of two
+    newer = yaml.safe_load(v2())
+    next(s for s in newer["stages"] if s["id"] == "check")["approval"]["approvers"] = 1
+    assert publish(x, yaml.safe_dump(newer)).status_code == 201
+    assert put(x, processes={"sdlc": 1, "stlc": 1, "acme-delivery": 2}).status_code == 200
+    iid = x.base.rsplit("/", 1)[1]
+    everything = {"process": "acme-delivery", "all": True}
+    migrated = post(x, f"/v1/projects/{x.pid}/process-instances/migrate", everything)
+    assert [(m["id"], m["result"], m["stage"]) for m in migrated.json()] == [(iid, "migrated", "check")]
+
+    before = x.client.get(x.base + "/proposals/1", params={"entry": 2}, headers=x.h()).json()
+    assert before["process_version"] == 1
+    a = before["approval"]
+    assert (a["status"], a["needed"], a["approvals"]) == ("pending", 2, ["tl"])
+    actor = runtime.Actor(runtime.Principal(user_id="broker", tenant_id=x.tenant), frozenset())
+    with tenant_session(x.tenant) as conn, pytest.raises(runtime.ApiError) as caught:
+        row = runtime.load(conn, uuid.UUID(x.pid), uuid.UUID(iid))
+        approvals.require(conn, actor, row, proposals.get(conn, row, 1, entry=2))
+    assert (caught.value.code, caught.value.extra["approval_status"]) == ("APPROVAL_STALE", "pending")
+
+    assert x.client.get(x.base + "/proposals", headers=x.h()).json() == []  # entry 3 has none
+    assert vote(x, tl2, old, entry=3).json()["code"] == "PROPOSAL_REQUIRED"
+    fresh = propose(x, expected_entry=3).json()  # the proposer carries over the migration
+    assert (fresh["entry"], fresh["version"], fresh["process_version"]) == (3, 1, 2)
+    done = vote(x, tl2, fresh, entry=3)
+    assert done.json()["stage"] == "finished", done.text  # v2 needs one approval
+    assert (
+        x.client.get(x.base + "/proposals/1", params={"entry": 2}, headers=x.h()).json()["approval"]["status"]
+        == "pending"
+    )

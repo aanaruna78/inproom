@@ -6900,6 +6900,11 @@
             "title": "Entry",
             "type": "integer"
           },
+          "process_version": {
+            "description": "The definition version whose approval policy applies to it",
+            "title": "Process Version",
+            "type": "integer"
+          },
           "proposer": {
             "title": "Proposer",
             "type": "string"
@@ -6944,6 +6949,7 @@
           "version",
           "stage",
           "entry",
+          "process_version",
           "summary",
           "body",
           "target",

@@ -209,6 +209,7 @@ def submit(
                 instance_id=row["id"],
                 entry=row["entry"],
                 stage=row["stage"],
+                process_version=row["process_version"],
                 version=version,
                 summary=summary,
                 body=body,

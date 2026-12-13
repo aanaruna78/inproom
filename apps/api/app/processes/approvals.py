@@ -121,6 +121,15 @@ def has_counted_vote(
     return False
 
 
+def policy_stage(conn: Connection, row: dict[str, Any], p: dict[str, Any]) -> Any:
+    """The proposal's stage as its own definition version defines it (INPROOM-291). Definitions are
+    immutable, so a later version's quorum, scope or expiry never reinterprets earlier votes, and a
+    migration never approves an earlier entry's proposal."""
+    from app.processes import runtime  # late: runtime calls this module
+
+    return runtime.definition_of(conn, row | {"process_version": p["process_version"]}).stage(p["stage"])
+
+
 def assess(conn: Connection, row: dict[str, Any], stage: Any, p: dict[str, Any]) -> dict[str, Any]:
     """The approval status of one version: superseded, rejected, approved, stale or pending, with reasons."""
     v = process_votes.c
@@ -170,10 +179,7 @@ def assess(conn: Connection, row: dict[str, Any], stage: Any, p: dict[str, Any])
 
 def require(conn: Connection, actor: Any, row: dict[str, Any], p: dict[str, Any]) -> dict[str, Any]:
     """The approved version and its hash, or APPROVAL_STALE with every reason (audited as denied)."""
-    from app.processes import runtime  # late: runtime calls this module
-
-    stage = runtime.definition_of(conn, row).stage(p["stage"])
-    a = assess(conn, row, stage, p)
+    a = assess(conn, row, policy_stage(conn, row, p), p)
     if a["status"] != "approved":
         detail = "; ".join(a["reasons"])[:500] or a["status"]
         audit.record_denied(

@@ -2,11 +2,11 @@
 
 An approval stage of a process (see [process-definitions.md](process-definitions.md) and [process-instances.md](process-instances.md)) decides on a **proposal**. A proposal is an immutable version of what is being approved. An approval applies to exactly one version, as the approver saw it, and counts only while it is **fresh**. If the proposal or its sources change, or the approval gets too old, a fresh approval is needed.
 
-## Tables (migrations 0041, 0042)
+## Tables (migrations 0041 to 0043)
 
 | Table | What it holds | Application role may |
 |---|---|---|
-| `process_proposals` | One row per version of a stage entry: summary, body (JSON), target, the pinned sources (object and revision), the SHA-256 and the proposer | insert, read |
+| `process_proposals` | One row per version of a stage entry: summary, body (JSON), target, the pinned sources (object and revision), the SHA-256, the proposer, and the definition version it was submitted under (`process_version`, 0043) | insert, read |
 | `process_votes` | Gains the proposal it approves, that proposal's SHA-256, the voter's tenant roles at the vote, and an expiry | insert, read |
 
 Both have forced row-level security by tenant. Neither can be changed or deleted by the application role, so a version, once written, stays as it was approved.
@@ -45,6 +45,8 @@ The 403 refusals are audited as `approval.decide`. A rejection moves the stage o
 
 ## Freshness
 
+**Whose policy:** a proposal is always judged by the approval policy (quorum, scope, expiry) of the definition version it was submitted under, `process_version`, never the instance's current one. Definitions are immutable, so that policy never changes. A migration starts a new stage entry. It never approves, or un-approves, an earlier entry's proposal: a one-of-two proposal stays `pending` after a migration to a one-approver version, and `require` refuses it. The new entry needs its own proposal and its own approvals (INPROOM-291).
+
 An approval counts only while all of these hold:
 1. its version is the latest of its stage entry, and the stored row still hashes to its SHA-256;
 2. every pinned source is still at its pinned revision, and still visible to the project;
@@ -75,10 +77,10 @@ Freshness is computed when it is needed, from the stored rows. Nothing is rewrit
 
 ## Deploy and roll back
 
-- **Deploy:** `make migrate` (0041, 0042), then restart the API. No data is rewritten.
+- **Deploy:** `make migrate` (0041 to 0043), then restart the API. 0043 backfills `process_version` from the journal: the version in force at a proposal's entry is the `from_version` of the first migration after that entry, or else the instance's current version. It lifts forced row security on `process_proposals`, `process_steps` and `process_instances` only for that update, and restores it in the same transaction. No other data is rewritten.
   - Votes cast before this release name no proposal, and never count.
   - An instance waiting at an approval stage needs its proposer to submit a proposal; then approvers vote again.
-- **Downgrade:** 0042 deletes the votes bound to proposals and restores the one-vote-per-entry constraint. 0041 then drops all proposals.
+- **Downgrade:** 0043 drops `process_version`. 0042 deletes the votes bound to proposals and restores the one-vote-per-entry constraint. 0041 then drops all proposals.
 
 ## Tests
 

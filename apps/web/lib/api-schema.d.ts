@@ -4650,6 +4650,11 @@ export interface components {
             } | unknown[];
             /** Entry */
             entry: number;
+            /**
+             * Process Version
+             * @description The definition version whose approval policy applies to it
+             */
+            process_version: number;
             /** Proposer */
             proposer: string;
             /** Sha256 */

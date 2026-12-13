@@ -151,6 +151,7 @@ class ProposalOut(BaseModel):
     version: int
     stage: str
     entry: int
+    process_version: int = Field(description="The definition version whose approval policy applies to it")
     summary: str
     body: dict[str, Any] | list[Any]
     target: dict[str, Any] | None
@@ -253,7 +254,7 @@ def _detail(conn: Connection, row: dict[str, Any]) -> dict[str, Any]:
 
 
 def _proposal(conn: Connection, row: dict[str, Any], p: dict[str, Any]) -> dict[str, Any]:
-    stage = runtime.definition_of(conn, row).stage(p["stage"])
+    stage = approvals.policy_stage(conn, row, p)
     return ProposalOut(**p, approval=approvals.assess(conn, row, stage, p)).model_dump(mode="json")
 
 

@@ -1538,6 +1538,7 @@ process_proposals = Table(  # INPROOM-285: what an approval stage approves; immu
     _instance_fk(),
     Column("entry", Integer, nullable=False),
     Column("stage", Text, nullable=False),
+    Column("process_version", Integer, nullable=False),  # INPROOM-291: its policy is this version's
     Column("version", Integer, nullable=False),
     Column("summary", Text, nullable=False),
     Column("body", JSONB, nullable=False),

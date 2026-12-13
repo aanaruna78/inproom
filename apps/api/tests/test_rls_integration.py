@@ -273,8 +273,9 @@ SEED_SQL = [
     "VALUES (:t, :i, 1, 'requirements', 'seed', 'approve')",
     "INSERT INTO process_effects (tenant_id, instance_id, key, entry, attempt, action, repeatable, "
     "request_sha256) VALUES (:t, :i, 'seed', 1, 1, 'model.task', false, 'x')",
-    "INSERT INTO process_proposals (tenant_id, instance_id, entry, stage, version, summary, body, sha256, "
-    "proposer) VALUES (:t, :i, 1, 'requirements_review', 1, 'seed', '{}', repeat('0', 64), 'seed')",
+    "INSERT INTO process_proposals (tenant_id, instance_id, entry, stage, process_version, version, summary, "
+    "body, sha256, proposer) VALUES (:t, :i, 1, 'requirements_review', 1, 1, 'seed', '{}', repeat('0', 64), "
+    "'seed')",
 ]
 
 
