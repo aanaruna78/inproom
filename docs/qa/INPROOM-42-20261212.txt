@@ -1,0 +1,71 @@
+INPROOM-42 independent QA — 12 December 2026 (Asia/Kolkata)
+Revision: df7edd28173d7cbbf4a402a54f76065d5573ed5b (origin/main).
+Verdict: FAIL — sign-off withheld; two reproducible blockers.
+
+QA42-01: Migration during an in-flight paid call silently sends another call
+-------------------------------------------------------------------------
+The existing handoff flags this as an open product question. Independently
+reproduced: start acme-research@1 on agent stage ask; while its model call is
+in flight, publish/pin v2 with an identity migration and POST migrate for the
+instance. The API returns 200 / migrated. The old call succeeds but its
+result is not applied; draining the worker sends the same task again under
+the new stage entry. Observed: TWO provider calls, without an explicit
+duplicate-cost decision. No crash or retry is needed.
+
+Closeout needs either refusal/deferment while an effect is in flight,
+safe result reuse where valid, or an explicit accepted product/API policy
+for duplicate charges. A runbook warning alone does not resolve the open
+acceptance question against the story's never-twice guarantee.
+
+Probe: test_qa_migration_during_a_paid_call_requires_explicit_duplicate_consent.
+Relevant code: runtime.migrate_instances; worker.run_step's moved-entry guard.
+
+QA42-02: Published agent evidence requirements cannot be satisfied
+---------------------------------------------------------------
+Publish the valid acme-research definition with evidence: [document] on
+agent stage ask. Publication returns 201. Pin it and start an instance.
+Even a tenant/project admin gets 403 PROCESS_ACTOR_NOT_ALLOWED when adding
+the document evidence to ask. The worker makes a successful paid call,
+then engine.advance refuses completion: 'ask needs evidence: document'.
+The transaction rolls back the successful ledger update. The next job
+holds the instance with PROCESS_EFFECT_UNKNOWN even though the provider
+did return successfully. Observed: stage ask, status held, one paid send.
+There is no supported way to add the required evidence to this stage.
+
+Fix: either reject unsupported evidence requirements on agent stages at
+definition validation, or provide a supported way for their evidence to
+be supplied and committed before advancing. Preserve known successful
+results when advancement cannot occur. Retest without a second paid send.
+
+Probe: test_qa_an_accepted_agent_evidence_requirement_can_be_satisfied.
+Relevant code: runtime.add_evidence / may_work_on; worker.run_step / _apply.
+
+Verification
+------------
+Existing story suites + RLS: 51 passed, 3 existing warnings, 25.66s.
+Independent probes: 2 failed, 1 passed, 2.19s. The passing control proves
+an overdue agent timer fails the instance without sending a provider call.
+Focused route-boundary checks using the standard sampled role matrix and
+cross-tenant tests: 72 passed, 669 deselected, 22.75s. The exhaustive
+role-matrix attempt was interrupted and is not claimed as completed.
+Lint, formatting, TypeScript, OpenAPI/schema and RBAC doc drift checks pass
+on the delivered revision. The new QA probe file also passes Ruff checks.
+No real model provider was used; provider calls above are counted by fakes.
+
+The broad non-slow regression run was interrupted once these blockers were
+confirmed; it is NOT reported as a completed full-suite pass. Browser specs
+were not run in this QA round. The story is API-only (screens are E14).
+ADR-004 is accepted in df7edd2 and explicitly says QA sign-off is pending.
+
+Evidence
+--------
+apps/api/tests/test_qa_inproom42.py (new, independent QA probes)
+build/qa-inproom42-20261212/{database,targeted,independent,checks}.txt
+build/qa-inproom42-20261212/{regression-database,regression,boundaries,boundaries-sampled}.txt
+
+Reproduce independent probes from repository root (local stack ports):
+  make -s --eval='qa42-independent: ; @cd apps/api && uv run pytest -q tests/test_qa_inproom42.py' qa42-independent INPROOM_MODELS= INPROOM_MODEL_ROUTES= INPROOM_TEST_DATABASE_URL=postgresql+psycopg://inproom:inproom@localhost:56432/inproom_qa42_test INPROOM_OBJECTSTORE_URL=http://localhost:19333
+
+Dedicated QA database was migrated through 0040. Development data was not
+reset. No application fixes, commits or pushes were made during this review.
+Keep INPROOM-42 open for fixes and a fresh QA round.

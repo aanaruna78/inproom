@@ -1,0 +1,63 @@
+INPROOM-42 independent QA retest — 13 December 2026 (Asia/Kolkata)
+Revision: 62b7217d7a4de7f4eb38f5e3aa53166d31d0b152 (main).
+Verdict: PASS. QA42-01 / INPROOM-283 and QA42-02 / INPROOM-284 resolved.
+Supersedes the 12 December FAIL verdict for these two findings.
+
+INPROOM-283
+-----------
+The original independent mid-call migration probe passes. Strengthened
+checks confirm the API reports refused during the paid call, the instance
+remains on v1 and reaches review, and migration succeeds after completion.
+Draining the worker afterward still leaves exactly ONE provider request.
+
+INPROOM-284
+-----------
+Publishing the original agent-evidence definition returns 422 with
+PROCESS_DEFINITION_INVALID at stages[0].evidence. No definition is stored.
+
+A separate independent probe seeds a formerly accepted definition by
+temporarily omitting only the new validation rule, then restores normal
+validation before execution. The real API and worker are used thereafter.
+The successful call remains recorded as succeeded, sends=1; the instance
+is held with PROCESS_STAGE_BLOCKED and the missing-evidence reason.
+Three separate API resumes each reuse the durable result and return to
+the same actionable hold. The provider request count remains ONE.
+Holding again is expected until the invalid legacy definition is repaired
+through a new version/migration or the instance is cancelled.
+
+Checks completed
+----------------
+- Original QA probes plus process definition, runtime, API, worker,
+  resilience, story security and RLS/schema suites: 126 passed, 29.99s.
+- Strengthened independent QA probes including legacy/API resumes:
+  4 passed, 2.40s. Three of these overlap the earlier run; counts should
+  not be added as though all tests were distinct.
+- Focused new-route sampled RBAC and cross-tenant tests:
+  72 passed, 669 deselected, 20.10s.
+- Ruff lint/format, web TypeScript, OpenAPI/process-definition schema and
+  RBAC-document drift checks: passed. Updated QA probe Ruff checks passed.
+- GitHub CI 49002361246 independently verified completed/success for the
+  full revision above (push CI run 314).
+  https://github.com/aanaruna78/inproom/actions/runs/49002361246
+- Existing warnings: AnyIO alias deprecation; pgvector reflection and
+  computed TSV-default reflection warnings. No new failure or skip in
+  the targeted tests.
+
+Scope and evidence
+------------------
+No full-suite, exhaustive RBAC or browser run is claimed for this retest.
+The story is API-only; story suites cover SDLC/STLC end-to-end API/worker,
+crashes, concurrency, failures, timers, migration and isolation. All local
+model calls used fakes. Real model configuration was disabled.
+
+Logs: build/qa-inproom42-20261213/{database,retest,independent,boundaries,checks}.txt
+Independent probes: apps/api/tests/test_qa_inproom42.py
+
+Reproduce from the repository root after creating/migrating the dedicated
+test database (local stack uses ports 56432 / 19333):
+  make -s --eval='qa42-independent: ; @cd apps/api && uv run pytest -q tests/test_qa_inproom42.py' qa42-independent INPROOM_MODELS= INPROOM_MODEL_ROUTES= INPROOM_TEST_DATABASE_URL=postgresql+psycopg://inproom:inproom@localhost:56432/inproom_qa42_retest_test INPROOM_OBJECTSTORE_URL=http://localhost:19333
+
+ADR-004 is already accepted in df7edd2. This retest supplies the pending
+QA sign-off. No remaining QA blocker was found in the tested scope.
+The QA probes/reports are local uncommitted artifacts. No application
+changes, commits or pushes were made during retesting.
