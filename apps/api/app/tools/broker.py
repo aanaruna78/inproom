@@ -579,13 +579,18 @@ def _prepare(
                 retryable=True,
             )
         why = f"{name}: the sender stopped; whether it was written is unknown"
-        conn.execute(update(process_effects).where(process_effects.c.id == e["id"]).values(status="unknown"))
+        stopped = {"code": "SENDER_STOPPED", "message": why}  # on both ledgers, so they agree (INPROOM-302)
+        conn.execute(
+            update(process_effects)
+            .where(process_effects.c.id == e["id"])
+            .values(status="unknown", error=stopped)
+        )
         evidence.result(
             conn,
             row,
             key,
             evidence.system("the sender stopped before recording a result"),
-            {"status": "unknown", "error": {"code": "SENDER_STOPPED", "message": why}},
+            {"status": "unknown", "error": stopped},
         )
         runtime.hold(conn, actor, row, runtime.EFFECT_UNKNOWN, why)
         return {"held": True}

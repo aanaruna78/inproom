@@ -17,21 +17,23 @@ import hmac
 import json
 import uuid
 from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
-from sqlalchemy import Connection, and_, func, or_, select
+from sqlalchemy import Connection, and_, exists, func, literal, or_, select, union_all
 
 from app import audit
 from app.api_errors import ApiError
 from app.auth import CurrentPrincipal, Principal
 from app.authz import authorize, require_tenant
 from app.db import tenant_session
-from app.db_schema import audit_events, evidence_records, process_effects
+from app.db_schema import audit_events, evidence_records, process_effects, process_instances
 from app.evidence import ledger
+from app.modules import audit_retention
 
 router = APIRouter(tags=["audit"])
 PROBLEM = {"description": "problem+json"}
@@ -170,60 +172,112 @@ def decode_cursor(token: str, scope: str, kind: str) -> tuple[datetime, str]:
 # ---------------------------------------------------------------- chains
 
 
+@dataclass(frozen=True)
+class ChainScope:
+    """Which chains a query covers: the tenant's, or one project's, instance's or tool's, or one chain."""
+
+    tenant: uuid.UUID
+    project: uuid.UUID | None = None
+    instance: uuid.UUID | None = None
+    tool: str | None = None
+    chain: str | None = None
+
+
 def _chain_filter(
     tenant: uuid.UUID,
     project: uuid.UUID | None,
     instance: uuid.UUID | None,
     tool: str | None,
-) -> list[Any]:
+) -> ChainScope:
+    return ChainScope(tenant, project, instance, tool)
+
+
+def _recorded(conn: Connection, scope: ChainScope) -> Any:
+    """Chain heads from the evidence itself."""
     e = evidence_records.c
-    where = [e.tenant_id == tenant]
-    if project is not None:
-        where.append(e.project_id == project)
-    if instance is not None:
-        where.append(e.instance_id == instance)
-    if tool is not None:
-        where.append(e.chain.like("write:%:" + tool.replace("%", "").replace("_", r"\_"), escape="\\"))
-    return where
+    where = [e.tenant_id == scope.tenant]
+    if scope.project is not None:
+        where.append(e.project_id == scope.project)
+    if scope.instance is not None:
+        where.append(e.instance_id == scope.instance)
+    if scope.tool is not None:
+        where.append(e.chain.like("write:%:" + scope.tool.replace("%", "").replace("_", r"\_"), escape="\\"))
+    if scope.chain is not None:
+        where.append(e.chain == scope.chain)
+    return (
+        select(
+            e.chain,
+            e.project_id,
+            e.instance_id,
+            func.min(e.recorded_at).label("first_at"),
+            func.max(e.recorded_at).label("last_at"),
+            func.count().label("rows"),
+        )
+        .where(*where)
+        .group_by(e.chain, e.project_id, e.instance_id)
+    )
+
+
+def _unrecorded(conn: Connection, scope: ChainScope) -> Any:
+    """Tool writes in the effect ledger with no evidence at all (INPROOM-303): each is listed as a chain with
+    no rows, whose integrity reports the gap. A write older than the tenant's retention cutoff is left out:
+    its chain was purged by retention, which keeps the effect ledger."""
+    e, f, i = evidence_records.c, process_effects.c, process_instances.c
+    when = func.coalesce(f.finished_at, f.sent_at, f.created_at)
+    years = audit_retention.retention_years(conn, scope.tenant).retention_years
+    where = [
+        f.tenant_id == scope.tenant,
+        f.tool.is_not(None),
+        when >= audit_retention.cutoff(datetime.now(UTC), years),
+        ~exists().where(e.tenant_id == scope.tenant, e.chain == f.key),
+    ]
+    if scope.project is not None:
+        where.append(i.project_id == scope.project)
+    if scope.instance is not None:
+        where.append(f.instance_id == scope.instance)
+    if scope.tool is not None:
+        where.append(f.tool == scope.tool)
+    if scope.chain is not None:
+        where.append(f.key == scope.chain)
+    return (
+        select(
+            f.key.label("chain"),
+            i.project_id,
+            f.instance_id,
+            when.label("first_at"),
+            when.label("last_at"),
+            literal(0).label("rows"),
+        )
+        .select_from(process_effects.join(process_instances, i.id == f.instance_id))
+        .where(*where)
+    )
 
 
 def _chains(
     conn: Connection,
     tenant: uuid.UUID,
-    where: list[Any],
+    scope: ChainScope,
     status: str | None,
     start: datetime | None,
     end: datetime | None,
     after: tuple[datetime, str] | None,
     limit: int,
 ) -> list[dict[str, Any]]:
-    """Chain heads (newest last activity first): chain, project, instance, first and last time, rows."""
-    e, f = evidence_records.c, process_effects.c
-    last = func.max(e.recorded_at)
-    stmt = (
-        select(
-            e.chain,
-            e.project_id,
-            e.instance_id,
-            func.min(e.recorded_at).label("first_at"),
-            last.label("last_at"),
-            func.count().label("rows"),
-        )
-        .where(*where)
-        .group_by(e.chain, e.project_id, e.instance_id)
-    )
-    having = []
+    """Chain heads (newest last activity first): chain, project, instance, first and last time, rows. Writes
+    whose evidence is wholly missing are included, with no rows."""
+    f = process_effects.c
+    heads = union_all(_recorded(conn, scope), _unrecorded(conn, scope)).subquery()
+    h = heads.c
+    where = []
     if start is not None:
-        having.append(last >= start)
+        where.append(h.last_at >= start)
     if end is not None:
-        having.append(last < end)
+        where.append(h.last_at < end)
     if after is not None:
-        having.append(or_(last < after[0], and_(last == after[0], e.chain < after[1])))
-    if having:
-        stmt = stmt.having(and_(*having))
+        where.append(or_(h.last_at < after[0], and_(h.last_at == after[0], h.chain < after[1])))
     if status is not None:
-        stmt = stmt.where(e.chain.in_(select(f.key).where(f.tenant_id == tenant, f.status == status)))
-    stmt = stmt.order_by(last.desc(), e.chain.desc()).limit(limit)
+        where.append(h.chain.in_(select(f.key).where(f.tenant_id == tenant, f.status == status)))
+    stmt = select(heads).where(*where).order_by(h.last_at.desc(), h.chain.desc()).limit(limit)
     return [dict(r) for r in conn.execute(stmt).mappings()]
 
 
@@ -239,7 +293,9 @@ def _assemble(conn: Connection, tenant: uuid.UUID, heads: list[dict[str, Any]], 
     effects = {
         r["key"]: dict(r)
         for r in conn.execute(
-            select(f.key, f.status, f.sends, f.tool).where(f.tenant_id == tenant, f.key.in_(keys))
+            select(f.key, f.status, f.sends, f.tool, f.result, f.error).where(
+                f.tenant_id == tenant, f.key.in_(keys)
+            )
         ).mappings()
     }
     out = []
@@ -266,7 +322,7 @@ def _assemble(conn: Connection, tenant: uuid.UUID, heads: list[dict[str, Any]], 
 def _chain_page(
     conn: Connection,
     scope: str,
-    where: list[Any],
+    where: ChainScope,
     tenant: uuid.UUID,
     status: str | None,
     start: datetime | None,
@@ -422,7 +478,7 @@ def _export(
     return StreamingResponse(body(), media_type=NDJSON, headers={"X-Export-Id": str(export_id)})
 
 
-def _chain_pages(tenant: uuid.UUID, where: list[Any], status: str | None, start: datetime, end: datetime):
+def _chain_pages(tenant: uuid.UUID, where: ChainScope, status: str | None, start: datetime, end: datetime):
     def pages(conn: Connection) -> Iterator[list[dict[str, Any]]]:
         after = None
         while True:
@@ -531,9 +587,8 @@ def export_chains(
 def get_chain(request: Request, principal: CurrentPrincipal, project_id: uuid.UUID, chain: str) -> Chain:
     with tenant_session(principal.tenant_id) as conn:
         authorize(conn, principal, request, "audit.read", project_id)
-        e = evidence_records.c
-        where = [e.tenant_id == principal.tenant_id, e.project_id == project_id, e.chain == chain]
-        head = _chains(conn, principal.tenant_id, where, None, None, None, None, 1)
+        scope = ChainScope(principal.tenant_id, project_id, chain=chain)
+        head = _chains(conn, principal.tenant_id, scope, None, None, None, None, 1)
         if not head:
             raise ApiError(404, "EVIDENCE_NOT_FOUND", "Evidence not found", f"No evidence chain {chain} here")
         return Chain(**_assemble(conn, principal.tenant_id, head, records=True)[0])

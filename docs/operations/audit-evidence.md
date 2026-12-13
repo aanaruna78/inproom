@@ -28,7 +28,7 @@ flowchart LR
 ```
 
 - `proposal` and `approval` are written on the first send. Every send adds `sent`, and its outcome adds `result`.
-- A sender that stopped is recorded as a `result` with `unknown` and `SENDER_STOPPED` when the next call finds it.
+- A sender that stopped is recorded as a `result` with `unknown` and `SENDER_STOPPED` when the next call finds it. The effect ledger records the same error.
 - A reused result or an Idempotency-Key replay adds nothing.
 - Each step is committed in its own transaction, before the send for `sent` and after it for `result`. If the ledger cannot be written before sending, nothing is sent, and the answer is 503 `EVIDENCE_WRITE_FAILED` with `retryable: true`. If it cannot be written after sending, the answer is 503 with `retryable: false`. The write stays `started` and is then held for settling. It is never sent again on its own.
 
@@ -44,7 +44,7 @@ Scrubbing happens before anything is stored (`app/evidence/redact.py`). It appli
 
 - **Secret-like keys:** a value under a key such as token, secret, password, authorization, cookie, api key, private key, client secret, credentials, session id or signature is replaced whole.
 - **Secrets inside text:** bearer and basic credentials, JWTs, private keys, AWS key ids, GitHub, Slack, OpenAI and Anthropic style keys, Google and Atlassian keys, and passwords in URLs are replaced where they occur, so the rest of the text stays readable.
-- **The replacement:** `[redacted:<first 12 hex of the secret's SHA-256>]`. The same secret always gets the same marker, so two records can be matched without showing the secret.
+- **The replacement:** `[redacted:<first 12 hex of the secret's SHA-256>]`. The same secret always gets the same marker, so two records can be matched without showing the secret. Scrubbing is idempotent: a whole, well-formed marker is kept, so a value scrubbed by the broker and again by the ledger keeps its original secret's marker in the effect ledger, the evidence and the export (INPROOM-304).
 - **Storability:** NUL characters become U+FFFD, and non-finite numbers become strings.
 
 A secret that matches none of these rules is stored. To cover a new provider's token format, add a pattern to `_PATTERNS` with a unit case in `tests/test_evidence_unit.py`.
@@ -62,9 +62,16 @@ Every read and export recomputes the chain (`ledger.integrity`) and returns `int
 | `missing result: the last send has no result, and the write is S` | The sender stopped after sending, and the write is no longer in flight | Check the target system, and settle if the instance is held ([tool-broker.md](tool-broker.md#settling-an-unknown-write)) |
 | `mismatch: the last result is X, the effect ledger says Y` | Evidence and `process_effects` disagree | Check the target system. The effect ledger is what the broker acts on |
 | `mismatch: N sent rows, the effect ledger counts M sends` | A send was not recorded, or was recorded twice | As above |
-| `no write in the effect ledger matches this chain` / `the write has no evidence` | An orphan on either side | Usually an old write from before 0045 (which has no evidence). Otherwise, as for altered |
+| `mismatch: the last result's receipt differs from the effect ledger's result` / `…error differs from the effect ledger's error` | The provider's receipt or error recorded in the evidence is not the one the effect ledger holds (INPROOM-302) | As for altered: one of the two ledgers was changed |
+| `mismatch: settled as D, the effect ledger says S` / `…error is not SETTLED_AS_FAILED` | A settlement the effect ledger does not reflect: `send_again` leaves the write `settled`, `fail` leaves it `failed` with `SETTLED_AS_FAILED` | As for altered |
+| `no write in the effect ledger matches this chain` | Evidence without its write | As for altered |
+| `the write has no evidence` | A tool write in the effect ledger whose chain is wholly missing (INPROOM-303) | Usually a write from before 0045. Otherwise, as for altered |
 
 A chain whose last row is `sent` while its write is still `started` and within its timeout is in flight. That is not a problem.
+
+**Writes with no evidence are listed too.** Lists, details and exports start from both ledgers. A tool write with no evidence at all appears as a chain with no rows, its status, and `the write has no evidence`, dated by its last activity (finished, else sent, else created). A write older than the tenant's retention cutoff is left out: its chain was purged by retention, which keeps the effect ledger. A write is shown only in its instance's project.
+
+**Receipts are compared as stored.** Both ledgers are scrubbed with the same idempotent scrub, so a receipt holding a secret matches across them.
 
 ## Routes and exports (`app/modules/audit_evidence.py`)
 

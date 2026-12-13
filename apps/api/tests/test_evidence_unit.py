@@ -154,3 +154,84 @@ def test_a_chain_without_its_write_or_a_write_without_its_chain_is_reported():
     rows, _ = chain_of("proposal", "approval")
     assert problems(rows, None) == ["no write in the effect ledger matches this chain"]
     assert problems([], {"status": "succeeded", "sends": 1}) == ["the write has no evidence"]
+
+
+# ---------------------------------------------------------------- QA fixes (INPROOM-302, 304)
+
+
+def with_last(rows, payload):
+    """`rows` with the last row's payload replaced, and the chain rehashed."""
+    rows, prev = [dict(r) for r in rows], ledger.GENESIS
+    rows[-1]["payload"] = payload
+    for r in rows:
+        r["prev_sha256"] = prev
+        r["sha256"] = prev = ledger.row_hash(r)
+    return rows
+
+
+def test_the_receipt_and_error_must_match_the_effect_ledger():
+    rows, effect = chain_of("proposal", "approval", "sent", "result")
+    rows = with_last(rows, {"outcome": "succeeded", "after": {"id": "W-1", "version": 1}})
+    same = effect | {"result": {"id": "W-1", "version": 1}, "error": None}
+    assert problems(rows, same) == []
+    assert problems(rows, same | {"result": {"id": "OTHER", "version": 999}}) == [
+        "mismatch: the last result's receipt differs from the effect ledger's result"
+    ]
+    assert problems(rows, same | {"error": {"code": "X"}}) == [
+        "mismatch: the last result's error differs from the effect ledger's error"
+    ]
+    refused, effect = chain_of("proposal", "approval", "sent", "result", effect_status="failed")
+    refused = with_last(
+        refused, {"outcome": "failed", "error": {"code": "PROVIDER_REFUSED", "message": "no"}}
+    )
+    recorded = effect | {"result": None, "error": {"code": "PROVIDER_REFUSED", "message": "no"}}
+    assert problems(refused, recorded) == []
+    assert problems(refused, recorded | {"error": {"code": "DIFFERENT", "message": "no"}}) == [
+        "mismatch: the last result's error differs from the effect ledger's error"
+    ]
+    assert problems(rows, effect | {"status": "succeeded"}) == []  # receipts not loaded: not compared
+
+
+def test_a_settlement_must_match_the_effect_ledger():
+    rows, effect = chain_of("proposal", "approval", "sent", "result", "settled", effect_status="unknown")
+    again = with_last(rows, {"decision": "send_again", "reason": "checked"})
+    assert problems(again, effect | {"status": "settled"}) == []
+    assert problems(again, effect | {"status": "failed"}) == [
+        "mismatch: settled as send_again, the effect ledger says failed"
+    ]
+    failed = with_last(rows, {"decision": "fail", "reason": "checked"})
+    settled = {"status": "failed", "error": {"code": "SETTLED_AS_FAILED", "message": "checked"}}
+    assert problems(failed, effect | settled) == []
+    assert problems(failed, effect | settled | {"error": {"code": "PROVIDER_REFUSED"}}) == [
+        "mismatch: settled as fail, but the effect ledger's error is not SETTLED_AS_FAILED"
+    ]
+
+
+SECRET = "synthetic-only-secret"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"token": SECRET},
+        {"credentials": {"user": "u", "pass": SECRET}},
+        {"nested": [{"api_key": SECRET}, "Bearer abcdefghijklmnop.qrstuv"]},
+        "clone https://deploy:hunter2secret@git.example.com/repo.git failed",
+        "ghp_" + "q" * 36 + " and eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N",
+        {"message": "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBg\n-----END PRIVATE KEY-----"},
+        {"bad\x00key": float("inf")},
+    ],
+)
+def test_scrubbing_twice_changes_nothing(value):
+    once = redact.scrub(value)
+    assert redact.scrub(once) == once
+
+
+def test_a_secret_keeps_its_own_marker_through_every_scrub():
+    expected = redact.marker(SECRET)
+    assert redact.scrub(redact.scrub({"token": SECRET})) == {"token": expected}
+    url = redact.scrub(redact.scrub("https://u:" + SECRET + "@host/x"))
+    assert url == f"https://u:{expected}@host/x"
+    assert redact.scrub({"token": "[redacted:0123456789ab] and more"})["token"] != (
+        "[redacted:0123456789ab] and more"
+    )  # only a whole, well-formed marker is kept as it is

@@ -8,8 +8,10 @@ effect ledger or the audit log:
   passwords in URLs) is replaced where it occurs, so the rest of the text stays readable.
 
 Each replacement is `[redacted:<first 12 hex of the secret's SHA-256>]`: equal secrets can be correlated, but
-none is stored. The result is also storable in PostgreSQL: NUL characters become U+FFFD and non-finite numbers
-become strings. Approved proposal bodies are never passed through here: they are stored as approved.
+none is stored. Scrubbing is idempotent: an existing marker is kept, so a value scrubbed by the broker and
+again by the ledger keeps its original secret's marker (INPROOM-304). The result is also storable in
+PostgreSQL: NUL characters become U+FFFD and non-finite numbers become strings. Approved proposal bodies are
+never passed through here: they are stored as approved.
 """
 
 import hashlib
@@ -37,6 +39,14 @@ _PATTERNS = [
 _URL_PASSWORD = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://[^\s/:@]+:)([^\s/@]+)(@)")
 
 
+MARKER = re.compile(r"\[redacted:[0-9a-f]{12}\]")
+
+
+def is_marker(value: Any) -> bool:
+    """An existing marker is kept as it is, so scrubbing twice changes nothing (INPROOM-304)."""
+    return isinstance(value, str) and MARKER.fullmatch(value) is not None
+
+
 def marker(secret: str) -> str:
     return f"[redacted:{hashlib.sha256(secret.encode('utf-8', 'surrogatepass')).hexdigest()[:12]}]"
 
@@ -47,7 +57,9 @@ def secret_key(key: str) -> bool:
 
 def scrub_text(text: str) -> str:
     text = text.replace("\x00", "�")
-    text = _URL_PASSWORD.sub(lambda m: m.group(1) + marker(m.group(2)) + m.group(3), text)
+    text = _URL_PASSWORD.sub(
+        lambda m: m.group(0) if is_marker(m.group(2)) else m.group(1) + marker(m.group(2)) + m.group(3), text
+    )
     for p in _PATTERNS:
         text = p.sub(lambda m: marker(m.group(0)), text)
     return text
@@ -72,7 +84,8 @@ def scrub(value: Any) -> Any:
         out: dict[str, Any] = {}
         for k, v in value.items():
             key = scrub_text(str(k))
-            out[key] = _whole(v) if secret_key(str(k)) and v not in (None, "", [], {}) else scrub(v)
+            hide = secret_key(str(k)) and v not in (None, "", [], {}) and not is_marker(v)
+            out[key] = _whole(v) if hide else scrub(v)
         return out
     if isinstance(value, list | tuple):
         return [scrub(v) for v in value]

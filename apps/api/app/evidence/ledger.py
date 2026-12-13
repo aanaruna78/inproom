@@ -116,6 +116,32 @@ _NEXT: dict[str | None, tuple[str, ...]] = {
 }
 
 
+def _receipts(payload: dict[str, Any], effect: dict[str, Any]) -> list[str]:
+    """The last result's receipt and error against the effect ledger's (INPROOM-302). Both were scrubbed with
+    the same idempotent scrub, so equal values compare equal. Skipped when the caller did not load them."""
+    out = []
+    if "result" in effect and (payload.get("after") or None) != (effect["result"] or None):
+        out.append("mismatch: the last result's receipt differs from the effect ledger's result")
+    if "error" in effect and (payload.get("error") or None) != (effect["error"] or None):
+        out.append("mismatch: the last result's error differs from the effect ledger's error")
+    return out
+
+
+def _settlement(payload: dict[str, Any], effect: dict[str, Any]) -> list[str]:
+    """A settlement leaves the write `settled` (to send again) or `failed` with SETTLED_AS_FAILED."""
+    decision = payload.get("decision")
+    expected = {"send_again": "settled", "fail": "failed"}.get(decision)
+    if effect["status"] != expected:
+        return [f"mismatch: settled as {decision}, the effect ledger says {effect['status']}"]
+    if (
+        decision == "fail"
+        and "error" in effect
+        and (effect["error"] or {}).get("code") != "SETTLED_AS_FAILED"
+    ):
+        return ["mismatch: settled as fail, but the effect ledger's error is not SETTLED_AS_FAILED"]
+    return []
+
+
 def integrity(rows: list[dict[str, Any]], effect: dict[str, Any] | None) -> dict[str, Any]:
     """Recompute every hash and check the steps against the effect ledger. Problems are listed, not hidden."""
     problems: list[str] = []
@@ -146,6 +172,9 @@ def integrity(rows: list[dict[str, Any]], effect: dict[str, Any] | None) -> dict
                 problems.append(
                     f"mismatch: the last result is {last}, the effect ledger says {effect['status']}"
                 )
+            problems += _receipts(results[-1]["payload"], effect)
+        elif prev_kind == "settled":
+            problems += _settlement(rows[-1]["payload"], effect)
         sends = sum(1 for r in rows if r["kind"] == "sent")
         if rows and sends != effect["sends"]:
             problems.append(f"mismatch: {sends} sent rows, the effect ledger counts {effect['sends']} sends")
