@@ -11,7 +11,7 @@ class FakeModelServer:
 
     KEY = "sk-canary-" + "k" * 30
 
-    def __init__(self):
+    def __init__(self, port: int = 0):
         self.script, self.requests, fake = [{}], [], self
         self.models, self.accepts = None, None  # reply to GET /models; None: the server has no such list
 
@@ -31,6 +31,9 @@ class FakeModelServer:
                     pass  # the client gave up
 
             def do_GET(self):  # noqa: N802 - the model list (INPROOM-240), or a followed redirect
+                if self.path == "/_fake/health":  # INPROOM-307: the E2E server's readiness probe
+                    fake.reply(self, {"raw": b'{"ok": true}'}, {})
+                    return
                 fake.requests.append((self.path, dict(self.headers), None))
                 if fake.models is None or not self.path.endswith("/models"):
                     self.send_error(404)
@@ -43,7 +46,7 @@ class FakeModelServer:
                 except OSError:
                     pass
 
-        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
         self._server.daemon_threads = True
         self.origin = f"http://127.0.0.1:{self._server.server_port}"
         threading.Thread(target=self._server.serve_forever, args=(0.02,), daemon=True).start()
@@ -193,3 +196,40 @@ class FakeEmbeddings(FakeModelServer):
             for path, headers, body in self.requests
             if path.endswith("/embeddings")
         ]
+
+
+def requirements_responder(body) -> str:
+    """INPROOM-307: answers requirements.analyze@1 like a careful model: one requirement per evidence item
+    (the first 12), citing it, and an open question when there is only one. Anything else gets an empty
+    answer of the task's shape."""
+    user = [m for m in body.get("messages", []) if m.get("role") == "user"]
+    try:
+        items = json.loads(user[-1]["content"])["evidence"] if user else []
+    except (ValueError, KeyError, TypeError):
+        items = []
+    reqs = [
+        {
+            "text": " ".join(i["text"].split())[:300],
+            "kind": "functional",
+            "confidence": "high" if len(i["text"]) > 40 else "medium",
+            "cites": [i["id"]],
+        }
+        for i in items[:12]
+    ]
+    question = {"kind": "open_question", "detail": "Who uses it, and what must it show?"}
+    findings = [question | {"cites": [items[0]["id"]]}] if len(items) == 1 else []
+    return json.dumps({"requirements": reqs, "findings": findings})
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Fake OpenAI-compatible model for local E2E tests")
+    parser.add_argument("--port", type=int, default=18093)
+    parser.add_argument("--requirements", action="store_true", help="answer requirements.analyze@1")
+    args = parser.parse_args()
+    server = FakeOpenAI(args.port)
+    if args.requirements:
+        server.script = [{"text": requirements_responder}]
+    print(f"fake model on {server.origin}", flush=True)
+    threading.Event().wait()

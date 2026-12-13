@@ -43,6 +43,13 @@ export default defineConfig({
       timeout: 30_000,
     },
     {
+      // Test-only fake model (apps/api/tests/fakes/models.py) answering requirements.analyze@1 (INPROOM-307).
+      command: "cd ../api && uv run python -m tests.fakes.models --port 18093 --requirements",
+      url: "http://localhost:18093/_fake/health",
+      reuseExistingServer: true,
+      timeout: 30_000,
+    },
+    {
       command: "cd ../api && uv run uvicorn app.main:app --port 8000",
       url: "http://localhost:8000/healthz",
       reuseExistingServer: true,

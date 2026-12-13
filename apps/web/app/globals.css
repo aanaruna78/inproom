@@ -208,3 +208,19 @@ main.explorer.compact { --x-pad: 10px; --x-gap: 10px; font-size: 13px; }
   .explorer figure.graph svg { width: 600px; }
 }
 main.explorer .alert a { color: inherit; text-decoration: underline; }
+
+/* Requirements Gathering (INPROOM-307) */
+.requirements { --muted: #4a5568; } /* muted text meets 4.5:1 on the page background */
+.requirements .stack-col { display: flex; flex-direction: column; gap: 20px; }
+.requirements textarea { width: 100%; font: inherit; }
+.requirements .draft-text { white-space: pre-wrap; font: inherit; }
+.dropzone { border: 2px dashed var(--border); border-radius: var(--radius); padding: 12px; }
+.dropzone.over { border-color: var(--blue); background: #eef4fc; }
+.dropzone:focus-within { outline: 3px solid var(--blue); outline-offset: 2px; }
+ul.docs, ol.items, ul.items { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+li.doc { border: 1px solid var(--border); border-radius: 8px; padding: 10px; }
+.doc-actions, .review { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; margin-top: 8px; }
+form.inline { display: inline-flex; gap: 8px; align-items: center; }
+form.inline button, .review button { background: #fff; border: 1px solid #c8d3e1; border-radius: 8px; padding: 6px 10px; cursor: pointer; font: inherit; color: inherit; }
+ul.cites { padding-left: 18px; font-size: 13px; }
+ul.results { padding-left: 18px; }
