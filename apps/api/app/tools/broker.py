@@ -30,6 +30,7 @@ from app.api_errors import ApiError, conflict
 from app.auth import Principal
 from app.authz import policy
 from app.db_schema import (
+    confluence_pages,
     knowledge_chunks,
     project_confluence_sources,
     project_jira_sources,
@@ -52,7 +53,7 @@ _PROVIDER = {
 }
 
 
-def _deny(actor: runtime.Actor, row: dict[str, Any], tool: str, status: int, code: str, why: str) -> ApiError:
+def _audit_denied(actor: runtime.Actor, row: dict[str, Any], tool: str, why: str) -> None:
     audit.record_denied(
         actor.principal,
         ACTION,
@@ -62,7 +63,15 @@ def _deny(actor: runtime.Actor, row: dict[str, Any], tool: str, status: int, cod
         reason=f"{tool}: {why}"[:500],
         project_id=row["project_id"],
     )
-    return ApiError(status, code, "The tool cannot run", why, tool=tool)
+
+
+class Denied(ApiError):
+    """A refusal already audited as `tool.call` (DENIED)."""
+
+
+def _deny(actor: runtime.Actor, row: dict[str, Any], tool: str, status: int, code: str, why: str) -> ApiError:
+    _audit_denied(actor, row, tool, why)
+    return Denied(status, code, "The tool cannot run", why, tool=tool)
 
 
 def _in_scope(conn: Connection, row: dict[str, Any], t: registry.Tool, data: Any) -> str | None:
@@ -70,13 +79,29 @@ def _in_scope(conn: Connection, row: dict[str, Any], t: registry.Tool, data: Any
     pid = row["project_id"]
     if t.scope in ("jira", "confluence"):
         table = project_jira_sources if t.scope == "jira" else project_confluence_sources
-        status = conn.execute(
-            select(table.c.status).where(table.c.id == data.source_id, table.c.project_id == pid)
-        ).scalar()
-        if status is None:
+        found = (
+            conn.execute(select(table).where(table.c.id == data.source_id, table.c.project_id == pid))
+            .mappings()
+            .first()
+        )
+        if found is None:
             return f"source {data.source_id} is not one of this project's {t.scope} sources"
-        if status != "ACTIVE":
-            return f"source {data.source_id} is {status.lower()}"
+        if found["status"] != "ACTIVE":
+            return f"source {data.source_id} is {found['status'].lower()}"
+        # A write target names a page or an issue: it must belong to that source (INPROOM-295).
+        page = getattr(data, "page_id", None) if t.kind == "write" else None
+        if page is not None:
+            c = confluence_pages.c
+            status = conn.execute(
+                select(c.status).where(c.source_id == data.source_id, c.page_id == page)
+            ).scalar()
+            if status is None:
+                return f"page {page} is not in source {data.source_id}'s space"
+            if status != "CURRENT":
+                return f"page {page} is {status.lower()} in source {data.source_id}'s space"
+        issue = getattr(data, "issue_key", None) if t.kind == "write" else None
+        if issue is not None and issue.split("-", 1)[0] != found["jira_key"]:
+            return f"issue {issue} is not in Jira project {found['jira_key']}"
     elif t.scope == "git" and getattr(data, "repository", None):
         r = project_repositories.c
         status = conn.execute(
@@ -107,7 +132,26 @@ def check(
     *,
     agent: bool = False,
 ) -> tuple[registry.Tool, Any]:
-    """Every check before a call (steps 2 to 6 above). Returns the tool and its parsed input."""
+    """Every check before a call (steps 2 to 6 above). Returns the tool and its parsed input. Every refusal
+    is audited as `tool.call` (DENIED), with its code (INPROOM-298)."""
+    try:
+        return _check(conn, actor, row, name, raw_input, expected_entry, agent=agent)
+    except ApiError as err:
+        if not isinstance(err, Denied):
+            _audit_denied(actor, row, name, f"{err.code}: {err.detail}")
+        raise
+
+
+def _check(
+    conn: Connection,
+    actor: runtime.Actor,
+    row: dict[str, Any],
+    name: str,
+    raw_input: dict[str, Any],
+    expected_entry: int,
+    *,
+    agent: bool = False,
+) -> tuple[registry.Tool, Any]:
     runtime._expect(row, expected_entry)
     if row["status"] != "active":
         raise conflict("PROCESS_NOT_ACTIVE", f"The instance is {row['status']}")
@@ -197,6 +241,15 @@ def run(
     """Check, then run a read tool; its outcome is audited. `conn` is the caller's transaction: the reader
     runs in its own, so nothing here holds the instance while a provider answers."""
     t, data = check(conn, actor, row, name, raw_input, expected_entry, agent=agent)
+    if t.kind == "write":  # callers send writes to write(): it applies an approved proposal (INPROOM-296)
+        raise _deny(
+            actor,
+            row,
+            name,
+            409,
+            "PROPOSAL_REQUIRED",
+            f"{name} applies an approved proposal: name it (entry, version, sha256)",
+        )
     meta = {"tool": name, "kind": t.kind, "scope": t.scope, "stage": row["stage"], "entry": row["entry"]}
     call = Call(request, actor.principal, row["project_id"], transports)
     try:
@@ -248,12 +301,28 @@ def for_agent(
     expected_entry: int,
     transports: dict[str, Any],
     trace_id: str | None = None,
+    proposal: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """An agent step's tool call, as the person who started the instance (their memberships re-read now)."""
+    """An agent step's tool call, as the person who started the instance (their memberships re-read now). A
+    write names its approved proposal and goes through the same gates and ledger as a person's."""
     from app.authz.guard import authorize
     from app.db import tenant_session
 
     request = internal_request(trace_id)
+    t = registry.get(name)
+    if t is not None and t.kind == "write":
+        return write(
+            request,
+            principal,
+            project_id,
+            instance_id,
+            name,
+            proposal,
+            raw_input,
+            expected_entry,
+            transports,
+            agent=True,
+        )
     with tenant_session(principal.tenant_id) as conn:
         access = authorize(conn, principal, request, "project.read", project_id)
         row = runtime.load(conn, project_id, instance_id)
@@ -416,6 +485,8 @@ def write(
     raw_input: dict[str, Any],
     expected_entry: int,
     transports: dict[str, Any],
+    *,
+    agent: bool = False,
 ) -> dict[str, Any]:
     """Apply an approved proposal with a write tool, at most once on its own:
     1. under the instance lock: every check and gate, then the write recorded as `started`; committed;
@@ -438,11 +509,11 @@ def write(
         access = authorize(conn, principal, request, "project.read", project_id)
         row = runtime.load(conn, project_id, instance_id, lock=True)
         actor = runtime.Actor(principal, access.member_roles, trace)
-        t, _ = check(conn, actor, row, name, raw_input, expected_entry)
+        t, _ = check(conn, actor, row, name, raw_input, expected_entry, agent=agent)
         meta = {"tool": name, "kind": t.kind, "scope": t.scope, "stage": row["stage"], "entry": row["entry"]}
         if t.kind != "write":
-            raise ApiError(
-                422, "TOOL_INPUT_INVALID", "Invalid tool call", f"{name} is not a write: send no proposal"
+            raise _deny(
+                actor, row, name, 422, "TOOL_INPUT_INVALID", f"{name} is not a write: send no proposal"
             )
         if ref is None:
             raise _refuse_write(
@@ -464,6 +535,16 @@ def write(
                 "PROPOSAL_REQUIRED",
                 f"no proposal version {ref['version']} at entry {ref['entry']}",
             ) from None
+        if found["sha256"] != ref["sha256"]:  # before any reuse: a receipt needs the exact proposal too
+            raise _refuse_write(
+                actor,
+                row,
+                name,
+                409,
+                "PROPOSAL_CHANGED",
+                "the proposal's hash is not the one named",
+                current_sha256=found["sha256"],
+            )
         key = effect_key(found["id"], name)
         e = _effect(conn, key, lock=True)
         if e is not None and e["status"] in ("succeeded", "failed"):
