@@ -802,6 +802,10 @@ def test_route_x_role(db_client, tokens, world, owner_engine, method, path, acto
         # Exactly one DENIED audit in the caller's own tenant, naming the permission that was checked.
         assert [a for a, _ in denials] == [AUDIT_ACTION.get((method, path), permission)], denials
         assert "Secret project" not in r.text and "SECRET" not in r.text
+    elif business and method == "POST" and "/tools/" in path:
+        # INPROOM-298 audits stale-entry business refusals even after project access succeeds.
+        assert r.json()["code"] == "PROCESS_STATE_CHANGED"
+        assert denials == [("tool.call", uuid.UUID(world.project["id"]))]
     else:
         assert denials == []
 
