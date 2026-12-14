@@ -24,11 +24,14 @@ from app.auth import CurrentPrincipal, Principal
 from app.authz import authorize
 from app.breakdown import plan as write_plan
 from app.breakdown.contract import CHILD_OF, NodeFields
+from app.breakdown.seen import Seen
 from app.breakdown.validate import validate
 from app.db import tenant_session
 from app.db_schema import (
     breakdown_node_revisions,
     breakdown_nodes,
+    breakdown_runs,
+    breakdown_suggestions,
     breakdown_trees,
     jira_schema_snapshots,
     migration_plans,
@@ -96,6 +99,48 @@ class Node(BaseModel):
     created_at: datetime
     updated_by: str
     updated_at: datetime
+    withheld: bool = False  # INPROOM-314: written from a source the reader may no longer see
+    withheld_reason: str | None = None
+
+
+class Suggestion(BaseModel):
+    """A proposed child node or a field patch from a generation run (INPROOM-314)."""
+
+    id: uuid.UUID
+    run_id: uuid.UUID
+    kind: Literal["child", "patch"]
+    node_id: uuid.UUID | None  # patch: the node; child: its parent node (None under a suggested parent)
+    parent_suggestion_id: uuid.UUID | None
+    position: int
+    payload: dict[str, Any]
+    match: dict[str, Any] | None
+    state: str
+    stale: bool  # a patch made against an older version of its node
+    version: int
+    withheld: bool = False
+    withheld_reason: str | None = None
+
+
+class Run(BaseModel):
+    id: uuid.UUID
+    action: str
+    node_id: uuid.UUID | None
+    baseline_id: uuid.UUID | None
+    options: dict[str, Any]
+    status: Literal["queued", "running", "succeeded", "failed"]
+    progress: dict[str, Any]
+    error: dict[str, Any] | None
+    calls: list[dict[str, Any]]
+    requested_by: str
+    created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+
+
+class Coverage(BaseModel):
+    baseline_id: uuid.UUID
+    requirements: list[dict[str, Any]]  # {n, kind, text, covered, node_ids}
+    excluded: list[dict[str, Any]]  # {n, reason}: left out, their sources are hidden
 
 
 class Target(BaseModel):
@@ -114,6 +159,9 @@ class Tree(BaseModel):
     version: int  # If-Match for PUT target; 0 before the tree exists
     target: Target | None
     nodes: list[Node]  # in tree order: each Epic, then its Stories, each followed by its Subtasks
+    suggestions: list[Suggestion] = []  # pending, in run order (INPROOM-314)
+    latest_run: Run | None = None
+    coverage: Coverage | None = None  # of the latest run's baseline
 
 
 class NodeRevision(BaseModel):
@@ -236,16 +284,92 @@ def load_nodes(conn: Connection, tree_id: uuid.UUID | None) -> list[dict[str, An
     return ordered([dict(r) for r in rows])
 
 
-def node_body(row: dict[str, Any], target: dict[str, Any] | None) -> dict[str, Any]:
+def node_body(row: dict[str, Any], target: dict[str, Any] | None, seen: Seen | None = None) -> dict[str, Any]:
     body = {k: row[k] for k in Node.model_fields if k in row}
     body["validation"] = validate(row["kind"], row["fields"] or {}, target)
+    if seen is not None:
+        body = seen.node(body, row["field_origins"] or {})
     return Node(**body).model_dump(mode="json")
+
+
+def suggestion_body(row: dict[str, Any], nodes: dict[Any, dict[str, Any]], seen: Seen) -> dict[str, Any]:
+    payload, reason = seen.payload(row["payload"])
+    node = nodes.get(row["node_id"])
+    stale = row["kind"] == "patch" and node is not None and node["version"] != row["based_on_version"]
+    body = {k: row[k] for k in Suggestion.model_fields if k in row}
+    body |= {"payload": payload, "stale": stale, "withheld": reason is not None, "withheld_reason": reason}
+    return Suggestion(**body).model_dump(mode="json")
+
+
+def parent_first(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Suggestions in reading order: each proposed parent before its proposed children."""
+    ids = {r["id"] for r in rows}
+    children: dict[Any, list[dict[str, Any]]] = {}
+    for r in rows:
+        parent = r["parent_suggestion_id"] if r["parent_suggestion_id"] in ids else None
+        children.setdefault(parent, []).append(r)
+    out: list[dict[str, Any]] = []
+
+    def walk(parent: Any) -> None:
+        for r in sorted(
+            children.get(parent, []),
+            key=lambda r: (r["created_at"], r["kind"] != "patch", r["position"], str(r["id"])),
+        ):
+            out.append(r)
+            walk(r["id"])
+
+    walk(None)
+    return out
+
+
+def latest_run(conn: Connection, tree_id: uuid.UUID | None) -> dict[str, Any] | None:
+    if tree_id is None:
+        return None
+    r = breakdown_runs.c
+    row = (
+        conn.execute(
+            select(breakdown_runs).where(r.tree_id == tree_id).order_by(r.created_at.desc()).limit(1)
+        )
+        .mappings()
+        .first()
+    )
+    return dict(row) if row else None
+
+
+def coverage(seen: Seen, baseline_id: Any, nodes: list[dict[str, Any]]) -> dict[str, Any]:
+    visible, hidden = seen.baseline(baseline_id)
+    by_n: dict[int, list[str]] = {}
+    for n in nodes:
+        if n["kind"] == "epic":  # an Epic groups; its Stories and Subtasks deliver
+            continue
+        for ref in n["source_refs"] or []:
+            if str(ref["baseline_id"]) == str(baseline_id):
+                by_n.setdefault(ref["requirement_n"], []).append(str(n["id"]))
+    return {
+        "baseline_id": baseline_id,
+        "requirements": [r | {"covered": r["n"] in by_n, "node_ids": by_n.get(r["n"], [])} for r in visible],
+        "excluded": [{"n": n, "reason": why} for n, why in sorted(hidden.items())],
+    }
 
 
 def tree_body(conn: Connection, project: dict[str, Any]) -> dict[str, Any]:
     tree = load_tree(conn, project["id"])
     source_id = tree["jira_source_id"] if tree else default_source(conn, project)
     target = target_of(conn, project, source_id)
+    seen = Seen(conn, project)
+    nodes = load_nodes(conn, tree["id"] if tree else None)
+    s = breakdown_suggestions.c
+    pending = (
+        conn.execute(
+            select(breakdown_suggestions)
+            .where(s.tree_id == tree["id"], s.state == "pending")
+            .order_by(s.created_at, s.position, s.id)
+        ).mappings()
+        if tree
+        else []
+    )
+    run = latest_run(conn, tree["id"] if tree else None)
+    by_id = {n["id"]: n for n in nodes}
     return {
         "id": tree["id"] if tree else None,
         "project_id": project["id"],
@@ -261,7 +385,10 @@ def tree_body(conn: Connection, project: dict[str, Any]) -> dict[str, Any]:
             "schema_version": target["schema_version"],
             "pinned_schema_version": tree["schema_version"] if tree else None,
         },
-        "nodes": [node_body(n, target) for n in load_nodes(conn, tree["id"] if tree else None)],
+        "nodes": [node_body(n, target, seen) for n in nodes],
+        "suggestions": [suggestion_body(r, by_id, seen) for r in parent_first([dict(r) for r in pending])],
+        "latest_run": {k: run[k] for k in Run.model_fields} if run else None,
+        "coverage": coverage(seen, run["baseline_id"], nodes) if run and run["baseline_id"] else None,
     }
 
 
@@ -354,14 +481,14 @@ def check_parent(
     return parent
 
 
-def _stale(row: dict[str, Any], expected: int, target: dict[str, Any] | None) -> None:
+def _stale(row: dict[str, Any], expected: int, target: dict[str, Any] | None, seen: Seen) -> None:
     if row["version"] != expected:
         raise ApiError(
             412,
             "PRECONDITION_FAILED",
             "Precondition failed",
             f"The node was changed meanwhile; it is at version {row['version']}. Compare and retry",
-            current=node_body(row, target),
+            current=node_body(row, target, seen),
         )
 
 
@@ -501,7 +628,7 @@ def create_node(
             node_id,
             {"kind": payload.kind, "parent_id": str(payload.parent_id) if payload.parent_id else None},
         )
-        return 201, node_body(row, target)
+        return 201, node_body(row, target, Seen(conn, access.project))
 
     fingerprint = request_fingerprint(
         "POST", (BASE + "/nodes").format(project_id=project_id), payload.model_dump(mode="json")
@@ -531,8 +658,16 @@ def update_node(
         row = load_node(conn, project_id, node_id, lock=True)
         tree = load_tree(conn, project_id)
         target = target_of(conn, access.project, tree["jira_source_id"] if tree else None)
-        _stale(row, expected, target)
-        sent = payload.fields.model_dump(mode="json", exclude_unset=True) if payload.fields else {}
+        _stale(row, expected, target, Seen(conn, access.project))
+        sent = (
+            {
+                k: v
+                for k, v in payload.fields.model_dump(mode="json").items()
+                if k in payload.fields.model_fields_set
+            }
+            if payload.fields
+            else {}
+        )
         fields = {**(row["fields"] or {}), **sent}
         fields = {k: v for k, v in fields.items() if v is not None}
         origins = {**(row["field_origins"] or {}), **dict.fromkeys(sent, "user")}
@@ -566,7 +701,7 @@ def update_node(
             node_id,
             {"changed": changed, "revision": row["revision"]},
         )
-        body = node_body(row, target)
+        body = node_body(row, target, Seen(conn, access.project))
     response.headers["ETag"] = f'"{body["version"]}"'
     return body
 

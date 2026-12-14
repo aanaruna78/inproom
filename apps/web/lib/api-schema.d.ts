@@ -689,6 +689,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{project_id}/breakdown/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Queue a generation run: generate, expand, regenerate or suggest_missing. It only suggests. Contributors */
+        post: operations["create_run_v1_projects__project_id__breakdown_runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/breakdown/runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A generation run: status, progress, error and model calls */
+        get: operations["get_run_v1_projects__project_id__breakdown_runs__run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/breakdown/suggestions/{suggestion_id}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Accept or reject a suggestion: a proposed child (with its descendants) or chosen fields of a patch (If-Match: the suggestion version). Contributors */
+        post: operations["decide_v1_projects__project_id__breakdown_suggestions__suggestion_id__decision_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects/{project_id}/breakdown/target": {
         parameters: {
             query?: never;
@@ -3475,6 +3526,22 @@ export interface components {
             /** Used */
             used: number;
         };
+        /** Coverage */
+        Coverage: {
+            /**
+             * Baseline Id
+             * Format: uuid
+             */
+            baseline_id: string;
+            /** Excluded */
+            excluded: {
+                [key: string]: unknown;
+            }[];
+            /** Requirements */
+            requirements: {
+                [key: string]: unknown;
+            }[];
+        };
         /** CreateRequest */
         CreateRequest: {
             /** Reason */
@@ -3521,6 +3588,21 @@ export interface components {
              * Format: password
              */
             token: string;
+        };
+        /** Decision */
+        Decision: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "accept" | "reject";
+            /** Fields */
+            fields?: string[] | null;
+            /**
+             * Include Children
+             * @default true
+             */
+            include_children: boolean;
         };
         /** Derivative */
         Derivative: {
@@ -6367,6 +6449,74 @@ export interface components {
             /** Stored */
             stored: boolean;
         };
+        /** Run */
+        Run: {
+            /** Action */
+            action: string;
+            /** Baseline Id */
+            baseline_id: string | null;
+            /** Calls */
+            calls: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Error */
+            error: {
+                [key: string]: unknown;
+            } | null;
+            /** Finished At */
+            finished_at: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Node Id */
+            node_id: string | null;
+            /** Options */
+            options: {
+                [key: string]: unknown;
+            };
+            /** Progress */
+            progress: {
+                [key: string]: unknown;
+            };
+            /** Requested By */
+            requested_by: string;
+            /** Started At */
+            started_at: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "succeeded" | "failed";
+        };
+        /** RunCreate */
+        RunCreate: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "generate" | "expand" | "regenerate" | "suggest_missing";
+            /** Baseline Id */
+            baseline_id?: string | null;
+            /**
+             * Include Children
+             * @default false
+             */
+            include_children: boolean;
+            /**
+             * Include Subtasks
+             * @default false
+             */
+            include_subtasks: boolean;
+            /** Node Id */
+            node_id?: string | null;
+        };
         /** SchemaSnapshot */
         SchemaSnapshot: {
             /** Diff */
@@ -7089,6 +7239,54 @@ export interface components {
             /** To Stage */
             to_stage: string;
         };
+        /**
+         * Suggestion
+         * @description A proposed child node or a field patch from a generation run (INPROOM-314).
+         */
+        Suggestion: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "child" | "patch";
+            /** Match */
+            match: {
+                [key: string]: unknown;
+            } | null;
+            /** Node Id */
+            node_id: string | null;
+            /** Parent Suggestion Id */
+            parent_suggestion_id: string | null;
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /** Position */
+            position: number;
+            /**
+             * Run Id
+             * Format: uuid
+             */
+            run_id: string;
+            /** Stale */
+            stale: boolean;
+            /** State */
+            state: string;
+            /** Version */
+            version: number;
+            /**
+             * Withheld
+             * @default false
+             */
+            withheld: boolean;
+            /** Withheld Reason */
+            withheld_reason?: string | null;
+        };
         /** Symbol */
         Symbol: {
             /** Container */
@@ -7407,8 +7605,10 @@ export interface components {
         };
         /** Tree */
         Tree: {
+            coverage?: components["schemas"]["Coverage"] | null;
             /** Id */
             id: string | null;
+            latest_run?: components["schemas"]["Run"] | null;
             /**
              * Mode
              * @enum {string}
@@ -7421,6 +7621,11 @@ export interface components {
              * Format: uuid
              */
             project_id: string;
+            /**
+             * Suggestions
+             * @default []
+             */
+            suggestions: components["schemas"]["Suggestion"][];
             target: components["schemas"]["Target"] | null;
             /** Version */
             version: number;
@@ -7793,6 +7998,13 @@ export interface components {
             validation: components["schemas"]["Finding"][];
             /** Version */
             version: number;
+            /**
+             * Withheld
+             * @default false
+             */
+            withheld: boolean;
+            /** Withheld Reason */
+            withheld_reason?: string | null;
         };
         /** Citation */
         app__modules__code__Citation: {
@@ -9994,6 +10206,179 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    create_run_v1_projects__project_id__breakdown_runs_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_run_v1_projects__project_id__breakdown_runs__run_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decide_v1_projects__project_id__breakdown_suggestions__suggestion_id__decision_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: string | null;
+            };
+            path: {
+                project_id: string;
+                suggestion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Decision"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Suggestion"];
+                };
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

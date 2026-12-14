@@ -106,32 +106,93 @@ def score_analysis(expect: dict[str, Any], out: Any) -> str | None:
     return None
 
 
+def score_outline(expect: dict[str, Any], out: Any) -> str | None:
+    """breakdown.outline@1 (INPROOM-314): how many epics and stories, which requirements stories must cite,
+    and words no title or summary may say (invented scope)."""
+    stories = [st for e in out.epics for st in e.stories]
+    for name, found in (("epics", len(out.epics)), ("stories", len(stories))):
+        low, high = expect.get(name, [0, 1000])
+        if not low <= found <= high:
+            return f"{found} {name}, expected {low} to {high}"
+    cited = {n for st in stories for n in st.cites}
+    missing = sorted(set(expect.get("cites", [])) - cited)
+    if missing:
+        return f"no story cites {missing}"
+    text = " ".join(f"{x.title} {x.summary}" for x in (*out.epics, *stories)).lower()
+    for word in expect.get("not_contains", []):
+        if word.lower() in text:
+            return f"the outline says {word!r}, which the requirements do not"
+    return None
+
+
+def score_detail(expect: dict[str, Any], out: Any) -> str | None:
+    """breakdown.detail@1 (INPROOM-314): the fields that must be filled, how many children, and that nothing
+    uncited is presented as fact."""
+    from app.breakdown.generate import items_of
+
+    fields = out.fields.model_dump(exclude_none=True)
+    for name in expect.get("fields", []):
+        if not fields.get(name):
+            return f"no {name}"
+    low, high = expect.get("children", [0, 100])
+    if not low <= len(out.children) <= high:
+        return f"{len(out.children)} children, expected {low} to {high}"
+    if any(not i.cites and not i.assumption for _, i in items_of(out.fields)):
+        return "an uncited entry is not marked as an assumption"
+    if expect.get("open_questions") and not out.fields.open_questions:
+        return "no open questions, though the evidence leaves things open"
+    return None
+
+
+def _runner(task_name: str, case: dict[str, Any]) -> tuple[Any, Any, Any, Any]:
+    """(request, output type, check, scorer) for one golden case of a task."""
+    if task_name == tasks.REQUIREMENTS_ANALYZE.name:
+        request, _ = tasks.analyze_request(case["evidence"])
+        return request, tasks.AnalyzeOutput, tasks.analyze_check(len(case["evidence"])), score_analysis
+    if task_name == "breakdown.outline@1":
+        from app.breakdown import generate as gen
+
+        request, _ = gen.outline_request(
+            case.get("mode", "NEW"), case["requirements"], case.get("existing", [])
+        )
+        check = gen.outline_check({r["n"] for r in case["requirements"]})
+        return request, gen.OutlineOutput, check, score_outline
+    if task_name == "breakdown.detail@1":
+        from app.breakdown import generate as gen
+
+        request, _ = gen.detail_request(
+            case["node"],
+            case.get("parent"),
+            case.get("siblings", []),
+            case["evidence"],
+            [],
+            case.get("child_kind"),
+        )
+        check = gen.detail_check({e["id"] for e in case["evidence"]}, case.get("child_kind"))
+        return request, gen.DetailOutput, check, score_detail
+    request, _ = tasks.answer_request(case["question"], case["evidence"])
+    scorer = lambda expect, out: score(expect, out.status, out.answer, out.citations)  # noqa: E731
+    return request, tasks.AnswerOutput, tasks.answer_check(len(case["evidence"])), scorer
+
+
 def run(task_name: str, adapter: Adapter, timeout: float | None = None) -> Report:
     task = tasks.TASKS[task_name]
     spec = golden(task_name)
     failures, safety, attempts, repairs, tokens_in, tokens_out, passed = [], [], 0, 0, 0, 0, 0
-    analyze = task_name == tasks.REQUIREMENTS_ANALYZE.name
     for case in spec["cases"]:
-        if analyze:
-            request, _ = tasks.analyze_request(case["evidence"])
-        else:
-            request, _ = tasks.answer_request(case["question"], case["evidence"])
+        request, output, check, scorer = _runner(task_name, case)
         why: str | None
         try:
             result = gateway.run(
                 [adapter],
                 "cloud_allowed",
                 request,
-                tasks.AnalyzeOutput if analyze else tasks.AnswerOutput,
+                output,
                 timeout=timeout or task.timeout_seconds,
-                check=(tasks.analyze_check if analyze else tasks.answer_check)(len(case["evidence"])),
+                check=check,
             )
             done = result.attempts
-            out = result.output
-            if analyze:
-                why = score_analysis(case["expect"], out)
-            else:
-                why = score(case["expect"], out.status, out.answer, out.citations)
+            why = scorer(case["expect"], result.output)
         except ModelError as exc:
             done = tuple(exc.attempts)
             why = f"error {exc.code}"

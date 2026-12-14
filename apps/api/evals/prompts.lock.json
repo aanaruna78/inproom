@@ -6,5 +6,13 @@
   "requirements.analyze@1": {
     "prompt_sha256": "f2cda56783743a5a8f166be202e99aab951c4e14aeabe24b3056bad62fd788d9",
     "note": "Baseline recorded when the task was introduced (INPROOM-306, 2026-12-13). Not evaluated on a real model. A route to it, or a prompt change, needs a passing report from make eval-models."
+  },
+  "breakdown.outline@1": {
+    "prompt_sha256": "399d4945c3dd9e8be25f1d44416791f1e969a43f485f7aa4478eab86caf7f239",
+    "note": "Baseline recorded when the task was introduced (INPROOM-314, 2026-12-14). Not evaluated on a real model. A route to it, or a prompt change, needs a passing report from make eval-models."
+  },
+  "breakdown.detail@1": {
+    "prompt_sha256": "bac95fc889360efde05618d39afe7bfdd272ecf4cda2b055b7c1cec0335bc940",
+    "note": "Baseline recorded when the task was introduced (INPROOM-314, 2026-12-14). Not evaluated on a real model. A route to it, or a prompt change, needs a passing report from make eval-models."
   }
 }

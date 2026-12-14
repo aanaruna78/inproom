@@ -216,6 +216,7 @@ def run_once(
 
 
 # Register the per-kind handlers.
+from app.breakdown import job as _breakdown  # noqa: E402, F401  (INPROOM-314: registers "breakdown")
 from app.content import derivatives as _derivatives  # noqa: E402, F401
 from app.content import embed as _embed  # noqa: E402, F401  (INPROOM-204: registers "embed")
 from app.content import graph as _graph  # noqa: E402, F401  (INPROOM-215: registers "graph")

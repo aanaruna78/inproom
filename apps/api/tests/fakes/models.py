@@ -221,6 +221,90 @@ def requirements_responder(body) -> str:
     return json.dumps({"requirements": reqs, "findings": findings})
 
 
+def _user_json(body) -> dict:
+    user = [m for m in body.get("messages", []) if m.get("role") == "user"]
+    try:
+        return json.loads(user[-1]["content"]) if user else {}
+    except (ValueError, KeyError, TypeError):
+        return {}
+
+
+def _system(body) -> str:
+    return next((m["content"] for m in body.get("messages", []) if m.get("role") == "system"), "")
+
+
+def _item(text: str, cites: list[int]) -> dict:
+    return {"text": text[:2000], "cites": cites, "assumption": not cites}
+
+
+def breakdown_responder(body) -> str:
+    """INPROOM-314: answers breakdown.outline@1 (one Epic; one Story per requirement, citing it) and
+    breakdown.detail@1 (a complete specification citing every evidence item, an open question when the only
+    evidence is the author's own line, and three children when asked for). Deterministic."""
+    data = _user_json(body)
+    if _system(body).startswith("You break approved"):
+        reqs = data.get("requirements", [])[:12]
+        stories = [
+            {"title": f"Deliver: {' '.join(r['text'].split()[:8])}", "summary": r["text"], "cites": [r["id"]]}
+            for r in reqs
+        ]
+        epic = {
+            "title": "Core capability",
+            "summary": "Everything the approved requirements ask for",
+            "cites": [r["id"] for r in reqs],
+            "stories": stories,
+        }
+        return json.dumps({"epics": [epic] if stories else [], "uncovered": []})
+    node, ev = data.get("node", {}), data.get("evidence", [])
+    ids = [e["id"] for e in ev]
+    first = ev[0]["text"] if ev else node.get("title", "")
+    fields = {
+        "description": f"{node.get('title', '')}: {first}"[:2000],
+        "user_problem": f"Users need: {first}"[:2000],
+        "implementation_plan": [_item(f"Implement: {e['text']}", [e["id"]]) for e in ev],
+        "expected_results": [_item(f"Done when: {e['text']}", [e["id"]]) for e in ev],
+        "acceptance_criteria": [
+            _item(f"Given a user, when they use it, then {e['text']}", [e["id"]]) for e in ev
+        ],
+        "tests": {
+            "positive": [_item(f"Works: {e['text']}", [e["id"]]) for e in ev],
+            "negative": [_item("Refuses a request without permission", [])],
+        },
+        "confidence": "medium",
+    }
+    if node.get("kind") == "subtask":
+        fields["done_criteria"] = [_item(f"Done: {first}", ids[:1])]
+    if ids == [0]:
+        fields["open_questions"] = [_item("Who uses it, and what exactly must it do?", [])]
+    if node.get("kind") == "epic":
+        fields["goal"] = f"Deliver {node.get('title', '')}"[:4000]
+    jira = {f["id"]: "Default" for f in data.get("required_jira_fields", [])}
+    if jira:
+        fields["jira_fields"] = jira
+    kind = data.get("child_kind")
+    children = (
+        [
+            {
+                "title": f"{node.get('title', '')} part {k}"[:300],
+                "summary": f"Part {k} of {first}"[:2000],
+                "cites": ids[:1],
+                **({"done_criteria": [_item(f"Part {k} works", ids[:1])]} if kind == "subtask" else {}),
+            }
+            for k in (1, 2, 3)
+        ]
+        if kind
+        else []
+    )
+    return json.dumps({"fields": fields, "children": children})
+
+
+def responder(body) -> str:
+    """Every task the E2E stack uses: requirements.analyze@1 and the breakdown tasks."""
+    if _system(body).startswith(("You break approved", "You turn one Jira work item")):
+        return breakdown_responder(body)
+    return requirements_responder(body)
+
+
 if __name__ == "__main__":
     import argparse
 
@@ -230,6 +314,6 @@ if __name__ == "__main__":
     args = parser.parse_args()
     server = FakeOpenAI(args.port)
     if args.requirements:
-        server.script = [{"text": requirements_responder}]
+        server.script = [{"text": responder}]
     print(f"fake model on {server.origin}", flush=True)
     threading.Event().wait()

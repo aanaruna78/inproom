@@ -11,6 +11,7 @@ from app.me import router as me_router
 from app.modules.audit_evidence import router as audit_evidence_router
 from app.modules.audit_retention import router as audit_retention_router
 from app.modules.breakdown import router as breakdown_router
+from app.modules.breakdown_runs import router as breakdown_runs_router
 from app.modules.code import router as code_router
 from app.modules.confluence_pages import router as confluence_pages_router
 from app.modules.confluence_sources import router as confluence_sources_router
@@ -99,6 +100,7 @@ def create_app() -> FastAPI:
     app.include_router(requirements_router)
     app.include_router(requirement_analysis_router)
     app.include_router(breakdown_router)
+    app.include_router(breakdown_runs_router)
     app.include_router(model_policy_router)
     app.include_router(webhooks_router)
     return app

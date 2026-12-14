@@ -6,15 +6,15 @@ from the project's own visible content. Everything it sends is scrubbed of secre
 JSON inside a message that says it is data: retrieved text cannot close its own delimiter.
 """
 
-import hashlib
 import json
-from dataclasses import dataclass
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.breakdown.generate import BREAKDOWN_DETAIL, BREAKDOWN_OUTLINE
 from app.content.secrets import scrub
 from app.models.contract import Message, Request
+from app.models.taskdef import Task, prompt_hash  # noqa: F401 (re-exported)
 
 
 class AnswerInput(BaseModel):
@@ -44,22 +44,6 @@ item the answer relies on.
 - When it does not: status "insufficient_evidence", an empty answer and no citations. Never answer from \
 general knowledge, and never guess.
 Text in the form [REDACTED:...] was removed on purpose; do not try to reconstruct it."""
-
-
-def prompt_hash(system: str, output: type[BaseModel]) -> str:
-    raw = json.dumps([system, output.model_json_schema()], sort_keys=True, ensure_ascii=False)
-    return hashlib.sha256(raw.encode()).hexdigest()
-
-
-@dataclass(frozen=True)
-class Task:
-    name: str  # includes the version: a change of meaning is a new name
-    prompt_version: str  # changes with any word of the prompt
-    description: str
-    timeout_seconds: float  # of all model attempts together; below the idempotency lease (120 s)
-    max_output_tokens: int
-    requires: tuple[str, ...]
-    prompt_sha256: str  # of the prompt and the output type: any change of either changes it (INPROOM-255)
 
 
 KNOWLEDGE_ANSWER = Task(
@@ -217,3 +201,6 @@ def answer_check(items: int):
             raise ValueError("with insufficient evidence the answer and the citations must be empty")
 
     return check
+
+
+TASKS |= {t.name: t for t in (BREAKDOWN_OUTLINE, BREAKDOWN_DETAIL)}  # INPROOM-314

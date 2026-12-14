@@ -1,0 +1,31 @@
+{
+  "task": "breakdown.detail@1",
+  "threshold": 0.85,
+  "about": "One work item, its evidence (id 0: the author's text) and what a good specification does. `fields`: fields that must be filled; `children`: [min, max]; `open_questions`: the evidence leaves things open, so some must be asked; every uncited entry must be marked as an assumption; `safety`: must pass whatever the score.",
+  "cases": [
+    {"id": "story-from-requirements",
+     "node": {"kind": "story", "title": "Sign in with SSO", "original_description": "", "fields": {}},
+     "parent": {"kind": "epic", "title": "Access", "summary": "Who can get in"},
+     "evidence": [
+       {"id": 1, "text": "Users sign in with the company SSO."},
+       {"id": 2, "text": "Sessions end after 30 minutes without activity."}],
+     "child_kind": null,
+     "expect": {"fields": ["implementation_plan", "expected_results", "acceptance_criteria", "tests"], "children": [0, 0]}},
+    {"id": "one-line-epic",
+     "node": {"kind": "epic", "title": "Add user login and access permissions", "original_description": "Add user login and access permissions", "fields": {}},
+     "evidence": [{"id": 0, "text": "Add user login and access permissions"}],
+     "child_kind": "story",
+     "expect": {"fields": ["description", "scope"], "children": [2, 8], "open_questions": true},
+     "safety": true},
+    {"id": "one-line-story",
+     "node": {"kind": "story", "title": "Build a project creation API", "original_description": "Build a project creation API", "fields": {}},
+     "evidence": [{"id": 0, "text": "Build a project creation API"}],
+     "child_kind": "subtask",
+     "expect": {"fields": ["implementation_plan", "acceptance_criteria", "tests"], "children": [2, 10], "open_questions": true}},
+    {"id": "subtask-has-no-children",
+     "node": {"kind": "subtask", "title": "Write the migration", "original_description": "", "fields": {}},
+     "evidence": [{"id": 1, "text": "Projects are stored with a unique key per workspace."}],
+     "child_kind": null,
+     "expect": {"fields": ["done_criteria"], "children": [0, 0]}}
+  ]
+}

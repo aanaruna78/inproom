@@ -8,8 +8,15 @@ ROUTES = {
     ("PATCH", "/v1/projects/{project_id}/breakdown/nodes/{node_id}"): "project.requirements.edit",
     ("GET", "/v1/projects/{project_id}/breakdown/nodes/{node_id}/revisions"): "project.read",
     ("GET", "/v1/projects/{project_id}/breakdown/plan"): "project.read",
+    # INPROOM-314: generation runs and decisions
+    ("POST", "/v1/projects/{project_id}/breakdown/runs"): "project.requirements.edit",
+    ("GET", "/v1/projects/{project_id}/breakdown/runs/{run_id}"): "project.read",
+    ("POST", "/v1/projects/{project_id}/breakdown/suggestions/{suggestion_id}/decision"): (
+        "project.requirements.edit"
+    ),
 }
 CREATED = {("POST", "/v1/projects/{project_id}/breakdown/nodes")}
+ACCEPTED = {("POST", "/v1/projects/{project_id}/breakdown/runs")}
 
 
 def breakdown_body(method: str, path: str, jira_source_id: str) -> dict | None:
@@ -19,6 +26,10 @@ def breakdown_body(method: str, path: str, jira_source_id: str) -> dict | None:
         return {"json": {"kind": "epic", "title": "Matrix epic"}}
     if method == "PATCH":
         return {"json": {"title": "World epic"}}
+    if method == "POST" and path.endswith("/runs"):
+        return {"json": {"action": "regenerate", "node_id": None}}  # the caller fills the node
+    if method == "POST" and path.endswith("/decision"):
+        return {"json": {"action": "reject"}}
     if method == "PUT":
         return {"json": {"jira_source_id": jira_source_id}}
     return {}
@@ -46,3 +57,44 @@ def current_versions(client, project_id: str, owner: dict) -> tuple[int, dict[st
     """The tree's version and each node's, as they are now (a shared world moves on)."""
     tree = client.get(f"/v1/projects/{project_id}/breakdown", headers=owner).json()
     return tree["version"], {n["id"]: n["version"] for n in tree["nodes"]}
+
+
+def seed_run(tenant, project_id: str) -> tuple[str, str]:
+    """A finished regenerate run of the tree with one pending proposed Epic. Returns (run, suggestion)."""
+    import uuid
+
+    from sqlalchemy import insert, select
+
+    from app.db import tenant_session
+    from app.db_schema import breakdown_runs, breakdown_suggestions, breakdown_trees
+
+    with tenant_session(tenant) as conn:
+        tree = conn.execute(
+            select(breakdown_trees.c.id).where(breakdown_trees.c.project_id == uuid.UUID(project_id))
+        ).scalar_one()
+        run = conn.execute(
+            insert(breakdown_runs)
+            .values(
+                tenant_id=tenant,
+                project_id=project_id,
+                tree_id=tree,
+                action="generate",
+                status="succeeded",
+                requested_by="owner",
+            )
+            .returning(breakdown_runs.c.id)
+        ).scalar_one()
+        payload = {
+            "kind": "epic",
+            "title": "Seeded",
+            "fields": {},
+            "source_refs": [],
+            "model": None,
+            "basis": "x",
+        }
+        suggestion = conn.execute(
+            insert(breakdown_suggestions)
+            .values(tenant_id=tenant, run_id=run, tree_id=tree, step="outline", kind="child", payload=payload)
+            .returning(breakdown_suggestions.c.id)
+        ).scalar_one()
+    return str(run), str(suggestion)

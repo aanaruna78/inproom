@@ -396,6 +396,7 @@ CREATED = {
     ("POST", "/v1/projects/{project_id}/requirements/{draft_id}/approve"),
     *breakdown_routes.CREATED,  # INPROOM-313
 }
+ACCEPTED |= breakdown_routes.ACCEPTED  # INPROOM-314: a generation run queued
 # Tenant POSTs that create nothing: success is 200 (INPROOM-274 validation).
 CHECKS = {("POST", "/v1/process-definitions/validate")}
 # Idempotent creates (INPROOM-225): once created, an identical repeat returns 200 with the existing resource.
@@ -502,6 +503,7 @@ class World:
     draft_document: str = ""  # ...and a document uploaded into it
     analysis: tuple[str, str, str] = ("", "", "")  # INPROOM-306: a succeeded analysis, its item and finding
     node: str = ""  # INPROOM-313: a breakdown Epic (with a Story and a Subtask)
+    run: tuple[str, str] = ("", "")  # INPROOM-314: a finished run and its pending suggestion
 
 
 WORLD_DOCUMENT = ("world.md", b"# World document")  # PUT re-sends these bytes: same seq, repeatable
@@ -640,7 +642,8 @@ def _build_world(db_client, tokens) -> World:
         process_routes.start(db_client, project["id"], owner),
         *(drafted := _draft(db_client, project["id"], owner)),
         seed_analysis(tenant, project["id"], drafted[0]),
-        breakdown_routes.seed_tree(db_client, project["id"], owner),
+        (node := breakdown_routes.seed_tree(db_client, project["id"], owner)),
+        breakdown_routes.seed_run(tenant, project["id"]) if node else ("", ""),
     )
 
 
@@ -745,6 +748,8 @@ def _call(client, method, path, world: World, headers):
         item_id=world.analysis[1],
         finding_id=world.analysis[2],
         node_id=world.node,
+        run_id=world.run[0],
+        suggestion_id=world.run[1],
     )
     if path.endswith("/export"):  # INPROOM-300: an export needs a bounded range
         url += "?from=2026-01-01T00:00:00Z&to=2026-02-01T00:00:00Z"
@@ -778,6 +783,10 @@ def _call(client, method, path, world: World, headers):
             kwargs["headers"]["If-Match"] = '"1"'
     elif (body := breakdown_routes.breakdown_body(method, path, world.jira_source["id"])) is not None:
         kwargs.update(body)
+        if path.endswith("/runs"):
+            kwargs["json"]["node_id"] = world.node
+        if path.endswith("/decision"):
+            kwargs["headers"]["If-Match"] = '"1"'  # a fresh world for every decision expected to succeed
         if method in ("PUT", "PATCH"):
             tree, nodes = breakdown_routes.current_versions(client, world.project["id"], world.owner)
             kwargs["headers"]["If-Match"] = f'"{nodes[world.node] if method == "PATCH" else tree}"'

@@ -464,6 +464,8 @@ def _request(client, method, path_template, tenant_ids: Tenant, headers):
         item_id=tenant_ids.project["id"],
         finding_id=tenant_ids.project["id"],
         node_id=tenant_ids.project["id"],  # any id: the project check comes first
+        run_id=tenant_ids.project["id"],
+        suggestion_id=tenant_ids.project["id"],
     )
     if path_template.endswith("/export"):  # INPROOM-300: an export needs a bounded range
         path += "?from=2026-01-01T00:00:00Z&to=2026-02-01T00:00:00Z"
@@ -492,7 +494,7 @@ def _request(client, method, path_template, tenant_ids: Tenant, headers):
         body := breakdown_routes.breakdown_body(method, path_template, tenant_ids.jira_source["id"])
     ) is not None:
         kwargs.update(body)
-        if method in ("PUT", "PATCH"):
+        if method in ("PUT", "PATCH") or path_template.endswith("/decision"):
             kwargs["headers"]["If-Match"] = '"1"'
     elif path_template == "/v1/connections" and method == "POST":
         kwargs["json"] = {"display_name": f"x-{uuid.uuid4().hex[:6]}", "token": VALID_TOKEN}
