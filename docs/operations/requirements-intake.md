@@ -1,6 +1,6 @@
 # Requirement intake (INPROOM-46)
 
-People in a project turn typed text and documents into a cited, reviewed and approved requirements baseline. A model proposes requirements and findings, and every one of them cites a typed paragraph or a parsed document section. Deterministic rule checks add what a reviewer must look at. Contributors review the result, and an owner approves it. Nothing here writes to Jira: the baseline feeds the work-item tree (INPROOM-47).
+People in a project turn typed text and documents into a cited, reviewed and approved requirements baseline. A model proposes requirements and findings, and every one of them cites a typed paragraph or a parsed document section. Deterministic rule checks add what a reviewer must look at. Contributors review the result, and an owner approves it. Nothing here writes to Jira: the baseline feeds the [work-item breakdown](breakdown.md) (INPROOM-47).
 
 - Routes: `/v1/projects/{project}/requirements…` ([requirements.py](../../apps/api/app/modules/requirements.py), [requirement_analysis.py](../../apps/api/app/modules/requirement_analysis.py)).
 - Analysis: the `requirements` job ([job.py](../../apps/api/app/requirements/job.py)), the evidence and staleness ([analysis.py](../../apps/api/app/requirements/analysis.py)), and the rule checks ([rules.py](../../apps/api/app/requirements/rules.py)).

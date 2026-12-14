@@ -1,0 +1,141 @@
+import type { components } from "./api-schema";
+
+/** The Breakdown page (UX for INPROOM-47 / INPROOM-316): types and plain-language labels. */
+export type Tree = components["schemas"]["Tree"];
+export type BreakdownNode = components["schemas"]["app__modules__breakdown__Node"];
+export type Suggestion = components["schemas"]["Suggestion"];
+export type BreakdownRun = components["schemas"]["Run"];
+export type WritePlan = components["schemas"]["WritePlan"];
+export type PlanItem = components["schemas"]["PlanItem"];
+
+export const ACTIVE_RUN = ["queued", "running"];
+
+export const KIND_LABEL: Record<string, string> = { epic: "Epic", story: "Story", subtask: "Subtask" };
+export const CHILD_OF: Record<string, string | null> = { epic: "story", story: "subtask", subtask: null };
+export const ORIGIN_LABEL: Record<string, string> = { ai: "AI", user: "You wrote", imported: "From Jira" };
+
+/** Contract fields in reading order; list fields hold {text, cites, assumption} items. */
+export const TEXT_FIELDS: [string, string][] = [
+  ["description", "Description"],
+  ["user_problem", "User problem"],
+  ["goal", "Goal"],
+];
+export const LIST_FIELDS: [string, string][] = [
+  ["scope", "Scope"],
+  ["non_goals", "Non-goals"],
+  ["dependencies", "Dependencies"],
+  ["risks", "Risks"],
+  ["implementation_plan", "Implementation plan"],
+  ["interfaces", "Interfaces"],
+  ["expected_results", "Expected results"],
+  ["acceptance_criteria", "Acceptance criteria"],
+  ["done_criteria", "Done criteria"],
+  ["evidence_needed", "Evidence needed"],
+  ["open_questions", "Open questions"],
+  ["assumptions", "Assumptions"],
+];
+export const TEST_KINDS: [string, string][] = [
+  ["positive", "Positive"],
+  ["negative", "Negative"],
+  ["boundary", "Boundary"],
+  ["security", "Security"],
+  ["integration", "Integration"],
+  ["regression", "Regression"],
+];
+
+export const RUN_LABEL: Record<string, string> = {
+  queued: "Queued: the run starts shortly.",
+  running: "Working on suggestions…",
+  succeeded: "Done: review the suggestions below.",
+  failed: "The run failed.",
+};
+
+export const ACTION_LABEL: Record<string, string> = {
+  generate: "Generate from the baseline",
+  expand: "Expand",
+  regenerate: "Regenerate",
+  suggest_missing: "Suggest what is missing",
+  match: "Match with Jira",
+};
+
+export const MATCH_LABEL: Record<string, string> = {
+  reuse: "Already in Jira",
+  update: "In Jira, scope differs",
+  conflict: "Resembles Jira issues: decide",
+  create: "New in Jira",
+  unverified: "Not verified against Jira",
+  unmatched: "Not matched",
+};
+
+export const DECISION_LABEL: Record<string, string> = {
+  reuse: "Reuse the Jira issue",
+  update: "Update the Jira issue",
+  create_anyway: "Create a new issue anyway",
+};
+
+/** What to do about an error code, in plain words. */
+export const NEXT_STEP: Record<string, string> = {
+  BASELINE_NOT_FOUND: "Approve a requirements baseline first, then generate from it.",
+  NOTHING_TO_BREAK_DOWN: "No requirement of the baseline is left to break down, or its sources are hidden from you.",
+  NODE_REQUIRED: "Choose the Epic or Story to work on.",
+  CANNOT_EXPAND: "A Subtask has no children: regenerate it instead.",
+  RUN_IN_PROGRESS: "Wait for the current run to finish, then try again.",
+  PARENT_NOT_ACCEPTED: "Accept the proposed parent first.",
+  SUGGESTION_SETTLED: "Someone already decided on this suggestion: reload the page.",
+  SUGGESTION_STALE: "The item changed after this was suggested: regenerate it to compare with the current version.",
+  SOURCE_HIDDEN: "It was written from a source you can no longer see: generate again.",
+  NOTHING_TO_CHANGE: "Choose at least one field.",
+  NOT_A_MIGRATION_PROJECT: "Matching with Jira is for migration projects only.",
+  NOTHING_TO_MATCH: "Everything is matched. Match a single item again from its panel.",
+  CANNOT_MATCH: "Subtasks follow their Story: decide on the Story.",
+  JIRA_KEY_REQUIRED: "Choose the Jira issue.",
+  UNKNOWN_JIRA_ISSUE: "That issue is not in the scanned Jira project, has another type, or is not visible to you.",
+  REASON_REQUIRED: "Say why a new issue is needed.",
+  INVALID_PARENT: "Epics hold Stories, and Stories hold Subtasks.",
+  MODEL_REFUSED: "The model declined. Rephrase the item, then try again.",
+  MODEL_OUTPUT_INVALID: "The model's answer was unusable. Try again.",
+  MODEL_OVERLOADED: "The model is busy. Try again in a few minutes.",
+  MODEL_NOT_CONFIGURED: "No model is configured for this deployment: ask an administrator.",
+  MODEL_BUDGET_EXCEEDED: "The model budget is used up: ask an administrator.",
+  ACCESS_REVOKED: "You can no longer edit requirements in this project: ask a project admin.",
+  PROJECT_ARCHIVED: "The project is archived: restore it to make changes.",
+  FORBIDDEN: "You don't have permission to do this.",
+};
+
+export const nextStep = (code?: string | null) =>
+  (code && NEXT_STEP[code]) ?? (code?.startsWith("MODEL_") ? "Try again in a few minutes." : "Try again, or ask a project admin.");
+
+/** Plan and validation codes, in plain words (the API's detail says the specifics). */
+export const BLOCKER_LABEL: Record<string, string> = {
+  NO_TARGET: "No Jira project is chosen",
+  SCHEMA_UNAVAILABLE: "The Jira project's fields are not known yet",
+  SOURCE_PAUSED: "The Jira source is paused or disconnected",
+  PROJECT_READ_ONLY: "Jira is read-only for this project",
+  NO_WRITE_PERMISSION: "The Jira credential cannot create issues",
+  SCHEMA_CHANGED: "The Jira fields changed: review and confirm the target",
+  EMPTY_TREE: "Nothing to publish yet",
+  INVENTORY_STALE: "The Jira inventory is out of date: scan again",
+  MATCH_REQUIRED: "Not matched with Jira yet",
+  MATCH_DECISION_REQUIRED: "Decide: reuse, update or create",
+  REMOTE_CHANGED: "Changed in Jira since it was matched",
+  REQUIRED_FIELD_UNFILLED: "A field Jira requires is empty",
+  REQUIRED_FIELDS_UNKNOWN: "Jira's required fields are unknown",
+  ISSUE_TYPE_MISSING: "Jira has no issue type for it",
+  NO_JIRA_SCHEMA: "No Jira fields to check against",
+};
+
+export type Item = { text: string; cites?: number[]; assumption?: boolean };
+
+export function items(value: unknown): Item[] {
+  return Array.isArray(value) ? (value as Item[]).filter((i) => i && typeof i.text === "string") : [];
+}
+
+/** Children of each parent (null: the roots), in the API's tree order. */
+export function childrenOf<T extends { parent_id?: string | null }>(rows: T[]): Map<string | null, T[]> {
+  const out = new Map<string | null, T[]>();
+  for (const r of rows) {
+    const key = r.parent_id ?? null;
+    out.set(key, [...(out.get(key) ?? []), r]);
+  }
+  return out;
+}

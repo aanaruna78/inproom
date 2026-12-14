@@ -228,3 +228,20 @@ ul.results { padding-left: 18px; }
 .requirements ol.source > li { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; background: var(--surface); scroll-margin-top: 16px; }
 .requirements ol.source > li h2 { font-size: 15px; margin: 0 0 6px; }
 .requirements ol.source > li.cited { border: 2px solid var(--blue); background: #eef4fc; }
+
+/* The Breakdown page (INPROOM-316): the same contrast-safe muted text as Requirements. */
+.breakdown { --muted: #4a5568; }
+.breakdown .stack-col { display: flex; flex-direction: column; gap: 20px; }
+.breakdown textarea, .breakdown input:not([type="checkbox"]), .breakdown select { width: 100%; font: inherit; }
+.breakdown ul.tree { list-style: none; padding-left: 16px; margin: 6px 0; }
+.breakdown ul.tree > li { margin: 6px 0; }
+.breakdown ul.tree.proposed > li { border-left: 3px dashed var(--blue); padding-left: 8px; }
+.breakdown a[aria-current="true"] { font-weight: 700; text-decoration: underline; }
+.breakdown .row { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
+.breakdown .chip.info { background: #eef4fc; color: #1d4f91; }
+.breakdown .chip.warning { background: #fdf3e3; color: #7a4f0c; }
+.breakdown table { width: 100%; border-collapse: collapse; }
+.breakdown th, .breakdown td { text-align: left; vertical-align: top; padding: 4px 6px; border-bottom: 1px solid var(--border); }
+.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.breakdown button.danger { border: 0; border-radius: 8px; padding: 10px 14px; font-weight: 600; cursor: pointer; min-height: 24px; }
+.breakdown form.inline button.danger { background: #fff; border: 1px solid var(--red); color: #9b1c1c; padding: 6px 10px; font-weight: 400; }

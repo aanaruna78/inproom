@@ -261,6 +261,18 @@ def prepare(
         baseline = run["baseline_id"]
         child_kind = "subtask" if run["options"].get("include_subtasks") else None
     visible, excluded = baseline_requirements(conn, project, baseline)
+    if {e["n"] for e in excluded} & set(refs):
+        # written from a source the requester may no longer see: its title and fields are withheld from
+        # readers (seen.py), so they are not sent to the model either; the step adds nothing
+        return {
+            "task": gen.BREAKDOWN_DETAIL,
+            "no_call": True,
+            "withheld": True,
+            "excluded": excluded,
+            "empty": False,
+            "baseline": baseline,
+            "child_kind": child_kind,
+        }
     chosen = [r for r in visible if r["n"] in refs] if refs else visible[:MAX_EVIDENCE]
     evidence = [{"id": r["n"], "text": r["text"]} for r in chosen]
     author = " ".join(x for x in (node["title"], node.get("original_description") or "") if x).strip()
@@ -372,6 +384,8 @@ def store(
                 added.append({"key": f"detail:s:{sid}", "state": "todo"})
         uncovered = [u.model_dump() for u in out.uncovered]
         _set(conn, run, progress=run["progress"] | {"uncovered": uncovered})
+        return added
+    if prepared.get("withheld"):
         return added
     _, kind_of, ident = key.split(":")
     fields = gen.grounded(out.fields)

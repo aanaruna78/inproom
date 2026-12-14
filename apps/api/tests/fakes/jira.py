@@ -501,7 +501,7 @@ def serve(port: int) -> None:
     """Run the standard fake as a local HTTP server for browser E2E. NEVER expose it: test-only.
 
     Control endpoints (test-only): POST /_fake/reset, POST /_fake/access {"token","project","grant"},
-    GET /_fake/health.
+    GET /_fake/health, GET /_fake/calls (every request so far: [{method, path}], INPROOM-316).
     """
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -539,6 +539,9 @@ def serve(port: int) -> None:
         def _control(self, body: bytes) -> None:
             if self.path == "/_fake/health":
                 return self._send(200, b"ok", {})
+            if self.path == "/_fake/calls":
+                calls = [{"method": m, "path": p} for m, p in state["fake"].calls]
+                return self._send(200, json.dumps(calls).encode(), {"content-type": "application/json"})
             if self.path == "/_fake/reset":
                 state["fake"] = seeded()
                 return self._send(204, b"", {})

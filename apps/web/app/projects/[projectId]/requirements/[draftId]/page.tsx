@@ -302,7 +302,13 @@ export default async function DraftWorkspace({
                   </p>
                 )}
                 <p className="hint">Baseline SHA-256 <code>{baseline.data.sha256.slice(0, 16)}…</code> (revision {baseline.data.revision})</p>
-                <p className="hint">Next: the work-item tree (coming next, INPROOM-47).</p>
+                <p>
+                  Next:{" "}
+                  <Link href={`/projects/${p.id}/breakdown?baseline=${baseline.data.id}`} data-testid="breakdown-link">
+                    break it down into Epics and Stories
+                  </Link>
+                  .
+                </p>
               </div>
             ) : can("project.requirements.approve") ? (
               <>
