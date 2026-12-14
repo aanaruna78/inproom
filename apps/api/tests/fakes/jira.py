@@ -59,6 +59,8 @@ class FakeProject:
     statuses: dict[str, list[dict[str, Any]]]  # issue type id -> statuses
     boards: list[dict[str, Any]] = field(default_factory=list)
     issues: list[dict[str, Any]] = field(default_factory=list)
+    # INPROOM-313: extra fields Jira requires on create, per issue type id (beyond the standard ones)
+    required_fields: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
 
 
 @dataclass
@@ -80,6 +82,7 @@ class FakeJira:
         self.search_calls = 0
         self.fail_searches_from: int | None = None  # search call number from which searches answer 503
         self.calls: list[tuple[str, str]] = []
+        self.createmeta_down = False  # INPROOM-313: create metadata answers 503 while set
 
     # ---- setup helpers
     def add_user(self, token: str, email: str, access: dict[str, set[str]]) -> FakeUser:
@@ -211,6 +214,9 @@ class FakeJira:
                     "issueTypes": project.issue_types,
                 },
             )
+        m = re.fullmatch(r"/issue/createmeta/([^/]+)/issuetypes/([^/]+)", rest)
+        if m:
+            return self._createmeta(m.group(1), m.group(2), browsable, params, request.url.path)
         if rest == "/field":
             return self._json(200, self.fields)
         if rest == "/issueLinkType":
@@ -232,6 +238,42 @@ class FakeJira:
         if rest in ("/search/jql", "/search") and request.method == "POST":
             return self._search(rest, json.loads(request.content or b"{}"), browsable)
         return self._json(404, {"errorMessages": ["not found"]})
+
+    def _createmeta(
+        self, key: str, type_id: str, browsable: dict[str, FakeProject], params: httpx.QueryParams, path: str
+    ) -> httpx.Response:
+        """Create-screen fields of one issue type: the standard ones plus the project's `required_fields`.
+        Cloud (v3) pages them under "fields", Data Center (v2) under "values"."""
+        if self.createmeta_down:
+            return self._json(503, {"errorMessages": ["unavailable"]})
+        project = browsable.get(key) or next((p for p in browsable.values() if p.id == key), None)
+        itype = next((t for t in project.issue_types if t["id"] == type_id), None) if project else None
+        if project is None or itype is None:
+            return self._json(404, {"errorMessages": ["Issue type not found"]})
+
+        def f(fid: str, name: str, required: bool, kind: str, default: bool = False) -> dict[str, Any]:
+            return {
+                "fieldId": fid,
+                "key": fid,
+                "name": name,
+                "required": required,
+                "schema": {"type": kind},
+                "hasDefaultValue": default,
+            }
+
+        fields = [
+            f("summary", "Summary", True, "string"),
+            f("issuetype", "Issue Type", True, "issuetype"),
+            f("project", "Project", True, "project"),
+            f("description", "Description", False, "string"),
+            f("reporter", "Reporter", True, "user", default=True),
+        ]
+        if itype.get("subtask"):
+            fields.append(f("parent", "Parent", True, "issuelink"))
+        fields += project.required_fields.get(type_id, [])
+        page = self._page(fields, params)
+        name = "fields" if path.startswith("/rest/api/3/") else "values"
+        return self._json(200, {name: page["values"], **{k: v for k, v in page.items() if k != "values"}})
 
     def _search(self, rest: str, body: dict[str, Any], browsable: dict[str, FakeProject]) -> httpx.Response:
         self.search_calls += 1

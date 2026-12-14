@@ -51,6 +51,15 @@ class JiraField:
 
 
 @dataclass(frozen=True)
+class CreateField:  # one field of Jira's create screen for an issue type (INPROOM-313)
+    id: str
+    name: str
+    required: bool
+    schema_type: str | None
+    has_default: bool
+
+
+@dataclass(frozen=True)
 class Status:
     id: str
     name: str
@@ -190,6 +199,31 @@ class JiraProvider:
                     custom_type=schema.get("custom"),
                 )
             )
+        return out
+
+    def create_fields(self, key: str, issue_type_id: str) -> list[CreateField]:
+        """The fields Jira's create screen has for one issue type of a project, and which are required
+        (`GET issue/createmeta/{project}/issuetypes/{type}`; Cloud pages them under "fields", Data Center
+        under "values")."""
+        path = f"{self.api}/issue/createmeta/{quote(key, safe='')}/issuetypes/{quote(issue_type_id, safe='')}"
+        out: list[CreateField] = []
+        start = 0
+        for _ in range(MAX_PAGES):
+            data = self._get(path, startAt=start, maxResults=PAGE_SIZE)
+            values = data.get("fields", data.get("values")) or []
+            for f in values:
+                out.append(
+                    CreateField(
+                        id=str(f.get("fieldId") or f.get("key")),
+                        name=f.get("name") or str(f.get("fieldId") or f.get("key")),
+                        required=bool(f.get("required")),
+                        schema_type=(f.get("schema") or {}).get("type"),
+                        has_default=bool(f.get("hasDefaultValue")),
+                    )
+                )
+            start += len(values)
+            if not values or start >= int(data.get("total", start)) or data.get("isLast"):
+                break
         return out
 
     def statuses(self, key: str) -> dict[str, list[Status]]:

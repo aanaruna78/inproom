@@ -1,0 +1,606 @@
+"""The breakdown draft tree (INPROOM-313 / story INPROOM-47, agreed 2026-12-14).
+
+A project has one draft tree of Epics, Stories and Subtasks. People create and edit nodes here; generation
+(INPROOM-314) proposes more, and MIGRATION matching (INPROOM-315) links nodes to existing Jira issues. Every
+change of a node is an immutable revision. Each node is checked against the target Jira project's discovered
+schema (issue types and the fields its create screen requires), and the write-plan preview says what
+publishing (INPROOM-49) would do and what blocks it. Nothing here writes to Jira.
+
+Permissions: `project.requirements.edit` (project admin, product owner, tech lead, developer) changes the
+tree; `project.read` reads it.
+"""
+
+import uuid
+from datetime import datetime
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, Body, Header, Request, Response
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import Connection, func, insert, select, update
+
+from app import audit
+from app.api_errors import ApiError, conflict, unprocessable
+from app.auth import CurrentPrincipal, Principal
+from app.authz import authorize
+from app.breakdown import plan as write_plan
+from app.breakdown.contract import CHILD_OF, NodeFields
+from app.breakdown.validate import validate
+from app.db import tenant_session
+from app.db_schema import (
+    breakdown_node_revisions,
+    breakdown_nodes,
+    breakdown_trees,
+    jira_schema_snapshots,
+    migration_plans,
+    project_jira_sources,
+)
+from app.idempotency import request_fingerprint, run_idempotent
+from app.modules.jira_sources import _write_mode
+from app.modules.settings import parse_if_match
+
+router = APIRouter(tags=["breakdown"])
+PROBLEM = {"description": "problem+json"}
+BASE = "/v1/projects/{project_id}/breakdown"
+EDIT = "project.requirements.edit"
+
+
+# ---------------------------------------------------------------- models
+
+
+class NodeCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["epic", "story", "subtask"]
+    parent_id: uuid.UUID | None = None
+    title: str = Field(min_length=1, max_length=300)
+    description: str = Field(default="", max_length=20_000)
+
+
+class NodeUpdate(BaseModel):
+    """Only the keys sent change; a field sent as null is cleared. Every field sent becomes a human field."""
+
+    model_config = ConfigDict(extra="forbid")
+    title: str | None = Field(default=None, min_length=1, max_length=300)
+    fields: NodeFields | None = None
+
+
+class TargetUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    jira_source_id: uuid.UUID | None
+
+
+class Finding(BaseModel):
+    code: str
+    detail: str
+    field: str | None = None
+
+
+class Node(BaseModel):
+    id: uuid.UUID
+    parent_id: uuid.UUID | None
+    kind: Literal["epic", "story", "subtask"]
+    ref: str
+    position: int
+    origin: Literal["user", "ai", "imported"]
+    title: str
+    fields: dict[str, Any]
+    field_origins: dict[str, Literal["user", "ai"]]
+    original_description: str
+    source_refs: list[dict[str, Any]]
+    model: dict[str, Any] | None
+    match: dict[str, Any] | None
+    jira_key: str | None
+    validation: list[Finding]
+    revision: int
+    version: int
+    created_by: str
+    created_at: datetime
+    updated_by: str
+    updated_at: datetime
+
+
+class Target(BaseModel):
+    jira_source_id: uuid.UUID
+    jira_key: str
+    name: str
+    status: str
+    schema_version: int | None  # the source's current schema snapshot
+    pinned_schema_version: int | None  # the version the tree was last checked against
+
+
+class Tree(BaseModel):
+    id: uuid.UUID | None  # None until the first change
+    project_id: uuid.UUID
+    mode: Literal["NEW", "MIGRATION"]
+    version: int  # If-Match for PUT target; 0 before the tree exists
+    target: Target | None
+    nodes: list[Node]  # in tree order: each Epic, then its Stories, each followed by its Subtasks
+
+
+class NodeRevision(BaseModel):
+    n: int
+    parent_id: uuid.UUID | None
+    title: str
+    fields: dict[str, Any]
+    field_origins: dict[str, str]
+    match: dict[str, Any] | None
+    cause: str
+    created_by: str
+    created_at: datetime
+
+
+class PlanItem(BaseModel):
+    node_id: uuid.UUID
+    ref: str
+    kind: str
+    title: str
+    action: Literal["create", "update", "reuse"]
+    issue_type: str | None
+    parent_ref: str | None
+    jira_key: str | None
+    blockers: list[Finding]
+
+
+class WritePlan(BaseModel):
+    ready: bool
+    blockers: list[Finding]
+    counts: dict[str, int]
+    items: list[PlanItem]
+    schema_version: int | None
+    jira_writes: int
+
+
+# ---------------------------------------------------------------- reading
+
+
+def load_tree(conn: Connection, project_id: uuid.UUID, *, lock: bool = False) -> dict[str, Any] | None:
+    stmt = select(breakdown_trees).where(breakdown_trees.c.project_id == project_id)
+    row = conn.execute(stmt.with_for_update() if lock else stmt).mappings().first()
+    return dict(row) if row else None
+
+
+def default_source(conn: Connection, project: dict[str, Any]) -> uuid.UUID | None:
+    """MIGRATION: the migration plan's Jira source. Otherwise the project's only linked Jira source."""
+    if project["mode"] == "MIGRATION":
+        found = conn.execute(
+            select(migration_plans.c.jira_source_id).where(migration_plans.c.project_id == project["id"])
+        ).scalar()
+        if found:
+            return found
+    ids = list(
+        conn.execute(
+            select(project_jira_sources.c.id)
+            .where(project_jira_sources.c.project_id == project["id"])
+            .limit(2)
+        ).scalars()
+    )
+    return ids[0] if len(ids) == 1 else None
+
+
+def target_of(
+    conn: Connection, project: dict[str, Any], source_id: uuid.UUID | None
+) -> dict[str, Any] | None:
+    """What validation and the plan need about the target: the source, its current schema snapshot, its
+    effective issue type mapping, capabilities and the project's Jira write mode."""
+    if source_id is None:
+        return None
+    s = project_jira_sources.c
+    source = (
+        conn.execute(select(project_jira_sources).where(s.id == source_id, s.project_id == project["id"]))
+        .mappings()
+        .first()
+    )
+    if source is None:
+        return None
+    snap = conn.execute(
+        select(jira_schema_snapshots.c.schema).where(
+            jira_schema_snapshots.c.source_id == source_id,
+            jira_schema_snapshots.c.version == source["snapshot_version"],
+        )
+    ).scalar()
+    return {
+        "source_id": source["id"],
+        "jira_key": source["jira_key"],
+        "name": source["name"],
+        "status": source["status"],
+        "pause_cause": source["pause_cause"],
+        "capabilities": source["capabilities"] or {},
+        "mapping": (source["mapping"] or {}).get("issue_types") or {},
+        "schema": snap,
+        "schema_version": source["snapshot_version"] if snap else None,
+        "write_mode": _write_mode(conn, project["tenant_id"], project["id"]),
+    }
+
+
+def ordered(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Tree order: each parent before its children, siblings by position then creation."""
+    children: dict[Any, list[dict[str, Any]]] = {}
+    for n in nodes:
+        children.setdefault(n["parent_id"], []).append(n)
+    out: list[dict[str, Any]] = []
+
+    def walk(parent: Any) -> None:
+        for n in sorted(
+            children.get(parent, []), key=lambda n: (n["position"], n["created_at"], str(n["id"]))
+        ):
+            out.append(n)
+            walk(n["id"])
+
+    walk(None)
+    return out
+
+
+def load_nodes(conn: Connection, tree_id: uuid.UUID | None) -> list[dict[str, Any]]:
+    if tree_id is None:
+        return []
+    rows = conn.execute(select(breakdown_nodes).where(breakdown_nodes.c.tree_id == tree_id)).mappings()
+    return ordered([dict(r) for r in rows])
+
+
+def node_body(row: dict[str, Any], target: dict[str, Any] | None) -> dict[str, Any]:
+    body = {k: row[k] for k in Node.model_fields if k in row}
+    body["validation"] = validate(row["kind"], row["fields"] or {}, target)
+    return Node(**body).model_dump(mode="json")
+
+
+def tree_body(conn: Connection, project: dict[str, Any]) -> dict[str, Any]:
+    tree = load_tree(conn, project["id"])
+    source_id = tree["jira_source_id"] if tree else default_source(conn, project)
+    target = target_of(conn, project, source_id)
+    return {
+        "id": tree["id"] if tree else None,
+        "project_id": project["id"],
+        "mode": project["mode"],
+        "version": tree["version"] if tree else 0,
+        "target": None
+        if target is None
+        else {
+            "jira_source_id": target["source_id"],
+            "jira_key": target["jira_key"],
+            "name": target["name"],
+            "status": target["status"],
+            "schema_version": target["schema_version"],
+            "pinned_schema_version": tree["schema_version"] if tree else None,
+        },
+        "nodes": [node_body(n, target) for n in load_nodes(conn, tree["id"] if tree else None)],
+    }
+
+
+def load_node(conn: Connection, project_id: uuid.UUID, node_id: uuid.UUID, *, lock: bool = False) -> dict:
+    n = breakdown_nodes.c
+    stmt = select(breakdown_nodes).where(n.project_id == project_id, n.id == node_id)
+    row = conn.execute(stmt.with_for_update() if lock else stmt).mappings().first()
+    if row is None:
+        raise ApiError(404, "BREAKDOWN_NODE_NOT_FOUND", "Not found", "No such breakdown node here")
+    return dict(row)
+
+
+# ---------------------------------------------------------------- writing
+
+
+def _writable(project: dict[str, Any]) -> None:
+    if project["status"] == "ARCHIVED":
+        raise conflict("PROJECT_ARCHIVED", "Archived projects are read-only; restore the project first")
+
+
+def _record(conn, principal, request: Request, action: str, project_id, target_type, target_id, payload):
+    audit.record(
+        conn,
+        principal,
+        action,
+        target_type,
+        str(target_id),
+        trace_id=getattr(request.state, "trace_id", None),
+        payload=payload,
+        project_id=project_id,
+    )
+
+
+def ensure_tree(conn: Connection, principal: Principal, project: dict[str, Any]) -> dict[str, Any]:
+    """The project's tree, created on first change with the default target pinned to its current schema.
+    Callers hold the project row lock, so two first changes cannot both create it."""
+    tree = load_tree(conn, project["id"], lock=True)
+    if tree is not None:
+        return tree
+    source_id = default_source(conn, project)
+    target = target_of(conn, project, source_id)
+    conn.execute(
+        insert(breakdown_trees).values(
+            tenant_id=principal.tenant_id,
+            project_id=project["id"],
+            jira_source_id=source_id,
+            schema_version=target["schema_version"] if target else None,
+            created_by=principal.user_id,
+            updated_by=principal.user_id,
+        )
+    )
+    return load_tree(conn, project["id"], lock=True)  # type: ignore[return-value]
+
+
+def write_revision(conn: Connection, principal: Principal, node: dict[str, Any], cause: str) -> None:
+    conn.execute(
+        insert(breakdown_node_revisions).values(
+            tenant_id=node["tenant_id"],
+            node_id=node["id"],
+            n=node["revision"],
+            parent_id=node["parent_id"],
+            title=node["title"],
+            fields=node["fields"],
+            field_origins=node["field_origins"],
+            match=node["match"],
+            cause=cause,
+            created_by=principal.user_id,
+        )
+    )
+
+
+def check_parent(
+    conn: Connection, project_id: uuid.UUID, tree_id: uuid.UUID, kind: str, parent_id
+) -> dict | None:
+    """An Epic sits under the project; a Story under an Epic; a Subtask under a Story (Jira's native child,
+    never a sibling Task). A parent in another project or tree is not found."""
+    wanted = CHILD_OF[kind]
+    if parent_id is None:
+        if wanted is None:
+            return None
+        raise unprocessable("INVALID_PARENT", f"A {kind} needs a {wanted} as its parent")
+    parent = load_node(conn, project_id, parent_id)
+    if parent["tree_id"] != tree_id:
+        raise ApiError(404, "BREAKDOWN_NODE_NOT_FOUND", "Not found", "No such breakdown node here")
+    if wanted is None or parent["kind"] != wanted:
+        expected = f"a {wanted}" if wanted else "the project itself"
+        raise unprocessable(
+            "INVALID_PARENT", f"A {kind} cannot sit under a {parent['kind']}; its parent must be {expected}"
+        )
+    return parent
+
+
+def _stale(row: dict[str, Any], expected: int, target: dict[str, Any] | None) -> None:
+    if row["version"] != expected:
+        raise ApiError(
+            412,
+            "PRECONDITION_FAILED",
+            "Precondition failed",
+            f"The node was changed meanwhile; it is at version {row['version']}. Compare and retry",
+            current=node_body(row, target),
+        )
+
+
+# ---------------------------------------------------------------- routes
+
+
+@router.get(
+    BASE, response_model=Tree, summary="The project's breakdown tree, checked against its Jira target"
+)
+def get_tree(request: Request, response: Response, principal: CurrentPrincipal, project_id: uuid.UUID):
+    with tenant_session(principal.tenant_id) as conn:
+        access = authorize(conn, principal, request, "project.read", project_id)
+        body = tree_body(conn, access.project)
+    response.headers["ETag"] = f'"{body["version"]}"'
+    return body
+
+
+@router.put(
+    BASE + "/target",
+    response_model=Tree,
+    summary="Choose the Jira project the tree would be published to; pins its current schema. Contributors",
+    responses={403: PROBLEM, 404: PROBLEM, 409: PROBLEM, 412: PROBLEM, 428: PROBLEM},
+)
+def put_target(
+    request: Request,
+    response: Response,
+    principal: CurrentPrincipal,
+    project_id: uuid.UUID,
+    payload: Annotated[TargetUpdate, Body()],
+    if_match: Annotated[str | None, Header(alias="If-Match")] = None,
+):
+    expected = parse_if_match(if_match, "tree")
+    with tenant_session(principal.tenant_id) as conn:
+        access = authorize(conn, principal, request, EDIT, project_id, lock="no_key")
+        _writable(access.project)
+        current = load_tree(conn, project_id, lock=True)
+        if (current["version"] if current else 0) != expected:
+            raise ApiError(
+                412,
+                "PRECONDITION_FAILED",
+                "Precondition failed",
+                f"The tree was changed meanwhile; it is at version {current['version'] if current else 0}",
+            )
+        target = target_of(conn, access.project, payload.jira_source_id)
+        if payload.jira_source_id is not None and target is None:
+            raise ApiError(404, "JIRA_SOURCE_NOT_FOUND", "Not found", "No such Jira source in this project")
+        tree = ensure_tree(conn, principal, access.project)
+        conn.execute(
+            update(breakdown_trees)
+            .where(breakdown_trees.c.id == tree["id"])
+            .values(
+                jira_source_id=payload.jira_source_id,
+                schema_version=target["schema_version"] if target else None,
+                version=breakdown_trees.c.version + 1,
+                updated_by=principal.user_id,
+                updated_at=func.now(),
+            )
+        )
+        _record(
+            conn,
+            principal,
+            request,
+            "breakdown.target.updated",
+            project_id,
+            "breakdown_tree",
+            tree["id"],
+            {
+                "jira_source_id": str(payload.jira_source_id) if payload.jira_source_id else None,
+                "jira_key": target["jira_key"] if target else None,
+                "schema_version": target["schema_version"] if target else None,
+            },
+        )
+        body = tree_body(conn, access.project)
+    response.headers["ETag"] = f'"{body["version"]}"'
+    return body
+
+
+@router.post(
+    BASE + "/nodes",
+    response_model=Node,
+    status_code=201,
+    summary="Add an Epic, a Story under an Epic, or a Subtask under a Story by hand. Contributors",
+    responses={403: PROBLEM, 404: PROBLEM, 409: PROBLEM, 422: PROBLEM},
+)
+def create_node(
+    request: Request,
+    principal: CurrentPrincipal,
+    project_id: uuid.UUID,
+    payload: Annotated[NodeCreate, Body()],
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+):
+    def handler(conn: Connection) -> tuple[int, dict[str, Any]]:
+        access = authorize(conn, principal, request, EDIT, project_id, lock="no_key")
+        _writable(access.project)
+        tree = ensure_tree(conn, principal, access.project)
+        parent = check_parent(conn, project_id, tree["id"], payload.kind, payload.parent_id)
+        n = breakdown_nodes.c
+        position = conn.execute(
+            select(func.coalesce(func.max(n.position) + 1, 0)).where(
+                n.tree_id == tree["id"],
+                n.parent_id == payload.parent_id if payload.parent_id else n.parent_id.is_(None),
+            )
+        ).scalar_one()
+        node_id = uuid.uuid4()
+        title = payload.title.strip() or payload.title
+        fields = {"description": payload.description} if payload.description else {}
+        target = target_of(conn, access.project, tree["jira_source_id"])
+        conn.execute(
+            insert(breakdown_nodes).values(
+                id=node_id,
+                tenant_id=principal.tenant_id,
+                project_id=project_id,
+                tree_id=tree["id"],
+                parent_id=payload.parent_id,
+                kind=payload.kind,
+                ref=write_plan.make_ref(parent["ref"] if parent else None, payload.kind, str(node_id)),
+                position=position,
+                origin="user",
+                title=title,
+                fields=fields,
+                field_origins=dict.fromkeys(fields, "user"),
+                original_description=payload.description,
+                validation=validate(payload.kind, fields, target),
+                created_by=principal.user_id,
+                updated_by=principal.user_id,
+            )
+        )
+        row = load_node(conn, project_id, node_id)
+        write_revision(conn, principal, row, "user_create")
+        _record(
+            conn,
+            principal,
+            request,
+            "breakdown.node.created",
+            project_id,
+            "breakdown_node",
+            node_id,
+            {"kind": payload.kind, "parent_id": str(payload.parent_id) if payload.parent_id else None},
+        )
+        return 201, node_body(row, target)
+
+    fingerprint = request_fingerprint(
+        "POST", (BASE + "/nodes").format(project_id=project_id), payload.model_dump(mode="json")
+    )
+    return run_idempotent(principal.tenant_id, idempotency_key, fingerprint, handler)
+
+
+@router.patch(
+    BASE + "/nodes/{node_id}",
+    response_model=Node,
+    summary="Edit a node's title and contract fields; each field sent becomes a human field. Contributors",
+    responses={403: PROBLEM, 404: PROBLEM, 409: PROBLEM, 412: PROBLEM, 422: PROBLEM, 428: PROBLEM},
+)
+def update_node(
+    request: Request,
+    response: Response,
+    principal: CurrentPrincipal,
+    project_id: uuid.UUID,
+    node_id: uuid.UUID,
+    payload: Annotated[NodeUpdate, Body()],
+    if_match: Annotated[str | None, Header(alias="If-Match")] = None,
+):
+    expected = parse_if_match(if_match, "node")
+    with tenant_session(principal.tenant_id) as conn:
+        access = authorize(conn, principal, request, EDIT, project_id, lock="no_key")
+        _writable(access.project)
+        row = load_node(conn, project_id, node_id, lock=True)
+        tree = load_tree(conn, project_id)
+        target = target_of(conn, access.project, tree["jira_source_id"] if tree else None)
+        _stale(row, expected, target)
+        sent = payload.fields.model_dump(mode="json", exclude_unset=True) if payload.fields else {}
+        fields = {**(row["fields"] or {}), **sent}
+        fields = {k: v for k, v in fields.items() if v is not None}
+        origins = {**(row["field_origins"] or {}), **dict.fromkeys(sent, "user")}
+        origins = {k: v for k, v in origins.items() if k in fields}
+        changed = sorted(sent) + (["title"] if payload.title is not None else [])
+        if not changed:
+            raise unprocessable("NOTHING_TO_CHANGE", "Send a title or at least one field")
+        conn.execute(
+            update(breakdown_nodes)
+            .where(breakdown_nodes.c.id == node_id)
+            .values(
+                title=(payload.title.strip() or payload.title) if payload.title is not None else row["title"],
+                fields=fields,
+                field_origins=origins,
+                validation=validate(row["kind"], fields, target),
+                revision=row["revision"] + 1,
+                version=row["version"] + 1,
+                updated_by=principal.user_id,
+                updated_at=func.now(),
+            )
+        )
+        row = load_node(conn, project_id, node_id)
+        write_revision(conn, principal, row, "user_edit")
+        _record(
+            conn,
+            principal,
+            request,
+            "breakdown.node.updated",
+            project_id,
+            "breakdown_node",
+            node_id,
+            {"changed": changed, "revision": row["revision"]},
+        )
+        body = node_body(row, target)
+    response.headers["ETag"] = f'"{body["version"]}"'
+    return body
+
+
+@router.get(
+    BASE + "/nodes/{node_id}/revisions",
+    response_model=list[NodeRevision],
+    summary="Every revision of a node, oldest first",
+    responses={403: PROBLEM, 404: PROBLEM},
+)
+def node_revisions(request: Request, principal: CurrentPrincipal, project_id: uuid.UUID, node_id: uuid.UUID):
+    with tenant_session(principal.tenant_id) as conn:
+        authorize(conn, principal, request, "project.read", project_id)
+        load_node(conn, project_id, node_id)
+        r = breakdown_node_revisions.c
+        rows = conn.execute(
+            select(breakdown_node_revisions).where(r.node_id == node_id).order_by(r.n)
+        ).mappings()
+        return [NodeRevision(**{k: row[k] for k in NodeRevision.model_fields}) for row in rows]
+
+
+@router.get(
+    BASE + "/plan",
+    response_model=WritePlan,
+    summary="What publishing would do, node by node, and what blocks it. Read-only: never writes to Jira",
+    responses={403: PROBLEM, 404: PROBLEM},
+)
+def get_plan(request: Request, principal: CurrentPrincipal, project_id: uuid.UUID):
+    with tenant_session(principal.tenant_id) as conn:
+        access = authorize(conn, principal, request, "project.read", project_id)
+        tree = load_tree(conn, project_id)
+        source_id = tree["jira_source_id"] if tree else default_source(conn, access.project)
+        target = target_of(conn, access.project, source_id)
+        nodes = load_nodes(conn, tree["id"] if tree else None)
+        for n in nodes:
+            n["validation"] = validate(n["kind"], n["fields"] or {}, target)
+        return write_plan.build(nodes, target, tree["schema_version"] if tree else None)

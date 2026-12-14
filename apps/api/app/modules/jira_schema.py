@@ -12,12 +12,14 @@ import hashlib
 import json
 from typing import Any
 
-from app.connectors.jira import READ_PERMISSION, WRITE_PERMISSIONS, JiraProvider
+from app.connectors.base import NotFoundOrNoAccess, ProviderUnavailable, RateLimited
+from app.connectors.jira import READ_PERMISSION, WRITE_PERMISSIONS, IssueType, JiraProvider
 
 ISSUE_TYPES = ("epic", "story", "task", "subtask", "bug", "other")
 STATUSES = ("todo", "in_progress", "done")
 CANONICAL_FIELDS = ("story_points", "sprint", "epic_link", "acceptance_criteria")
-SECTIONS = ("issue_types", "statuses", "fields", "link_types", "boards", "sprints")
+SECTIONS = ("issue_types", "statuses", "fields", "link_types", "boards", "sprints", "create_fields")
+MAX_CREATE_TYPES = 30  # issue types whose create screen is read (INPROOM-313)
 
 STORY_POINT_TYPES = {"com.pyxis.greenhopper.jira:jsw-story-points"}
 STORY_POINT_NAMES = {"story points", "story point estimate"}
@@ -36,6 +38,33 @@ def canonical_issue_type(name: str, hierarchy_level: int, subtask: bool) -> str:
         if word in lowered:
             return kind
     return "other"
+
+
+def create_fields(provider: JiraProvider, key: str, types: list[IssueType]) -> list[dict[str, Any]]:
+    """Per issue type, the fields its Jira create screen has and which are required (INPROOM-313). A type
+    whose create metadata cannot be read is kept with `unavailable: true`: discovery never fails for it, and
+    breakdown validation reports the required fields as unknown."""
+    out = []
+    for t in sorted(types, key=lambda t: t.id)[:MAX_CREATE_TYPES]:
+        entry: dict[str, Any] = {"id": t.id, "name": t.name}
+        try:
+            entry["fields"] = sorted(
+                (
+                    {
+                        "id": f.id,
+                        "name": f.name,
+                        "required": f.required,
+                        "schema_type": f.schema_type,
+                        "has_default": f.has_default,
+                    }
+                    for f in provider.create_fields(key, t.id)
+                ),
+                key=lambda f: f["id"],
+            )
+        except (NotFoundOrNoAccess, ProviderUnavailable, RateLimited):
+            entry |= {"fields": [], "unavailable": True}
+        out.append(entry)
+    return out
 
 
 def discover(provider: JiraProvider, key: str) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -103,6 +132,7 @@ def discover(provider: JiraProvider, key: str) -> tuple[dict[str, Any], dict[str
         "sprints": sorted(
             ({"id": s.id, "name": s.name, "board_id": s.board_id} for s in sprints), key=lambda s: s["id"]
         ),
+        "create_fields": create_fields(provider, project.key, types),
     }
     write = {p: permissions.get(p, False) for p in WRITE_PERMISSIONS}
     capabilities = {

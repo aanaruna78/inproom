@@ -8,6 +8,62 @@ from typing import Any
 
 CATALOG: dict[str, tuple[str, str, str]] = {
     # code: (title, what happened, what to do)
+    # ---- breakdown checks and write-plan blockers (INPROOM-313)
+    "NO_TARGET": (
+        "No Jira target",
+        "The breakdown tree has no Jira project to be published to.",
+        "Link a Jira project to this project, then choose it as the tree's target.",
+    ),
+    "NO_JIRA_SCHEMA": (
+        "Not checked against Jira",
+        "Without a target Jira project, nodes are checked against the default hierarchy only.",
+        "Choose the tree's target Jira project.",
+    ),
+    "SCHEMA_UNAVAILABLE": (
+        "Jira schema unknown",
+        "The target Jira project's schema was never discovered.",
+        "Discover the Jira source's schema again.",
+    ),
+    "SCHEMA_CHANGED": (
+        "Jira schema changed",
+        "The target Jira project's schema changed since the tree was last checked.",
+        "Review the nodes' checks, then confirm the target again.",
+    ),
+    "SOURCE_PAUSED": (
+        "Jira source paused",
+        "The target Jira source is paused, so nothing can be published through it.",
+        "Resolve the pause on the sources page.",
+    ),
+    "PROJECT_READ_ONLY": (
+        "Jira is read-only here",
+        "The project's settings do not allow writes to Jira.",
+        "A project admin can change the write mode in the project settings.",
+    ),
+    "NO_WRITE_PERMISSION": (
+        "Cannot create Jira issues",
+        "The Jira credential lacks the permission to create issues in the target project.",
+        "Grant the credential Create Issues in Jira, then discover the schema again.",
+    ),
+    "EMPTY_TREE": (
+        "Nothing to publish",
+        "The breakdown tree has no Epics, Stories or Subtasks yet.",
+        "Generate a breakdown or add nodes by hand.",
+    ),
+    "ISSUE_TYPE_MISSING": (
+        "No matching Jira issue type",
+        "The target Jira project has no issue type mapped to this kind of node.",
+        "Map an issue type in the Jira source's settings, or choose another target.",
+    ),
+    "REQUIRED_FIELDS_UNKNOWN": (
+        "Required fields unknown",
+        "Jira's create screen for this issue type could not be read.",
+        "Discover the Jira source's schema again.",
+    ),
+    "REQUIRED_FIELD_UNFILLED": (
+        "Required Jira field missing",
+        "Jira requires a field on this issue type that the node does not fill.",
+        "Set the field's value in the node's Jira fields.",
+    ),
     "CREDENTIAL_INVALID": (
         "Reauthorization needed",
         "The provider rejected the stored token: it expired, was revoked, or its account lost access.",

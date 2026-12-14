@@ -22,7 +22,7 @@ from tests.fakes import confluence as fc
 from tests.fakes import jira as fj
 from tests.fakes.github import VALID_TOKEN
 from tests.model_key_helpers import KEY_BODY, seed_key
-from tests.security import process_routes
+from tests.security import breakdown_routes, process_routes
 from tests.security.conftest import record
 from tests.security.requirement_routes import requirements_body
 
@@ -178,6 +178,7 @@ ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/v1/projects/{project_id}/requirements/{draft_id}/approve"): "project_scoped",
     ("GET", "/v1/projects/{project_id}/requirements/{draft_id}/baselines"): "project_scoped",
     ("GET", "/v1/projects/{project_id}/requirements/{draft_id}/baseline"): "project_scoped",
+    **dict.fromkeys(breakdown_routes.ROUTES, "project_scoped"),  # INPROOM-313
     ("GET", "/v1/projects/{project_id}/content/{kind}/{source_id}/{external_id}"): "project_scoped",
     ("GET", "/v1/projects/{project_id}/content/{kind}/{source_id}/{external_id}/revisions/{seq}/raw"): (
         "project_scoped"
@@ -462,6 +463,7 @@ def _request(client, method, path_template, tenant_ids: Tenant, headers):
         analysis_id=tenant_ids.project["id"],
         item_id=tenant_ids.project["id"],
         finding_id=tenant_ids.project["id"],
+        node_id=tenant_ids.project["id"],  # any id: the project check comes first
     )
     if path_template.endswith("/export"):  # INPROOM-300: an export needs a bounded range
         path += "?from=2026-01-01T00:00:00Z&to=2026-02-01T00:00:00Z"
@@ -485,6 +487,12 @@ def _request(client, method, path_template, tenant_ids: Tenant, headers):
     elif (body := requirements_body(method, path_template)) is not None:
         kwargs.update(body)
         if method in ("PATCH", "PUT") or path_template.endswith("/approve"):
+            kwargs["headers"]["If-Match"] = '"1"'
+    elif (
+        body := breakdown_routes.breakdown_body(method, path_template, tenant_ids.jira_source["id"])
+    ) is not None:
+        kwargs.update(body)
+        if method in ("PUT", "PATCH"):
             kwargs["headers"]["If-Match"] = '"1"'
     elif path_template == "/v1/connections" and method == "POST":
         kwargs["json"] = {"display_name": f"x-{uuid.uuid4().hex[:6]}", "token": VALID_TOKEN}

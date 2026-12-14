@@ -591,7 +591,7 @@ sync_jobs = Table(
     Column("finished_at", DateTime(timezone=True)),
     CheckConstraint(
         "source_kind IN ('git','jira','confluence','connection','migration','derive','purge','sweep','code',"
-        "'embed', 'graph', 'process', 'audit_purge', 'requirements')",
+        "'embed', 'graph', 'process', 'audit_purge', 'requirements', 'breakdown')",
         name="ck_sync_jobs_kind",
     ),
     CheckConstraint("reason IN ('webhook','schedule','manual','recovery')", name="ck_sync_jobs_reason"),
@@ -619,7 +619,7 @@ source_sync_state = Table(
     PrimaryKeyConstraint("source_kind", "source_id", name="pk_source_sync_state"),
     CheckConstraint(
         "source_kind IN ('git','jira','confluence','connection','migration','derive','purge','sweep','code',"
-        "'embed', 'graph', 'process', 'audit_purge', 'requirements')",
+        "'embed', 'graph', 'process', 'audit_purge', 'requirements', 'breakdown')",
         name="ck_source_sync_state_kind",
     ),
 )
@@ -1835,4 +1835,169 @@ requirement_baselines = Table(  # insert-only: an approved, cited requirements b
     Column("approved_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     UniqueConstraint("draft_id", "revision", name="uq_requirement_baselines_revision"),
     CheckConstraint("sha256 ~ '^[0-9a-f]{64}$'", name="ck_requirement_baselines_sha256"),
+)
+
+
+# ------------------------------------------------ AI epic and story breakdown (INPROOM-313, INPROOM-47)
+BREAKDOWN_RUN_ACTIVE = "status IN ('queued','running')"
+
+
+def _tree_fk() -> Column:
+    return Column("tree_id", UUID(as_uuid=True), ForeignKey("breakdown_trees.id"), nullable=False)
+
+
+def _jsonb(name: str, default: str) -> Column:
+    return Column(name, JSONB, nullable=False, server_default=text(f"'{default}'::jsonb"))
+
+
+breakdown_trees = Table(  # one draft tree per project
+    "breakdown_trees",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")),
+    _tenant_fk(),
+    Column("project_id", UUID(as_uuid=True), ForeignKey("projects.id"), nullable=False, unique=True),
+    Column(  # the target; removing the source leaves the tree without one
+        "jira_source_id", UUID(as_uuid=True), ForeignKey("project_jira_sources.id", ondelete="SET NULL")
+    ),
+    Column("schema_version", Integer),  # the target's schema snapshot the nodes were validated against
+    Column("version", Integer, nullable=False, server_default=text("1")),  # If-Match
+    Column("created_by", Text, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("updated_by", Text, nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+)
+
+breakdown_nodes = Table(  # Epics, Stories and Subtasks of a draft tree
+    "breakdown_nodes",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")),
+    _tenant_fk(),
+    Column("project_id", UUID(as_uuid=True), ForeignKey("projects.id"), nullable=False),
+    _tree_fk(),
+    Column("parent_id", UUID(as_uuid=True), ForeignKey("breakdown_nodes.id")),
+    Column("kind", Text, nullable=False),
+    Column("ref", Text, nullable=False),  # deterministic; survives regeneration; INPROOM-49 maps it to a key
+    Column("position", Integer, nullable=False, server_default=text("0")),
+    Column("origin", Text, nullable=False),
+    Column("title", Text, nullable=False),
+    _jsonb("fields", "{}"),  # the work item contract, without the title
+    _jsonb("field_origins", "{}"),  # {field: "user" | "ai"}; a human field is never replaced silently
+    Column("original_description", Text, nullable=False, server_default=text("''")),  # never changed
+    _jsonb("source_refs", "[]"),  # [{baseline_id, requirement_n}]
+    Column("model", JSONB),  # {task, prompt_version, model, call_id} of the accepted AI content
+    Column("match", JSONB),  # MIGRATION: {classification, jira_key, issue_updated_at, reasons, decision, ...}
+    Column("jira_key", Text),  # an existing Jira issue this node reuses or updates
+    _jsonb("validation", "[]"),  # [{code, detail}] against the target schema
+    Column("revision", Integer, nullable=False, server_default=text("1")),
+    Column("version", Integer, nullable=False, server_default=text("1")),  # If-Match
+    Column("created_by", Text, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("updated_by", Text, nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    UniqueConstraint("tree_id", "ref", name="uq_breakdown_nodes_ref"),
+    CheckConstraint("kind IN ('epic','story','subtask')", name="ck_breakdown_nodes_kind"),
+    CheckConstraint("origin IN ('user','ai','imported')", name="ck_breakdown_nodes_origin"),
+    CheckConstraint("char_length(title) BETWEEN 1 AND 300", name="ck_breakdown_nodes_title"),
+    CheckConstraint("char_length(original_description) <= 20000", name="ck_breakdown_nodes_description"),
+)
+Index(
+    "ix_breakdown_nodes_tree",
+    breakdown_nodes.c.tenant_id,
+    breakdown_nodes.c.tree_id,
+    breakdown_nodes.c.parent_id,
+)
+
+breakdown_node_revisions = Table(  # insert-only: every change of a node
+    "breakdown_node_revisions",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")),
+    _tenant_fk(),
+    Column("node_id", UUID(as_uuid=True), ForeignKey("breakdown_nodes.id"), nullable=False),
+    Column("n", Integer, nullable=False),
+    Column("parent_id", UUID(as_uuid=True)),
+    Column("title", Text, nullable=False),
+    Column("fields", JSONB, nullable=False),
+    Column("field_origins", JSONB, nullable=False),
+    Column("match", JSONB),
+    Column("cause", Text, nullable=False),
+    Column("created_by", Text, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    UniqueConstraint("node_id", "n", name="uq_breakdown_node_revisions_n"),
+    CheckConstraint(
+        "cause IN ('user_create','user_edit','ai_accept','match_decision')",
+        name="ck_breakdown_node_revisions_cause",
+    ),
+)
+
+breakdown_runs = Table(  # a generation run (a `breakdown` job); at most one active per tree
+    "breakdown_runs",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")),
+    _tenant_fk(),
+    Column("project_id", UUID(as_uuid=True), ForeignKey("projects.id"), nullable=False),
+    _tree_fk(),
+    Column("action", Text, nullable=False),
+    Column("node_id", UUID(as_uuid=True), ForeignKey("breakdown_nodes.id")),
+    Column("baseline_id", UUID(as_uuid=True), ForeignKey("requirement_baselines.id")),
+    _jsonb("options", "{}"),
+    Column("status", Text, nullable=False, server_default=text("'queued'")),
+    _jsonb("steps", "[]"),  # [{key, state}] in order; a restarted worker resumes at the first undone
+    _jsonb("progress", "{}"),
+    Column("error", JSONB),
+    Column("attempts", Integer, nullable=False, server_default=text("0")),
+    _jsonb("calls", "[]"),  # [{step, call_id, task, prompt_version, model}]
+    Column("requested_by", Text, nullable=False),
+    _jsonb("requester_roles", "[]"),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("started_at", DateTime(timezone=True)),
+    Column("finished_at", DateTime(timezone=True)),
+    CheckConstraint(
+        "action IN ('generate','expand','regenerate','suggest_missing')", name="ck_breakdown_runs_action"
+    ),
+    CheckConstraint("status IN ('queued','running','succeeded','failed')", name="ck_breakdown_runs_status"),
+)
+Index(
+    "uq_breakdown_runs_active",
+    breakdown_runs.c.tree_id,
+    unique=True,
+    postgresql_where=text(BREAKDOWN_RUN_ACTIVE),
+)
+Index(
+    "ix_breakdown_runs_tree",
+    breakdown_runs.c.tenant_id,
+    breakdown_runs.c.tree_id,
+    breakdown_runs.c.created_at,
+)
+
+breakdown_suggestions = Table(  # what a run proposes: child nodes and field patches, decided one by one
+    "breakdown_suggestions",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")),
+    _tenant_fk(),
+    Column("run_id", UUID(as_uuid=True), ForeignKey("breakdown_runs.id"), nullable=False),
+    _tree_fk(),
+    Column("step", Text, nullable=False),  # the run step that made it; a retried step supersedes its own
+    Column("kind", Text, nullable=False),
+    Column("node_id", UUID(as_uuid=True), ForeignKey("breakdown_nodes.id")),  # patch: the node; child: parent
+    Column("parent_suggestion_id", UUID(as_uuid=True), ForeignKey("breakdown_suggestions.id")),
+    Column("position", Integer, nullable=False, server_default=text("0")),
+    Column("payload", JSONB, nullable=False),
+    Column("match", JSONB),
+    Column("based_on_version", Integer),  # the node version a patch was made against
+    Column("state", Text, nullable=False, server_default=text("'pending'")),
+    Column("decided_by", Text),
+    Column("decided_at", DateTime(timezone=True)),
+    Column("version", Integer, nullable=False, server_default=text("1")),  # If-Match
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    CheckConstraint("kind IN ('child','patch')", name="ck_breakdown_suggestions_kind"),
+    CheckConstraint(
+        "state IN ('pending','accepted','rejected','stale','superseded')",
+        name="ck_breakdown_suggestions_state",
+    ),
+)
+Index(
+    "ix_breakdown_suggestions_tree",
+    breakdown_suggestions.c.tenant_id,
+    breakdown_suggestions.c.tree_id,
+    breakdown_suggestions.c.state,
 )

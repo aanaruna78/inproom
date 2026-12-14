@@ -604,6 +604,108 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{project_id}/breakdown": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The project's breakdown tree, checked against its Jira target */
+        get: operations["get_tree_v1_projects__project_id__breakdown_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/breakdown/nodes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add an Epic, a Story under an Epic, or a Subtask under a Story by hand. Contributors */
+        post: operations["create_node_v1_projects__project_id__breakdown_nodes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/breakdown/nodes/{node_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Edit a node's title and contract fields; each field sent becomes a human field. Contributors */
+        patch: operations["update_node_v1_projects__project_id__breakdown_nodes__node_id__patch"];
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/breakdown/nodes/{node_id}/revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every revision of a node, oldest first */
+        get: operations["node_revisions_v1_projects__project_id__breakdown_nodes__node_id__revisions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/breakdown/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What publishing would do, node by node, and what blocks it. Read-only: never writes to Jira */
+        get: operations["get_plan_v1_projects__project_id__breakdown_plan_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/breakdown/target": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Choose the Jira project the tree would be published to; pins its current schema. Contributors */
+        put: operations["put_target_v1_projects__project_id__breakdown_target_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects/{project_id}/code/files": {
         parameters: {
             query?: never;
@@ -3874,6 +3976,15 @@ export interface components {
             /** Sha256 */
             sha256?: string | null;
         };
+        /** Finding */
+        Finding: {
+            /** Code */
+            code: string;
+            /** Detail */
+            detail: string;
+            /** Field */
+            field?: string | null;
+        };
         /** FindingOut */
         FindingOut: {
             /** Citations */
@@ -4301,7 +4412,22 @@ export interface components {
             type: string;
         };
         /** Item */
-        Item: {
+        "Item-Input": {
+            /**
+             * Assumption
+             * @default false
+             */
+            assumption: boolean;
+            /**
+             * Cites
+             * @default []
+             */
+            cites: number[];
+            /** Text */
+            text: string;
+        };
+        /** Item */
+        "Item-Output": {
             /** External Id */
             external_id: string;
             /** Kind */
@@ -4984,24 +5110,22 @@ export interface components {
             /** Type */
             type: string;
         };
-        /** Node */
-        Node: {
-            /** Asserted By */
-            asserted_by: number;
-            /** Attributes */
-            attributes: {
-                [key: string]: unknown;
-            };
-            /** Degree */
-            degree: number;
-            /** Items */
-            items: components["schemas"]["Item"][];
-            /** Key */
-            key: string;
-            /** Label */
-            label: string;
-            /** Type */
-            type: string;
+        /** NodeCreate */
+        NodeCreate: {
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "epic" | "story" | "subtask";
+            /** Parent Id */
+            parent_id?: string | null;
+            /** Title */
+            title: string;
         };
         /** NodeDetail */
         NodeDetail: {
@@ -5011,16 +5135,98 @@ export interface components {
             neighbours: {
                 [key: string]: components["schemas"]["Neighbour"];
             };
-            node: components["schemas"]["Node"];
+            node: components["schemas"]["app__modules__graph__Node"];
             /** Outgoing */
             outgoing: components["schemas"]["Edge"][];
+        };
+        /**
+         * NodeFields
+         * @description Every field is optional: a one-line Epic is a valid draft. Lists keep their order.
+         */
+        NodeFields: {
+            /** Acceptance Criteria */
+            acceptance_criteria?: components["schemas"]["Item-Input"][] | null;
+            /** Assumptions */
+            assumptions?: components["schemas"]["Item-Input"][] | null;
+            /** Confidence */
+            confidence?: ("high" | "medium" | "low") | null;
+            /** Dependencies */
+            dependencies?: components["schemas"]["Item-Input"][] | null;
+            /** Description */
+            description?: string | null;
+            /** Done Criteria */
+            done_criteria?: components["schemas"]["Item-Input"][] | null;
+            /** Evidence Needed */
+            evidence_needed?: components["schemas"]["Item-Input"][] | null;
+            /** Expected Results */
+            expected_results?: components["schemas"]["Item-Input"][] | null;
+            /** Goal */
+            goal?: string | null;
+            /** Implementation Plan */
+            implementation_plan?: components["schemas"]["Item-Input"][] | null;
+            /** Interfaces */
+            interfaces?: components["schemas"]["Item-Input"][] | null;
+            /** Jira Fields */
+            jira_fields?: {
+                [key: string]: string;
+            } | null;
+            /** Non Goals */
+            non_goals?: components["schemas"]["Item-Input"][] | null;
+            /** Open Questions */
+            open_questions?: components["schemas"]["Item-Input"][] | null;
+            /** Risks */
+            risks?: components["schemas"]["Item-Input"][] | null;
+            /** Scope */
+            scope?: components["schemas"]["Item-Input"][] | null;
+            tests?: components["schemas"]["Tests"] | null;
+            /** User Problem */
+            user_problem?: string | null;
         };
         /** NodePage */
         NodePage: {
             /** Items */
-            items: components["schemas"]["Node"][];
+            items: components["schemas"]["app__modules__graph__Node"][];
             /** Next */
             next: string | null;
+        };
+        /** NodeRevision */
+        NodeRevision: {
+            /** Cause */
+            cause: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By */
+            created_by: string;
+            /** Field Origins */
+            field_origins: {
+                [key: string]: string;
+            };
+            /** Fields */
+            fields: {
+                [key: string]: unknown;
+            };
+            /** Match */
+            match: {
+                [key: string]: unknown;
+            } | null;
+            /** N */
+            n: number;
+            /** Parent Id */
+            parent_id: string | null;
+            /** Title */
+            title: string;
+        };
+        /**
+         * NodeUpdate
+         * @description Only the keys sent change; a field sent as null is cleared. Every field sent becomes a human field.
+         */
+        NodeUpdate: {
+            fields?: components["schemas"]["NodeFields"] | null;
+            /** Title */
+            title?: string | null;
         };
         /** Note */
         Note: {
@@ -5308,6 +5514,33 @@ export interface components {
              * Format: uuid
              */
             revision_id: string;
+        };
+        /** PlanItem */
+        PlanItem: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "create" | "update" | "reuse";
+            /** Blockers */
+            blockers: components["schemas"]["Finding"][];
+            /** Issue Type */
+            issue_type: string | null;
+            /** Jira Key */
+            jira_key: string | null;
+            /** Kind */
+            kind: string;
+            /**
+             * Node Id
+             * Format: uuid
+             */
+            node_id: string;
+            /** Parent Ref */
+            parent_ref: string | null;
+            /** Ref */
+            ref: string;
+            /** Title */
+            title: string;
         };
         /** PlanRequest */
         PlanRequest: {
@@ -6954,6 +7187,29 @@ export interface components {
             /** Sources */
             sources: components["schemas"]["SourceSyncStatus"][];
         };
+        /** Target */
+        Target: {
+            /** Jira Key */
+            jira_key: string;
+            /**
+             * Jira Source Id
+             * Format: uuid
+             */
+            jira_source_id: string;
+            /** Name */
+            name: string;
+            /** Pinned Schema Version */
+            pinned_schema_version: number | null;
+            /** Schema Version */
+            schema_version: number | null;
+            /** Status */
+            status: string;
+        };
+        /** TargetUpdate */
+        TargetUpdate: {
+            /** Jira Source Id */
+            jira_source_id: string | null;
+        };
         /** TaskInfo */
         TaskInfo: {
             /** Description */
@@ -7042,6 +7298,39 @@ export interface components {
             projects: components["schemas"]["TenantProjectUsage"][];
             tenant: components["schemas"]["Counters"];
         };
+        /** Tests */
+        Tests: {
+            /**
+             * Boundary
+             * @default []
+             */
+            boundary: components["schemas"]["Item-Input"][];
+            /**
+             * Integration
+             * @default []
+             */
+            integration: components["schemas"]["Item-Input"][];
+            /**
+             * Negative
+             * @default []
+             */
+            negative: components["schemas"]["Item-Input"][];
+            /**
+             * Positive
+             * @default []
+             */
+            positive: components["schemas"]["Item-Input"][];
+            /**
+             * Regression
+             * @default []
+             */
+            regression: components["schemas"]["Item-Input"][];
+            /**
+             * Security
+             * @default []
+             */
+            security: components["schemas"]["Item-Input"][];
+        };
         /** ToolCallIn */
         ToolCallIn: {
             /**
@@ -7108,13 +7397,33 @@ export interface components {
             freshness: string;
             /** Hops */
             hops: components["schemas"]["Hop"][];
-            item: components["schemas"]["Item"];
+            item: components["schemas"]["Item-Output"];
             /** Key */
             key: string;
             /** Label */
             label: string;
             /** Type */
             type: string;
+        };
+        /** Tree */
+        Tree: {
+            /** Id */
+            id: string | null;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "NEW" | "MIGRATION";
+            /** Nodes */
+            nodes: components["schemas"]["app__modules__breakdown__Node"][];
+            /**
+             * Project Id
+             * Format: uuid
+             */
+            project_id: string;
+            target: components["schemas"]["Target"] | null;
+            /** Version */
+            version: number;
         };
         /**
          * UnfinishedAttempt
@@ -7398,6 +7707,93 @@ export interface components {
             /** Slug */
             slug: string;
         };
+        /** WritePlan */
+        WritePlan: {
+            /** Blockers */
+            blockers: components["schemas"]["Finding"][];
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
+            /** Items */
+            items: components["schemas"]["PlanItem"][];
+            /** Jira Writes */
+            jira_writes: number;
+            /** Ready */
+            ready: boolean;
+            /** Schema Version */
+            schema_version: number | null;
+        };
+        /** Node */
+        app__modules__breakdown__Node: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By */
+            created_by: string;
+            /** Field Origins */
+            field_origins: {
+                [key: string]: "user" | "ai";
+            };
+            /** Fields */
+            fields: {
+                [key: string]: unknown;
+            };
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Jira Key */
+            jira_key: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "epic" | "story" | "subtask";
+            /** Match */
+            match: {
+                [key: string]: unknown;
+            } | null;
+            /** Model */
+            model: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "user" | "ai" | "imported";
+            /** Original Description */
+            original_description: string;
+            /** Parent Id */
+            parent_id: string | null;
+            /** Position */
+            position: number;
+            /** Ref */
+            ref: string;
+            /** Revision */
+            revision: number;
+            /** Source Refs */
+            source_refs: {
+                [key: string]: unknown;
+            }[];
+            /** Title */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Updated By */
+            updated_by: string;
+            /** Validation */
+            validation: components["schemas"]["Finding"][];
+            /** Version */
+            version: number;
+        };
         /** Citation */
         app__modules__code__Citation: {
             /** Blob Sha */
@@ -7416,6 +7812,25 @@ export interface components {
             permalink: string;
             /** Repository */
             repository: string;
+        };
+        /** Node */
+        app__modules__graph__Node: {
+            /** Asserted By */
+            asserted_by: number;
+            /** Attributes */
+            attributes: {
+                [key: string]: unknown;
+            };
+            /** Degree */
+            degree: number;
+            /** Items */
+            items: components["schemas"]["Item-Output"][];
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Type */
+            type: string;
         };
         /** Citation */
         app__modules__knowledge__Citation: {
@@ -9326,6 +9741,327 @@ export interface operations {
             };
             /** @description problem+json */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_tree_v1_projects__project_id__breakdown_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Tree"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_node_v1_projects__project_id__breakdown_nodes_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NodeCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["app__modules__breakdown__Node"];
+                };
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    update_node_v1_projects__project_id__breakdown_nodes__node_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: string | null;
+            };
+            path: {
+                project_id: string;
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NodeUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["app__modules__breakdown__Node"];
+                };
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    node_revisions_v1_projects__project_id__breakdown_nodes__node_id__revisions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeRevision"][];
+                };
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_plan_v1_projects__project_id__breakdown_plan_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WritePlan"];
+                };
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_target_v1_projects__project_id__breakdown_target_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: string | null;
+            };
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TargetUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Tree"];
+                };
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description problem+json */
+            428: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -3568,6 +3568,35 @@
         "title": "FileResult",
         "type": "object"
       },
+      "Finding": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field"
+          }
+        },
+        "required": [
+          "code",
+          "detail"
+        ],
+        "title": "Finding",
+        "type": "object"
+      },
       "FindingOut": {
         "properties": {
           "citations": {
@@ -4723,7 +4752,37 @@
         "title": "IssueLink",
         "type": "object"
       },
-      "Item": {
+      "Item-Input": {
+        "additionalProperties": false,
+        "properties": {
+          "assumption": {
+            "default": false,
+            "title": "Assumption",
+            "type": "boolean"
+          },
+          "cites": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 20,
+            "title": "Cites",
+            "type": "array"
+          },
+          "text": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "Item",
+        "type": "object"
+      },
+      "Item-Output": {
         "properties": {
           "external_id": {
             "title": "External Id",
@@ -6555,51 +6614,48 @@
         "title": "Neighbour",
         "type": "object"
       },
-      "Node": {
+      "NodeCreate": {
+        "additionalProperties": false,
         "properties": {
-          "asserted_by": {
-            "title": "Asserted By",
-            "type": "integer"
-          },
-          "attributes": {
-            "additionalProperties": true,
-            "title": "Attributes",
-            "type": "object"
-          },
-          "degree": {
-            "title": "Degree",
-            "type": "integer"
-          },
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/Item"
-            },
-            "title": "Items",
-            "type": "array"
-          },
-          "key": {
-            "title": "Key",
+          "description": {
+            "default": "",
+            "maxLength": 20000,
+            "title": "Description",
             "type": "string"
           },
-          "label": {
-            "title": "Label",
+          "kind": {
+            "enum": [
+              "epic",
+              "story",
+              "subtask"
+            ],
+            "title": "Kind",
             "type": "string"
           },
-          "type": {
-            "title": "Type",
+          "parent_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "title": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Title",
             "type": "string"
           }
         },
         "required": [
-          "key",
-          "type",
-          "label",
-          "attributes",
-          "items",
-          "asserted_by",
-          "degree"
+          "kind",
+          "title"
         ],
-        "title": "Node",
+        "title": "NodeCreate",
         "type": "object"
       },
       "NodeDetail": {
@@ -6619,7 +6675,7 @@
             "type": "object"
           },
           "node": {
-            "$ref": "#/components/schemas/Node"
+            "$ref": "#/components/schemas/app__modules__graph__Node"
           },
           "outgoing": {
             "items": {
@@ -6638,11 +6694,277 @@
         "title": "NodeDetail",
         "type": "object"
       },
+      "NodeFields": {
+        "additionalProperties": false,
+        "description": "Every field is optional: a one-line Epic is a valid draft. Lists keep their order.",
+        "properties": {
+          "acceptance_criteria": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Item-Input"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acceptance Criteria"
+          },
+          "assumptions": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Item-Input"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assumptions"
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "enum": [
+                  "high",
+                  "medium",
+                  "low"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence"
+          },
+          "dependencies": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Item-Input"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dependencies"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 20000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "done_criteria": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Item-Input"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Done Criteria"
+          },
+          "evidence_needed": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Item-Input"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Needed"
+          },
+          "expected_results": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Item-Input"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Results"
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Goal"
+          },
+          "implementation_plan": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Item-Input"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Implementation Plan"
+          },
+          "interfaces": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Item-Input"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interfaces"
+          },
+          "jira_fields": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "maxLength": 2000,
+                  "type": "string"
+                },
+                "maxProperties": 30,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jira Fields"
+          },
+          "non_goals": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Item-Input"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Non Goals"
+          },
+          "open_questions": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Item-Input"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open Questions"
+          },
+          "risks": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Item-Input"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Risks"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Item-Input"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope"
+          },
+          "tests": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Tests"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "user_problem": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Problem"
+          }
+        },
+        "title": "NodeFields",
+        "type": "object"
+      },
       "NodePage": {
         "properties": {
           "items": {
             "items": {
-              "$ref": "#/components/schemas/Node"
+              "$ref": "#/components/schemas/app__modules__graph__Node"
             },
             "title": "Items",
             "type": "array"
@@ -6664,6 +6986,111 @@
           "next"
         ],
         "title": "NodePage",
+        "type": "object"
+      },
+      "NodeRevision": {
+        "properties": {
+          "cause": {
+            "title": "Cause",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "field_origins": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Field Origins",
+            "type": "object"
+          },
+          "fields": {
+            "additionalProperties": true,
+            "title": "Fields",
+            "type": "object"
+          },
+          "match": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Match"
+          },
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "n",
+          "parent_id",
+          "title",
+          "fields",
+          "field_origins",
+          "match",
+          "cause",
+          "created_by",
+          "created_at"
+        ],
+        "title": "NodeRevision",
+        "type": "object"
+      },
+      "NodeUpdate": {
+        "additionalProperties": false,
+        "description": "Only the keys sent change; a field sent as null is cleared. Every field sent becomes a human field.",
+        "properties": {
+          "fields": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NodeFields"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "title": "NodeUpdate",
         "type": "object"
       },
       "Note": {
@@ -7532,6 +7959,89 @@
           "revision_id"
         ],
         "title": "PinnedSource",
+        "type": "object"
+      },
+      "PlanItem": {
+        "properties": {
+          "action": {
+            "enum": [
+              "create",
+              "update",
+              "reuse"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "blockers": {
+            "items": {
+              "$ref": "#/components/schemas/Finding"
+            },
+            "title": "Blockers",
+            "type": "array"
+          },
+          "issue_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue Type"
+          },
+          "jira_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jira Key"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "node_id": {
+            "format": "uuid",
+            "title": "Node Id",
+            "type": "string"
+          },
+          "parent_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Ref"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "node_id",
+          "ref",
+          "kind",
+          "title",
+          "action",
+          "issue_type",
+          "parent_ref",
+          "jira_key",
+          "blockers"
+        ],
+        "title": "PlanItem",
         "type": "object"
       },
       "PlanRequest": {
@@ -11839,6 +12349,81 @@
         "title": "SyncStatus",
         "type": "object"
       },
+      "Target": {
+        "properties": {
+          "jira_key": {
+            "title": "Jira Key",
+            "type": "string"
+          },
+          "jira_source_id": {
+            "format": "uuid",
+            "title": "Jira Source Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "pinned_schema_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pinned Schema Version"
+          },
+          "schema_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schema Version"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "jira_source_id",
+          "jira_key",
+          "name",
+          "status",
+          "schema_version",
+          "pinned_schema_version"
+        ],
+        "title": "Target",
+        "type": "object"
+      },
+      "TargetUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "jira_source_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jira Source Id"
+          }
+        },
+        "required": [
+          "jira_source_id"
+        ],
+        "title": "TargetUpdate",
+        "type": "object"
+      },
       "TaskInfo": {
         "properties": {
           "description": {
@@ -12127,6 +12712,67 @@
         "title": "TenantUsage",
         "type": "object"
       },
+      "Tests": {
+        "additionalProperties": false,
+        "properties": {
+          "boundary": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Item-Input"
+            },
+            "maxItems": 50,
+            "title": "Boundary",
+            "type": "array"
+          },
+          "integration": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Item-Input"
+            },
+            "maxItems": 50,
+            "title": "Integration",
+            "type": "array"
+          },
+          "negative": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Item-Input"
+            },
+            "maxItems": 50,
+            "title": "Negative",
+            "type": "array"
+          },
+          "positive": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Item-Input"
+            },
+            "maxItems": 50,
+            "title": "Positive",
+            "type": "array"
+          },
+          "regression": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Item-Input"
+            },
+            "maxItems": 50,
+            "title": "Regression",
+            "type": "array"
+          },
+          "security": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Item-Input"
+            },
+            "maxItems": 50,
+            "title": "Security",
+            "type": "array"
+          }
+        },
+        "title": "Tests",
+        "type": "object"
+      },
       "ToolCallIn": {
         "additionalProperties": false,
         "properties": {
@@ -12282,7 +12928,7 @@
             "type": "array"
           },
           "item": {
-            "$ref": "#/components/schemas/Item"
+            "$ref": "#/components/schemas/Item-Output"
           },
           "key": {
             "title": "Key",
@@ -12306,6 +12952,66 @@
           "hops"
         ],
         "title": "TracePath",
+        "type": "object"
+      },
+      "Tree": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "mode": {
+            "enum": [
+              "NEW",
+              "MIGRATION"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/app__modules__breakdown__Node"
+            },
+            "title": "Nodes",
+            "type": "array"
+          },
+          "project_id": {
+            "format": "uuid",
+            "title": "Project Id",
+            "type": "string"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Target"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "mode",
+          "version",
+          "target",
+          "nodes"
+        ],
+        "title": "Tree",
         "type": "object"
       },
       "UnfinishedAttempt": {
@@ -13063,6 +13769,232 @@
         "title": "WorkspaceCreate",
         "type": "object"
       },
+      "WritePlan": {
+        "properties": {
+          "blockers": {
+            "items": {
+              "$ref": "#/components/schemas/Finding"
+            },
+            "title": "Blockers",
+            "type": "array"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PlanItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "jira_writes": {
+            "title": "Jira Writes",
+            "type": "integer"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          },
+          "schema_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schema Version"
+          }
+        },
+        "required": [
+          "ready",
+          "blockers",
+          "counts",
+          "items",
+          "schema_version",
+          "jira_writes"
+        ],
+        "title": "WritePlan",
+        "type": "object"
+      },
+      "app__modules__breakdown__Node": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "field_origins": {
+            "additionalProperties": {
+              "enum": [
+                "user",
+                "ai"
+              ],
+              "type": "string"
+            },
+            "title": "Field Origins",
+            "type": "object"
+          },
+          "fields": {
+            "additionalProperties": true,
+            "title": "Fields",
+            "type": "object"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "jira_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jira Key"
+          },
+          "kind": {
+            "enum": [
+              "epic",
+              "story",
+              "subtask"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "match": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Match"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "origin": {
+            "enum": [
+              "user",
+              "ai",
+              "imported"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "original_description": {
+            "title": "Original Description",
+            "type": "string"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "source_refs": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Source Refs",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "updated_by": {
+            "title": "Updated By",
+            "type": "string"
+          },
+          "validation": {
+            "items": {
+              "$ref": "#/components/schemas/Finding"
+            },
+            "title": "Validation",
+            "type": "array"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "parent_id",
+          "kind",
+          "ref",
+          "position",
+          "origin",
+          "title",
+          "fields",
+          "field_origins",
+          "original_description",
+          "source_refs",
+          "model",
+          "match",
+          "jira_key",
+          "validation",
+          "revision",
+          "version",
+          "created_by",
+          "created_at",
+          "updated_by",
+          "updated_at"
+        ],
+        "title": "Node",
+        "type": "object"
+      },
       "app__modules__code__Citation": {
         "properties": {
           "blob_sha": {
@@ -13109,6 +14041,53 @@
           "permalink"
         ],
         "title": "Citation",
+        "type": "object"
+      },
+      "app__modules__graph__Node": {
+        "properties": {
+          "asserted_by": {
+            "title": "Asserted By",
+            "type": "integer"
+          },
+          "attributes": {
+            "additionalProperties": true,
+            "title": "Attributes",
+            "type": "object"
+          },
+          "degree": {
+            "title": "Degree",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Item-Output"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "type",
+          "label",
+          "attributes",
+          "items",
+          "asserted_by",
+          "degree"
+        ],
+        "title": "Node",
         "type": "object"
       },
       "app__modules__knowledge__Citation": {
@@ -15926,6 +16905,433 @@
         "summary": "Export the project's audit events as NDJSON (at most 93 days). Audited",
         "tags": [
           "audit"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/breakdown": {
+      "get": {
+        "operationId": "get_tree_v1_projects__project_id__breakdown_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Tree"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "The project's breakdown tree, checked against its Jira target",
+        "tags": [
+          "breakdown"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/breakdown/nodes": {
+      "post": {
+        "operationId": "create_node_v1_projects__project_id__breakdown_nodes_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/app__modules__breakdown__Node"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "problem+json"
+          },
+          "404": {
+            "description": "problem+json"
+          },
+          "409": {
+            "description": "problem+json"
+          },
+          "422": {
+            "description": "problem+json"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Add an Epic, a Story under an Epic, or a Subtask under a Story by hand. Contributors",
+        "tags": [
+          "breakdown"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/breakdown/nodes/{node_id}": {
+      "patch": {
+        "operationId": "update_node_v1_projects__project_id__breakdown_nodes__node_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "node_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Node Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/app__modules__breakdown__Node"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "problem+json"
+          },
+          "404": {
+            "description": "problem+json"
+          },
+          "409": {
+            "description": "problem+json"
+          },
+          "412": {
+            "description": "problem+json"
+          },
+          "422": {
+            "description": "problem+json"
+          },
+          "428": {
+            "description": "problem+json"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Edit a node's title and contract fields; each field sent becomes a human field. Contributors",
+        "tags": [
+          "breakdown"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/breakdown/nodes/{node_id}/revisions": {
+      "get": {
+        "operationId": "node_revisions_v1_projects__project_id__breakdown_nodes__node_id__revisions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "node_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Node Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/NodeRevision"
+                  },
+                  "title": "Response Node Revisions V1 Projects  Project Id  Breakdown Nodes  Node Id  Revisions Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "problem+json"
+          },
+          "404": {
+            "description": "problem+json"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Every revision of a node, oldest first",
+        "tags": [
+          "breakdown"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/breakdown/plan": {
+      "get": {
+        "operationId": "get_plan_v1_projects__project_id__breakdown_plan_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WritePlan"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "problem+json"
+          },
+          "404": {
+            "description": "problem+json"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "What publishing would do, node by node, and what blocks it. Read-only: never writes to Jira",
+        "tags": [
+          "breakdown"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/breakdown/target": {
+      "put": {
+        "operationId": "put_target_v1_projects__project_id__breakdown_target_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TargetUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Tree"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "problem+json"
+          },
+          "404": {
+            "description": "problem+json"
+          },
+          "409": {
+            "description": "problem+json"
+          },
+          "412": {
+            "description": "problem+json"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "428": {
+            "description": "problem+json"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Choose the Jira project the tree would be published to; pins its current schema. Contributors",
+        "tags": [
+          "breakdown"
         ]
       }
     },

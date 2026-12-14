@@ -123,3 +123,21 @@ def test_site_outside_allowlist_is_refused_before_any_call(fake):
         with pytest.raises(EgressDenied):
             provider(fake, site=site)
     assert fake.calls == []
+
+
+def test_create_metadata_lists_required_fields_on_cloud_and_data_center(fake):
+    """INPROOM-313: the create screen of an issue type, Cloud ("fields") and Data Center ("values")."""
+    fake.projects["ABC"].required_fields["10001"] = [
+        {"fieldId": "customfield_200", "name": "Team", "required": True, "schema": {"type": "option"}}
+    ]
+    story = {f.id: f for f in provider(fake).create_fields("ABC", "10001")}
+    assert story["summary"].required and not story["summary"].has_default
+    assert story["reporter"].required and story["reporter"].has_default
+    assert not story["description"].required and story["customfield_200"].name == "Team"
+    dc = JiraProvider(
+        "https://jira.corp.example.com", Secret(fj.DC_PAT), transport=fake.transport(), sleep=lambda s: None
+    )
+    assert {f.id for f in dc.create_fields("ABC", "10003")} >= {"summary", "parent"}  # a sub-task needs it
+    fake.createmeta_down = True
+    with pytest.raises(ProviderUnavailable):
+        provider(fake).create_fields("ABC", "10001")
