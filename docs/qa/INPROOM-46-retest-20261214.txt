@@ -1,0 +1,95 @@
+INPROOM-46 final QA retest — 14 December 2026 (Asia/Kolkata)
+Verdict: PASS. INPROOM-309, 310, 311, 312 and story INPROOM-46 validated for Done.
+
+Baseline and approach
+- Read docs/AGENTS.md again; ordinary engineering/functional regression checks.
+- New isolated checkout: /tmp/inproom46-retest-20261214
+- Tested main 2dbe90f1c0417859750a299451fcb5da5c726753.
+- Fix commits: 081e49d (310), 2fffc72 (309), 07b7dbb (311), 2b94f50
+  (312); runbook eaba3c8. Latest commit only commits the original QA probes.
+- Original independent probe matches the now-committed probe byte for byte.
+- Independently verified both CI runs successful:
+  https://github.com/aanaruna78/inproom/actions/runs/49213839902
+  at eaba3c88473160bb6c2346aa675aacad4c090298, and
+  https://github.com/aanaruna78/inproom/actions/runs/49214800068
+  at tested main 2dbe90f1c0417859750a299451fcb5da5c726753.
+- Dedicated local QA PostgreSQL through migration 0047, object store, Keycloak,
+  real API/worker and production Next build, fake model/providers and scanner.
+
+Results
+1. API / feature suite: 86 passed, 1 deprecation warning in 36.01s:
+   - 3 original independent acceptance probes now pass.
+   - 83 intake, rule, analysis, resilience, ordinary authorization and scan tests pass.
+2. Requirement-route role boundary / tenant isolation: 129 passed,
+   816 unrelated deselected, 1 deprecation warning in 33.67s.
+   This retest uses the default route permission boundary selection, not the
+   546-case full-role expansion performed in the original QA.
+3. Schema consistency and forced RLS/policy presence: 2 passed, 12 deselected,
+   3 existing tooling warnings in 0.79s.
+4. Playwright requirements journey: 1 passed; test 27.8s, total 47.3s.
+   Includes new document/typed citation navigation assertions and serious/critical
+   axe checks, plus upload/type/analyze/review/approve, short input, stale state,
+   role controls and concurrent edits.
+5. Ruff lint + format, web typecheck, OpenAPI/process contracts,
+   RBAC documentation and generated API types: all passed.
+
+Bug-by-bug revalidation
+INPROOM-309: PASS.
+The original hidden-source probe passes. Additional regressions confirm generated
+requirement text/original_text and finding detail are null when withheld; hidden
+anchors contain only kind/withheld/reason; analysis, baseline and history omit the
+source content and identifying citation details. Stored baseline digest remains
+unchanged. Approval refuses hidden kept requirements with BASELINE_NOT_READY.
+
+INPROOM-310: PASS.
+The original classification-cap probe passes. Additional regression verifies
+CLASSIFICATION_EXCEEDS_PROJECT withholding, inaccessible input excluded from fake
+model requests and source_inaccessible finding, then visibility returns when the
+policy is restored. Source review confirms reads and gather share central
+access_reason through hidden_reason.
+
+INPROOM-311: PASS.
+The original outside-replacement re-analysis probe passes. Additional regressions
+confirm a new draft revision pins seq2, old revision still pins seq1, old analysis
+revision stays immutable, new analysis succeeds and is non-stale. A replacement
+racing queued work completes with an actionable finding rather than waiting;
+subsequent analysis uses the new revision.
+
+INPROOM-312: PASS.
+Browser clicked the non-first Retention section citation. Exactly the cited section
+is selected with aria-current=location, contains the expected text, is in viewport,
+and URL hash matches the section anchor; the first section is unselected.
+Typed-text citation selects p-1. Axe serious/critical checks pass on source page.
+Visually inspected requirements-2b-cited-section.png: correct pinned Notes revision1,
+Retention section highlighted and marked cited; first section unselected.
+
+Evidence files
+- api.txt, roles.txt, schema.txt, checks.txt, browser.txt
+- qa_inproom46.py (original independent reproduction tests)
+- requirements.spec.ts (executed browser assertions)
+- Six screenshots including the new cited-section view.
+- This report. Logs contain warnings from dependencies/build tooling, no failures.
+
+Reproduction commands
+From isolated checkout, load local .env without printing credentials; point
+INPROOM_TEST_DATABASE_URL at a dedicated migrated test database and object store.
+For API fixture tests, clear INPROOM_MODELS and INPROOM_MODEL_ROUTES.
+cd apps/api
+uv run pytest -q tests/qa_inproom46.py tests/test_requirements_intake_integration.py tests/test_requirements_rules_unit.py tests/test_requirements_analysis_integration.py tests/test_requirements_resilience_integration.py tests/security/test_requirements_security.py tests/test_scan_unit.py --tb=short
+uv run pytest -q tests/security/test_rbac_matrix.py tests/security/test_tenant_isolation.py -k requirements --tb=short
+uv run pytest -q tests/test_rls_integration.py -k 'test_code_schema_matches_migrated_database or test_rls_forced_and_policy_present_on_every_table' --tb=short
+From checkout root: make lint contracts-check rbac-matrix-check
+From apps/web: npm run gen:api:check
+With local model/provider/Keycloak configuration: npx playwright test requirements.spec.ts --reporter=list
+
+Limits / changes / cleanup
+- Focused retest; full repository daily suite and full 546-case role expansion were
+  not rerun locally. CI success independently verified; no skipped test claimed.
+- Fake model/provider/clamd only. No paid real-model quality evaluation, real
+  ClamAV service or live provider writes. No offensive/intrusive assessment, per
+  AGENTS.md.
+- Added this QA report only; no application edits, commit, push or deployment.
+  Preserved original workspace edits and initial QA artifacts.
+- Temporary browser-created servers stopped by Playwright; temporary local
+  Keycloak forward and QA-only dependency symlink removed after testing.
+- Implementation subtasks 305–308 already Done; no remaining linked QA blocker.
