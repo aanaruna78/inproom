@@ -22,6 +22,7 @@ from sqlalchemy import Connection, select, update
 from app import audit
 from app.api_errors import ApiError
 from app.breakdown import generate as gen
+from app.breakdown import match as mt
 from app.breakdown.validate import PUBLISHER_FILLS, issue_type_for
 from app.db import tenant_session
 from app.db_schema import (
@@ -178,6 +179,8 @@ def prepare(
     """The model request for a step, built inside the transaction; the call itself happens outside it."""
     project = _project(conn, run)
     key = step["key"]
+    if key.startswith("match"):
+        return prepare_match(conn, run, project, target, int(key.split(":")[1]))
     if key == "outline":
         visible, excluded = baseline_requirements(conn, project, run["baseline_id"])
         if run["action"] == "suggest_missing":
@@ -320,6 +323,8 @@ def store(
 ) -> list[dict]:
     """Write the step's suggestions; return the steps it adds."""
     key = step["key"]
+    if key.startswith("match"):
+        return store_match(conn, run, prepared, out, model)
     s = breakdown_suggestions.c
     conn.execute(  # a retried step supersedes its own earlier output
         update(breakdown_suggestions)
@@ -429,7 +434,181 @@ def store(
     return added
 
 
+# ---------------------------------------------------------------- MIGRATION matching (INPROOM-315)
+
+
+def _match_targets(conn: Connection, run: dict[str, Any]) -> list[dict[str, Any]]:
+    """What the run matches, in a stable order: for a `match` run the tree's Epics and Stories without a
+    decision (or the one node asked for); otherwise the Epics and Stories this run proposed."""
+    if run["action"] == "match":
+        n = breakdown_nodes.c
+        stmt = select(breakdown_nodes).where(n.tree_id == run["tree_id"], n.kind.in_(("epic", "story")))
+        if run["node_id"]:
+            stmt = stmt.where(n.id == run["node_id"])
+        rows = [dict(r) for r in conn.execute(stmt.order_by(n.created_at, n.id)).mappings()]
+        if not run["node_id"]:
+            rows = [r for r in rows if mt.needs_match(r["match"])]
+        return [
+            {
+                "ref": ("node", r["id"]),
+                "kind": r["kind"],
+                "title": r["title"],
+                "summary": (r["fields"] or {}).get("description") or r["original_description"],
+                "parent": ("node", r["parent_id"]) if r["parent_id"] else None,
+            }
+            for r in rows
+        ]
+    s = breakdown_suggestions.c
+    rows = [
+        dict(r)
+        for r in conn.execute(
+            select(breakdown_suggestions)
+            .where(s.run_id == run["id"], s.kind == "child", s.state == "pending")
+            .order_by(s.created_at, s.id)
+        ).mappings()
+    ]
+    out = []
+    for r in rows:
+        if r["payload"]["kind"] not in ("epic", "story"):
+            continue
+        parent = None
+        if r["parent_suggestion_id"]:
+            parent = ("suggestion", r["parent_suggestion_id"])
+        elif r["node_id"]:
+            parent = ("node", r["node_id"])
+        out.append(
+            {
+                "ref": ("suggestion", r["id"]),
+                "kind": r["payload"]["kind"],
+                "title": r["payload"]["title"],
+                "summary": (r["payload"]["fields"] or {}).get("description") or "",
+                "parent": parent,
+            }
+        )
+    return out
+
+
+def _parent_key(conn: Connection, parent: tuple[str, Any] | None) -> str | None:
+    """The Jira key the item's parent is (or is proposed to be) matched to."""
+    if parent is None:
+        return None
+    table = breakdown_nodes if parent[0] == "node" else breakdown_suggestions
+    m = conn.execute(select(table.c.match).where(table.c.id == parent[1])).scalar()
+    if not m:
+        return None
+    if parent[0] == "node":
+        return m.get("jira_key") if m.get("decision") in ("reuse", "update") else None
+    return m.get("jira_key") if m.get("classification") in ("reuse", "update") else None
+
+
+def prepare_match(
+    conn: Connection, run: dict[str, Any], project: dict[str, Any], target: dict[str, Any] | None, offset: int
+) -> dict:
+    """Phase one of a match step, inside the transaction: the batch, and whether it can be trusted now."""
+    every = _match_targets(conn, run)
+    batch = every[offset : offset + mt.BATCH]
+    blockers = mt.freshness(conn, project, target)
+    return {
+        "task": mt.BREAKDOWN_MATCH,
+        "match": True,
+        "batch": batch,
+        "more": offset + mt.BATCH < len(every),
+        "offset": offset,
+        "blockers": blockers,
+        "source_id": target["source_id"] if target else None,
+        "excluded": run["progress"].get("excluded", []),
+        "empty": False,
+        "no_call": True,  # until candidates say otherwise
+    }
+
+
+def embed_titles(tenant: Any, project: dict[str, Any], titles: list[str], trace: str) -> list | None:
+    """Query vectors for the titles, outside any transaction; None when the policy or the embedder says no
+    (matching then uses keyword search and title overlap only)."""
+    from app.connectors.base import RateLimited
+    from app.content.embeddings import EmbeddingRejected, EmbeddingUnavailable, embedder_allowed
+    from app.models.contract import ModelError
+    from app.modules.embedding_keys import embed
+    from app.modules.model_policy import effective
+
+    if not titles:
+        return None
+    with tenant_session(tenant) as conn:
+        if not embedder_allowed(effective(conn, tenant, project)):
+            return None
+    try:
+        embedder, vectors, _ = embed(tenant, project["id"], titles, "query", trace)
+    except (ModelError, RateLimited, EmbeddingUnavailable, EmbeddingRejected) as exc:
+        log.info("breakdown matching without semantic search: %s", type(exc).__name__)
+        return None
+    return [(embedder, v) for v in vectors]
+
+
+def with_candidates(conn: Connection, project: dict[str, Any], prepared: dict, vectors: list | None) -> dict:
+    """Phase two, inside a transaction: each item's candidates, and the model request when any has some."""
+    items = []
+    if not prepared["blockers"]:
+        pools = {k: mt.allowed_rows(conn, project, k) for k in ("epic", "story")}
+        for i, target in enumerate(prepared["batch"], start=1):
+            rows = pools[target["kind"]]
+            hits = mt.searched(
+                conn,
+                project,
+                prepared["source_id"],
+                target["title"],
+                vectors[i - 1] if vectors else None,
+            )
+            parent_key = _parent_key(conn, target["parent"])
+            under = [r for r in rows if parent_key and r["parent_key"] == parent_key]
+            others = [r for r in rows if not (parent_key and r["parent_key"] == parent_key)]
+            chosen = (mt.rank(target["title"], under, hits) + mt.rank(target["title"], others, hits))[
+                : mt.MAX_CANDIDATES
+            ]
+            items.append(
+                {
+                    "id": i,
+                    "kind": target["kind"],
+                    "title": target["title"],
+                    "summary": target["summary"],
+                    "candidates": [mt.candidate_body(j, r) for j, r in enumerate(chosen, start=1)],
+                }
+            )
+    asked = [i for i in items if i["candidates"]]
+    prepared = prepared | {"items": items, "no_call": not asked}
+    if asked:
+        sent, scrubbed = mt.match_request(asked)
+        prepared |= {
+            "sent": sent,
+            "scrubbed": scrubbed,
+            "output": mt.MatchOutput,
+            "check": mt.match_check(asked),
+        }
+    return prepared
+
+
+def store_match(
+    conn: Connection, run: dict[str, Any], prepared: dict, out: Any, model: dict | None
+) -> list[dict]:
+    answers = {m.item: m for m in out.matches} if out is not None else {}
+    items = prepared.get("items") or [None] * len(prepared["batch"])
+    for target, item in zip(prepared["batch"], items, strict=True):
+        if prepared["blockers"]:
+            result = mt.unverified(prepared["blockers"])
+        else:
+            result = mt.settle(item, answers.get(item["id"]) if item["candidates"] else None, model)
+        kind, ident = target["ref"]
+        table = breakdown_nodes if kind == "node" else breakdown_suggestions
+        conn.execute(update(table).where(table.c.id == ident).values(match=result))
+    if prepared["more"]:
+        return [{"key": f"match:{prepared['offset'] + mt.BATCH}", "state": "todo"}]
+    return []
+
+
 # ---------------------------------------------------------------- the handler
+
+
+class _NoCall(Exception):
+    """A step that needs no model call (a match batch with no candidates, or one that cannot be trusted)."""
 
 
 @handler("breakdown")
@@ -479,7 +658,14 @@ def run_breakdown(ctx: JobContext) -> dict[str, Any]:
             progress=progress,
         )
         queue.still_ours(conn, job)
+    if prepared.get("match"):  # candidates need a query embedding first, made outside any transaction
+        titles = [t["title"] for t in prepared["batch"]]
+        vectors = None if prepared["blockers"] else embed_titles(ctx.tenant, project, titles, trace)
+        with tenant_session(ctx.tenant) as conn:
+            prepared = with_candidates(conn, project, prepared, vectors)
     try:
+        if prepared.get("no_call"):
+            raise _NoCall
         out = model_runs.run_typed(
             principal,
             run["project_id"],
@@ -491,6 +677,8 @@ def run_breakdown(ctx: JobContext) -> dict[str, Any]:
             trace,
             prepared["scrubbed"],
         )
+    except _NoCall:
+        out = None
     except ApiError as exc:
         with tenant_session(ctx.tenant) as conn:
             run = _lock(conn, job["source_id"])
@@ -509,12 +697,16 @@ def run_breakdown(ctx: JobContext) -> dict[str, Any]:
                 step=step["key"],
                 **hint,
             )
-    model = {
-        "task": prepared["task"].name,
-        "prompt_version": prepared["task"].prompt_version,
-        "model": out.model,
-        "call_id": str(out.call_id),
-    }
+    model = (
+        {
+            "task": prepared["task"].name,
+            "prompt_version": prepared["task"].prompt_version,
+            "model": out.model,
+            "call_id": str(out.call_id),
+        }
+        if out is not None
+        else None
+    )
     with tenant_session(ctx.tenant) as conn:
         run = _lock(conn, job["source_id"])
         if run is None or run["status"] != "running":
@@ -523,8 +715,15 @@ def run_breakdown(ctx: JobContext) -> dict[str, Any]:
         if _next(run) is None or _next(run)["key"] != step["key"]:  # another execution did this step
             queue.finish(conn, job, {"skipped": "step done"})
             return {"skipped": "step done"}
-        added = store(conn, run, step, prepared, out.output, model)
+        added = store(conn, run, step, prepared, out.output if out else None, model)
         steps = [s | {"state": "done"} if s["key"] == step["key"] else s for s in run["steps"]] + added
+        if (  # a MIGRATION project matches what the run proposed against Jira, once everything is proposed
+            project["mode"] == "MIGRATION"
+            and run["action"] != "match"
+            and all(s["state"] == "done" for s in steps)
+            and not any(s["key"].startswith("match") for s in steps)
+        ):
+            steps.append({"key": "match:0", "state": "todo"})
         done = sum(1 for s in steps if s["state"] == "done")
         progress = conn.execute(
             select(breakdown_runs.c.progress).where(breakdown_runs.c.id == run["id"])
@@ -534,7 +733,7 @@ def run_breakdown(ctx: JobContext) -> dict[str, Any]:
             run,
             steps=steps,
             progress=progress | {"done": done, "total": len(steps)},
-            calls=[*run["calls"], {"step": step["key"]} | model],
+            calls=[*run["calls"], {"step": step["key"]} | model] if model else run["calls"],
         )
         queue.enqueue(conn, run["tenant_id"], run["project_id"], "breakdown", run["id"], "manual")
         queue.finish(conn, job, {"step": step["key"], "added": len(added)})

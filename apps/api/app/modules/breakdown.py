@@ -184,6 +184,7 @@ class PlanItem(BaseModel):
     action: Literal["create", "update", "reuse"]
     issue_type: str | None
     parent_ref: str | None
+    parent_jira_key: str | None = None  # INPROOM-315: the parent reuses or updates this Jira issue
     jira_key: str | None
     blockers: list[Finding]
 
@@ -738,4 +739,12 @@ def get_plan(request: Request, principal: CurrentPrincipal, project_id: uuid.UUI
         nodes = load_nodes(conn, tree["id"] if tree else None)
         for n in nodes:
             n["validation"] = validate(n["kind"], n["fields"] or {}, target)
-        return write_plan.build(nodes, target, tree["schema_version"] if tree else None)
+        extra: list[dict[str, str]] = []
+        if access.project["mode"] == "MIGRATION":  # INPROOM-315: matched against the existing Jira scope
+            from app.breakdown import match as mt
+
+            extra = mt.freshness(conn, access.project, target) if nodes else []
+            per_node = mt.node_blockers(conn, access.project, nodes)
+            for n in nodes:
+                n["match_blockers"] = per_node.get(n["id"], [])
+        return write_plan.build(nodes, target, tree["schema_version"] if tree else None, extra)

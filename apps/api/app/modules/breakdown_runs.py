@@ -49,7 +49,7 @@ router = APIRouter(tags=["breakdown"])
 
 class RunCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    action: Literal["generate", "expand", "regenerate", "suggest_missing"]
+    action: Literal["generate", "expand", "regenerate", "suggest_missing", "match"]
     baseline_id: uuid.UUID | None = None
     node_id: uuid.UUID | None = None
     include_children: bool = False  # regenerate: propose its children again too
@@ -91,8 +91,8 @@ def _baseline(conn: Connection, project_id: uuid.UUID, baseline_id: uuid.UUID | 
     BASE + "/runs",
     response_model=Run,
     status_code=202,
-    summary="Queue a generation run: generate, expand, regenerate or suggest_missing. It only suggests. "
-    "Contributors",
+    summary="Queue a generation run: generate, expand, regenerate, suggest_missing or (MIGRATION) match. "
+    "It only suggests. Contributors",
     responses={s: PROBLEM for s in (403, 404, 409, 422)},
 )
 def create_run(
@@ -116,6 +116,26 @@ def create_run(
                     "No requirement of this baseline is visible to you: its sources are hidden",
                 )
             steps = [{"key": "outline", "state": "todo"}]
+        elif p.action == "match":  # INPROOM-315: MIGRATION projects only
+            if access.project["mode"] != "MIGRATION":
+                raise conflict(
+                    "NOT_A_MIGRATION_PROJECT", "Only MIGRATION projects match against existing Jira issues"
+                )
+            n = breakdown_nodes.c
+            stmt = select(n.id, n.kind, n.match).where(n.tree_id == tree["id"], n.kind.in_(("epic", "story")))
+            if p.node_id is not None:
+                node = load_node(conn, project_id, p.node_id)
+                if node["kind"] == "subtask":
+                    raise unprocessable("CANNOT_MATCH", "Subtasks follow their Story; match the Story")
+                stmt = stmt.where(n.id == p.node_id)
+            from app.breakdown.match import needs_match
+
+            todo = [r for r in conn.execute(stmt).mappings() if p.node_id or needs_match(r["match"])]
+            if not todo:
+                raise conflict(
+                    "NOTHING_TO_MATCH", "Every Epic and Story is matched; ask for one node to match it again"
+                )
+            steps = [{"key": "match:0", "state": "todo"}]
         else:
             if p.node_id is None:
                 raise unprocessable("NODE_REQUIRED", f"{p.action} needs node_id")
@@ -293,6 +313,7 @@ def accept_child(
             field_origins=dict.fromkeys(p["fields"], "ai"),
             source_refs=p["source_refs"],
             model=p["model"],
+            match=row["match"],  # INPROOM-315: what matching found; a person decides on the node
             validation=validate(p["kind"], p["fields"], target),
             created_by=principal.user_id,
             updated_by=principal.user_id,

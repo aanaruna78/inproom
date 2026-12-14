@@ -65,11 +65,16 @@ def node_action(node: dict[str, Any]) -> str:
 
 
 def build(
-    nodes: list[dict[str, Any]], target: dict[str, Any] | None, pinned_version: int | None
+    nodes: list[dict[str, Any]],
+    target: dict[str, Any] | None,
+    pinned_version: int | None,
+    extra: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
-    """`nodes` are in tree order, each with its `validation` already computed."""
+    """`nodes` are in tree order, each with its `validation` already computed (and, in a MIGRATION project,
+    its `match_blockers`); `extra` are tree-wide blockers from matching (INPROOM-315)."""
     by_id = {n["id"]: n for n in nodes}
     blockers = tree_blockers(target, pinned_version)
+    blockers += [b for b in extra or [] if all(b["code"] != x["code"] for x in blockers)]
     if not nodes:
         blockers.append({"code": "EMPTY_TREE", "detail": "The tree has no Epics, Stories or Subtasks yet"})
     items, counts = [], dict.fromkeys(ACTIONS, 0)
@@ -89,6 +94,7 @@ def build(
                 "action": action,
                 "issue_type": itype["name"] if itype else None,
                 "parent_ref": parent["ref"] if parent else None,
+                "parent_jira_key": parent.get("jira_key") if parent else None,
                 "jira_key": n.get("jira_key"),
                 "blockers": mine,
             }

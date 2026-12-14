@@ -23,6 +23,7 @@ FIELDS = [
     "reporter",
     "created",
     "updated",
+    "security",  # INPROOM-315: secured issues are never offered as breakdown match candidates
 ]
 MAX_ISSUES = 50_000
 EXAMPLES = 50
@@ -83,6 +84,7 @@ def normalise(issue: dict[str, Any], mapping: dict[str, Any] | None = None) -> d
         "created_at": f.get("created"),
         "updated_at": f.get("updated"),
         "links": links,
+        "security_level": (f.get("security") or {}).get("name"),
     }
 
 

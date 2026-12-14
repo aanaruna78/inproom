@@ -16,6 +16,10 @@ ROUTES = {
     ),
 }
 CREATED = {("POST", "/v1/projects/{project_id}/breakdown/nodes")}
+MATCH = ("POST", "/v1/projects/{project_id}/breakdown/nodes/{node_id}/match")  # INPROOM-315
+ROUTES[MATCH] = "project.requirements.edit"
+# The shared worlds' projects are NEW projects: authorized callers get 409 NOT_A_MIGRATION_PROJECT.
+BUSINESS_RULE = {MATCH: "409"}
 ACCEPTED = {("POST", "/v1/projects/{project_id}/breakdown/runs")}
 
 
@@ -30,6 +34,8 @@ def breakdown_body(method: str, path: str, jira_source_id: str) -> dict | None:
         return {"json": {"action": "regenerate", "node_id": None}}  # the caller fills the node
     if method == "POST" and path.endswith("/decision"):
         return {"json": {"action": "reject"}}
+    if method == "POST" and path.endswith("/match"):
+        return {"json": {"decision": "create_anyway", "reason": "matrix"}}
     if method == "PUT":
         return {"json": {"jira_source_id": jira_source_id}}
     return {}

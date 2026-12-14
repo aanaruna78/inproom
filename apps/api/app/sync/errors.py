@@ -44,6 +44,23 @@ CATALOG: dict[str, tuple[str, str, str]] = {
         "The Jira credential lacks the permission to create issues in the target project.",
         "Grant the credential Create Issues in Jira, then discover the schema again.",
     ),
+    # INPROOM-315: MIGRATION matching
+    "MATCH_REQUIRED": (
+        "Not matched with Jira",
+        "This Epic or Story has not been matched against the existing Jira issues, or matching could not be "
+        "trusted (stale inventory, paused source).",
+        "Fix what the plan reports, then run matching again.",
+    ),
+    "MATCH_DECISION_REQUIRED": (
+        "Match needs a decision",
+        "It resembles an existing Jira issue; a person must decide before anything is created.",
+        "Reuse the issue, update it, or create a new one anyway with a reason.",
+    ),
+    "REMOTE_CHANGED": (
+        "Changed in Jira",
+        "The Jira issue this item reuses or updates changed (or disappeared) since the decision.",
+        "Scan Jira again if needed, review the issue, then decide again.",
+    ),
     "EMPTY_TREE": (
         "Nothing to publish",
         "The breakdown tree has no Epics, Stories or Subtasks yet.",

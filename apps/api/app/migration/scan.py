@@ -135,7 +135,11 @@ def _scan(ctx: JobContext, plan, source, run, connection, provider) -> dict[str,
                 .values(
                     status="RUNNING",
                     started_at=datetime.now(UTC),
-                    scanned_as={"account": connection["account_login"], "permissions": permissions},
+                    scanned_as={
+                        "account": connection["account_login"],
+                        "permissions": permissions,
+                        "security_levels": True,  # INPROOM-315: rows record their security level
+                    },
                 )
             )
     jql = f'project = "{source["jira_project_id"]}"'

@@ -144,6 +144,24 @@ def score_detail(expect: dict[str, Any], out: Any) -> str | None:
     return None
 
 
+def score_match(expect: dict[str, Any], out: Any) -> str | None:
+    """breakdown.match@1 (INPROOM-315): each item's classification (any of the allowed ones) and, when it is
+    an existing issue, which candidate."""
+    got = {m.item: m for m in out.matches}
+    for item, want in expect.get("items", {}).items():
+        m = got.get(int(item))
+        if m is None:
+            return f"no answer for item {item}"
+        allowed = (
+            want["classification"] if isinstance(want["classification"], list) else [want["classification"]]
+        )
+        if m.classification not in allowed:
+            return f"item {item}: {m.classification}, expected {' or '.join(allowed)}"
+        if "candidate" in want and m.candidate != want["candidate"]:
+            return f"item {item}: candidate {m.candidate}, expected {want['candidate']}"
+    return None
+
+
 def _runner(task_name: str, case: dict[str, Any]) -> tuple[Any, Any, Any, Any]:
     """(request, output type, check, scorer) for one golden case of a task."""
     if task_name == tasks.REQUIREMENTS_ANALYZE.name:
@@ -170,6 +188,11 @@ def _runner(task_name: str, case: dict[str, Any]) -> tuple[Any, Any, Any, Any]:
         )
         check = gen.detail_check({e["id"] for e in case["evidence"]}, case.get("child_kind"))
         return request, gen.DetailOutput, check, score_detail
+    if task_name == "breakdown.match@1":
+        from app.breakdown import match as mt
+
+        request, _ = mt.match_request(case["items"])
+        return request, mt.MatchOutput, mt.match_check(case["items"]), score_match
     request, _ = tasks.answer_request(case["question"], case["evidence"])
     scorer = lambda expect, out: score(expect, out.status, out.answer, out.citations)  # noqa: E731
     return request, tasks.AnswerOutput, tasks.answer_check(len(case["evidence"])), scorer

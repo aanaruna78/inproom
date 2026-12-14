@@ -14,5 +14,9 @@
   "breakdown.detail@1": {
     "prompt_sha256": "bac95fc889360efde05618d39afe7bfdd272ecf4cda2b055b7c1cec0335bc940",
     "note": "Baseline recorded when the task was introduced (INPROOM-314, 2026-12-14). Not evaluated on a real model. A route to it, or a prompt change, needs a passing report from make eval-models."
+  },
+  "breakdown.match@1": {
+    "prompt_sha256": "db442492753af25f294ab5f80119cbc9de73156826f27e692de2279c93860604",
+    "note": "Baseline recorded when the task was introduced (INPROOM-315, 2026-12-14). Not evaluated on a real model. A route to it, or a prompt change, needs a passing report from make eval-models."
   }
 }

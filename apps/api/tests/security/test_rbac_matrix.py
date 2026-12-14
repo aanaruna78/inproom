@@ -435,6 +435,7 @@ BUSINESS_RULE = {
         "/v1/projects/{project_id}/content/{kind}/{source_id}/{external_id}/revisions/{seq}/document",
     ): "409",
 }
+BUSINESS_RULE |= breakdown_routes.BUSINESS_RULE  # INPROOM-315: matching is for MIGRATION projects
 
 # actor -> (token roles, project membership role or None, same tenant?)
 ACTORS: dict[str, tuple[tuple[str, ...], str | None, bool]] = {
@@ -785,7 +786,7 @@ def _call(client, method, path, world: World, headers):
         kwargs.update(body)
         if path.endswith("/runs"):
             kwargs["json"]["node_id"] = world.node
-        if path.endswith("/decision"):
+        if path.endswith(("/decision", "/match")):
             kwargs["headers"]["If-Match"] = '"1"'  # a fresh world for every decision expected to succeed
         if method in ("PUT", "PATCH"):
             tree, nodes = breakdown_routes.current_versions(client, world.project["id"], world.owner)

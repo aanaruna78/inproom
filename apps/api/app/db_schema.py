@@ -706,6 +706,7 @@ migration_issues = Table(
     Column("first_seen_run", UUID(as_uuid=True), nullable=False),
     Column("last_seen_run", UUID(as_uuid=True), nullable=False),
     Column("baseline_snapshot", JSONB),
+    Column("security_level", Text),  # INPROOM-315: the issue's Jira security level, if any
     PrimaryKeyConstraint("project_id", "jira_issue_id", name="pk_migration_issues"),
     ForeignKeyConstraint(
         ["tenant_id", "project_id"], ["projects.tenant_id", "projects.id"], name="fk_migration_issues_project"
@@ -1952,7 +1953,8 @@ breakdown_runs = Table(  # a generation run (a `breakdown` job); at most one act
     Column("started_at", DateTime(timezone=True)),
     Column("finished_at", DateTime(timezone=True)),
     CheckConstraint(
-        "action IN ('generate','expand','regenerate','suggest_missing')", name="ck_breakdown_runs_action"
+        "action IN ('generate','expand','regenerate','suggest_missing','match')",
+        name="ck_breakdown_runs_action",
     ),
     CheckConstraint("status IN ('queued','running','succeeded','failed')", name="ck_breakdown_runs_status"),
 )

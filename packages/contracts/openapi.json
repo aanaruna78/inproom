@@ -5570,6 +5570,50 @@
         "title": "MappingOverrides",
         "type": "object"
       },
+      "MatchDecision": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "enum": [
+              "reuse",
+              "update",
+              "create_anyway"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "jira_key": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jira Key"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "decision"
+        ],
+        "title": "MatchDecision",
+        "type": "object"
+      },
       "Me": {
         "properties": {
           "email": {
@@ -8080,6 +8124,17 @@
             "title": "Node Id",
             "type": "string"
           },
+          "parent_jira_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Jira Key"
+          },
           "parent_ref": {
             "anyOf": [
               {
@@ -10454,7 +10509,8 @@
               "generate",
               "expand",
               "regenerate",
-              "suggest_missing"
+              "suggest_missing",
+              "match"
             ],
             "title": "Action",
             "type": "string"
@@ -17530,6 +17586,98 @@
         ]
       }
     },
+    "/v1/projects/{project_id}/breakdown/nodes/{node_id}/match": {
+      "post": {
+        "operationId": "decide_match_v1_projects__project_id__breakdown_nodes__node_id__match_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "node_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Node Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MatchDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/app__modules__breakdown__Node"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "problem+json"
+          },
+          "404": {
+            "description": "problem+json"
+          },
+          "409": {
+            "description": "problem+json"
+          },
+          "412": {
+            "description": "problem+json"
+          },
+          "422": {
+            "description": "problem+json"
+          },
+          "428": {
+            "description": "problem+json"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Decide a node's match with existing Jira issues: reuse, update or create anyway (MIGRATION). Contributors",
+        "tags": [
+          "breakdown"
+        ]
+      }
+    },
     "/v1/projects/{project_id}/breakdown/nodes/{node_id}/revisions": {
       "get": {
         "operationId": "node_revisions_v1_projects__project_id__breakdown_nodes__node_id__revisions_get",
@@ -17722,7 +17870,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Queue a generation run: generate, expand, regenerate or suggest_missing. It only suggests. Contributors",
+        "summary": "Queue a generation run: generate, expand, regenerate, suggest_missing or (MIGRATION) match. It only suggests. Contributors",
         "tags": [
           "breakdown"
         ]

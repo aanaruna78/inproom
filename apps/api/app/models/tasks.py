@@ -12,6 +12,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.breakdown.generate import BREAKDOWN_DETAIL, BREAKDOWN_OUTLINE
+from app.breakdown.match import BREAKDOWN_MATCH
 from app.content.secrets import scrub
 from app.models.contract import Message, Request
 from app.models.taskdef import Task, prompt_hash  # noqa: F401 (re-exported)
@@ -204,3 +205,4 @@ def answer_check(items: int):
 
 
 TASKS |= {t.name: t for t in (BREAKDOWN_OUTLINE, BREAKDOWN_DETAIL)}  # INPROOM-314
+TASKS[BREAKDOWN_MATCH.name] = BREAKDOWN_MATCH  # INPROOM-315

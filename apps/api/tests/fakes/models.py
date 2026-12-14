@@ -298,10 +298,38 @@ def breakdown_responder(body) -> str:
     return json.dumps({"fields": fields, "children": children})
 
 
+def match_responder(body) -> str:
+    """INPROOM-315: answers breakdown.match@1. Per item: one candidate with the same title is `reuse`; two or
+    more are `conflict`; a candidate sharing at least half the title's words is `update` (description);
+    otherwise `create`. A title with "[conflict]" is a conflict with the first candidate. Deterministic."""
+    from app.breakdown.match import norm, overlap
+
+    out = []
+    for item in _user_json(body).get("items", []):
+        cands = item.get("candidates", [])
+        same = [c for c in cands if norm(c["summary"]) == norm(item["title"])]
+        near = sorted(cands, key=lambda c: -overlap(item["title"], c["summary"]))
+        if "[conflict]" in item["title"] and cands:
+            answer = {"classification": "conflict", "candidate": cands[0]["id"]}
+        elif len(same) == 1:
+            answer = {"classification": "reuse", "candidate": same[0]["id"]}
+        elif same:
+            answer = {"classification": "conflict", "candidate": same[0]["id"]}
+        elif near and overlap(item["title"], near[0]["summary"]) >= 0.5:
+            answer = {"classification": "update", "candidate": near[0]["id"], "differences": ["description"]}
+        else:
+            answer = {"classification": "create", "candidate": None}
+        cited = [answer["candidate"]] if answer["candidate"] else []
+        out.append({"item": item["id"], "reasons": [{"text": "compared titles", "cites": cited}]} | answer)
+    return json.dumps({"matches": out})
+
+
 def responder(body) -> str:
     """Every task the E2E stack uses: requirements.analyze@1 and the breakdown tasks."""
     if _system(body).startswith(("You break approved", "You turn one Jira work item")):
         return breakdown_responder(body)
+    if _system(body).startswith("You compare proposed Jira"):
+        return match_responder(body)
     return requirements_responder(body)
 
 

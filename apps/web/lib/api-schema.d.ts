@@ -655,6 +655,23 @@ export interface paths {
         patch: operations["update_node_v1_projects__project_id__breakdown_nodes__node_id__patch"];
         trace?: never;
     };
+    "/v1/projects/{project_id}/breakdown/nodes/{node_id}/match": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Decide a node's match with existing Jira issues: reuse, update or create anyway (MIGRATION). Contributors */
+        post: operations["decide_match_v1_projects__project_id__breakdown_nodes__node_id__match_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects/{project_id}/breakdown/nodes/{node_id}/revisions": {
         parameters: {
             query?: never;
@@ -698,7 +715,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Queue a generation run: generate, expand, regenerate or suggest_missing. It only suggests. Contributors */
+        /** Queue a generation run: generate, expand, regenerate, suggest_missing or (MIGRATION) match. It only suggests. Contributors */
         post: operations["create_run_v1_projects__project_id__breakdown_runs_post"];
         delete?: never;
         options?: never;
@@ -4772,6 +4789,18 @@ export interface components {
             /** Statuses */
             statuses?: Record<string, never>;
         };
+        /** MatchDecision */
+        MatchDecision: {
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "reuse" | "update" | "create_anyway";
+            /** Jira Key */
+            jira_key?: string | null;
+            /** Reason */
+            reason?: string | null;
+        };
         /** Me */
         Me: {
             /** Email */
@@ -5617,6 +5646,8 @@ export interface components {
              * Format: uuid
              */
             node_id: string;
+            /** Parent Jira Key */
+            parent_jira_key?: string | null;
             /** Parent Ref */
             parent_ref: string | null;
             /** Ref */
@@ -6501,7 +6532,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "generate" | "expand" | "regenerate" | "suggest_missing";
+            action: "generate" | "expand" | "regenerate" | "suggest_missing" | "match";
             /** Baseline Id */
             baseline_id?: string | null;
             /**
@@ -10062,6 +10093,77 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["NodeUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["app__modules__breakdown__Node"];
+                };
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    decide_match_v1_projects__project_id__breakdown_nodes__node_id__match_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: string | null;
+            };
+            path: {
+                project_id: string;
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MatchDecision"];
             };
         };
         responses: {
