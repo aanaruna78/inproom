@@ -18,8 +18,11 @@ ROUTES = {
 CREATED = {("POST", "/v1/projects/{project_id}/breakdown/nodes")}
 MATCH = ("POST", "/v1/projects/{project_id}/breakdown/nodes/{node_id}/match")  # INPROOM-315
 ROUTES[MATCH] = "project.requirements.edit"
-# The shared worlds' projects are NEW projects: authorized callers get 409 NOT_A_MIGRATION_PROJECT.
-BUSINESS_RULE = {MATCH: "409"}
+REVIEWS = ("POST", "/v1/projects/{project_id}/breakdown/reviews")  # INPROOM-323
+ROUTES[REVIEWS] = "project.requirements.edit"
+# The shared worlds' projects are NEW projects: authorized callers get 409 NOT_A_MIGRATION_PROJECT. Their Jira
+# write mode is read-only, so a submission's plan is blocked (409 PLAN_BLOCKED) and the tree is never locked.
+BUSINESS_RULE = {MATCH: "409", REVIEWS: "409"}
 ACCEPTED = {("POST", "/v1/projects/{project_id}/breakdown/runs")}
 
 

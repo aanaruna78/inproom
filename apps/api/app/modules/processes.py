@@ -163,7 +163,7 @@ def validate_definition(principal: CurrentPrincipal, payload: Annotated[Source, 
 @router.get(BASE, response_model=list[ProcessInfo], summary="Built-in and tenant process definitions")
 def list_definitions(principal: CurrentPrincipal) -> list[ProcessInfo]:
     by_key: dict[str, list[tuple[int, str, bool]]] = {}
-    for (key, version), d in builtin.builtins().items():
+    for (key, version), d in builtin.offered().items():
         by_key.setdefault(key, []).append((version, d.name, True))
     with tenant_session(principal.tenant_id) as conn:
         for row in _rows(conn):

@@ -1,0 +1,86 @@
+"""INPROOM-323 (story INPROOM-48 AC 1): the exact Jira changes a breakdown would cause, built
+deterministically."""
+
+import json
+import uuid
+
+from app.breakdown import payload
+
+TARGET = {
+    "schema": {
+        "project": {"key": "ABC"},
+        "issue_types": [
+            {"id": "10000", "name": "Epic", "canonical": "epic"},
+            {"id": "10001", "name": "Story", "canonical": "story"},
+            {"id": "10002", "name": "Sub-task", "canonical": "subtask"},
+        ],
+    },
+    "mapping": {},
+}
+
+
+def node(kind, ref, parent=None, title=None, **extra):
+    return {
+        "id": uuid.uuid4(),
+        "kind": kind,
+        "ref": ref,
+        "parent_id": parent["id"] if parent else None,
+        "title": title or ref,
+        "fields": {},
+        "match": None,
+        "jira_key": None,
+    } | extra
+
+
+def test_creates_carry_type_parent_ref_adf_description_and_required_fields():
+    epic = node("epic", "E-1", fields={"goal": "Sign in", "scope": [{"text": "SSO", "cites": [1]}]})
+    story = node(
+        "story",
+        "S-1",
+        epic,
+        fields={
+            "acceptance_criteria": [{"text": "Given SSO", "cites": [1, 2]}],
+            "tests": {"negative": [{"text": "Refuses a bad token", "cites": []}]},
+            "open_questions": [{"text": "Which IdP?", "cites": [], "assumption": True}],
+            "jira_fields": {"customfield_300": "Core", "customfield_301": " "},
+        },
+    )
+    out = payload.build([epic, story], TARGET)
+    e, s = out["items"]
+    assert (e["action"], e["fields"]["issuetype"], "parent" in e["fields"]) == (
+        "create",
+        {"id": "10000"},
+        False,
+    )
+    assert s["fields"]["parent"] == {"ref": "E-1"} and s["fields"]["customfield_300"] == "Core"
+    assert "customfield_301" not in s["fields"]  # blank values are not sent
+    text = json.dumps(s["fields"]["description"])
+    assert "Given SSO (requirement 1, 2)" in text and "Negative" in text and "Which IdP? (assumption)" in text
+    assert s["fields"]["description"]["type"] == "doc"
+    assert out["counts"] == {"create": 2, "update": 0, "reuse": 0, "fields_changed": 4 + 6}
+
+
+def test_reuse_has_no_body_update_lists_only_changes_and_children_point_at_the_real_key():
+    m = {"decision": "reuse", "jira_key": "LEG-1"}
+    epic = node("epic", "E-1", title="Sign-in", jira_key="LEG-1", match=m)
+    upd = node(
+        "story",
+        "S-1",
+        epic,
+        title="Sign in with SSO",
+        jira_key="LEG-2",
+        match={"decision": "update", "issue": {"summary": "SSO login"}, "changes": ["scope differs"]},
+    )
+    new = node("story", "S-2", epic, title="Export")
+    reuse, update, create = payload.build([epic, upd, new], TARGET)["items"]
+    assert reuse == reuse | {"action": "reuse", "key": "LEG-1"} and "fields" not in reuse
+    assert update["fields"]["summary"] == {"current": "SSO login", "new": "Sign in with SSO"}
+    assert update["fields"]["description"]["current"] is None and update["changes"] == ["scope differs"]
+    assert create["fields"]["parent"] == {"key": "LEG-1"}
+
+
+def test_the_same_tree_always_builds_the_same_payloads():
+    epic = node("epic", "E-1", fields={"jira_fields": {"b": "2", "a": "1"}})
+    one = json.dumps(payload.build([epic], TARGET), sort_keys=True)
+    two = json.dumps(payload.build([dict(epic)], TARGET), sort_keys=True)
+    assert one == two and list(payload.build([epic], TARGET)["items"][0]["fields"])[-2:] == ["a", "b"]

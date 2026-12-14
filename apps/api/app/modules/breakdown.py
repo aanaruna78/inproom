@@ -416,6 +416,32 @@ def _writable(project: dict[str, Any]) -> None:
         raise conflict("PROJECT_ARCHIVED", "Archived projects are read-only; restore the project first")
 
 
+def ensure_editable(conn: Connection, project_id: uuid.UUID) -> None:
+    """The tree is locked while a submitted version awaits a decision (INPROOM-323 / story INPROOM-48): the
+    review's instance waits on its `review` stage. A decision, or a timeout back to `prepare`, unlocks it."""
+    from app.db_schema import breakdown_reviews, breakdown_trees, process_instances
+
+    r, i, t = breakdown_reviews.c, process_instances.c, breakdown_trees.c
+    review = conn.execute(
+        select(r.id, r.submission)
+        .select_from(
+            breakdown_reviews.join(process_instances, i.id == r.instance_id).join(
+                breakdown_trees, t.id == r.tree_id
+            )
+        )
+        .where(t.project_id == project_id, r.status == "in_review", i.stage == "review", i.status == "active")
+    ).first()
+    if review is not None:
+        raise ApiError(
+            409,
+            "TREE_IN_REVIEW",
+            "Conflict",
+            f"Submission {review.submission} of this breakdown is in review: it cannot change until it is "
+            "decided (accepted, rejected, or changes requested)",
+            review_id=str(review.id),
+        )
+
+
 def _record(conn, principal, request: Request, action: str, project_id, target_type, target_id, payload):
     audit.record(
         conn,
@@ -531,6 +557,7 @@ def put_target(
     with tenant_session(principal.tenant_id) as conn:
         access = authorize(conn, principal, request, EDIT, project_id, lock="no_key")
         _writable(access.project)
+        ensure_editable(conn, project_id)
         current = load_tree(conn, project_id, lock=True)
         if (current["version"] if current else 0) != expected:
             raise ApiError(
@@ -590,6 +617,7 @@ def create_node(
     def handler(conn: Connection) -> tuple[int, dict[str, Any]]:
         access = authorize(conn, principal, request, EDIT, project_id, lock="no_key")
         _writable(access.project)
+        ensure_editable(conn, project_id)
         tree = ensure_tree(conn, principal, access.project)
         parent = check_parent(conn, project_id, tree["id"], payload.kind, payload.parent_id)
         n = breakdown_nodes.c
@@ -662,6 +690,7 @@ def update_node(
     with tenant_session(principal.tenant_id) as conn:
         access = authorize(conn, principal, request, EDIT, project_id, lock="no_key")
         _writable(access.project)
+        ensure_editable(conn, project_id)
         row = load_node(conn, project_id, node_id, lock=True)
         tree = load_tree(conn, project_id)
         target = target_of(conn, access.project, tree["jira_source_id"] if tree else None)
@@ -749,26 +778,35 @@ def node_revisions(request: Request, principal: CurrentPrincipal, project_id: uu
 def get_plan(request: Request, principal: CurrentPrincipal, project_id: uuid.UUID):
     with tenant_session(principal.tenant_id) as conn:
         access = authorize(conn, principal, request, "project.read", project_id)
-        tree = load_tree(conn, project_id)
-        source_id = tree["jira_source_id"] if tree else default_source(conn, access.project)
-        target = target_of(conn, access.project, source_id)
-        nodes = load_nodes(conn, tree["id"] if tree else None)
-        seen = Seen(conn, access.project)
-        for n in nodes:
-            n["validation"] = validate(n["kind"], n["fields"] or {}, target)
-            shown = seen.node(n, n["field_origins"] or {})
-            n["title"] = shown["title"]  # INPROOM-317: never a hidden source's words, here either
-            n["hidden_blockers"] = (
-                [{"code": "SOURCE_HIDDEN", "detail": "Written from a source you may no longer see"}]
-                if shown["withheld"]
-                else []
-            )
-        extra: list[dict[str, str]] = []
-        if access.project["mode"] == "MIGRATION":  # INPROOM-315: matched against the existing Jira scope
-            from app.breakdown import match as mt
+        return plan_now(conn, access.project)["plan"]
 
-            extra = mt.freshness(conn, access.project, target) if nodes else []
-            per_node = mt.node_blockers(conn, access.project, nodes)
-            for n in nodes:
-                n["match_blockers"] = per_node.get(n["id"], [])
-        return write_plan.build(nodes, target, tree["schema_version"] if tree else None, extra)
+
+def plan_now(conn: Connection, project: dict[str, Any]) -> dict[str, Any]:
+    """The write plan as the reader may see it now, with what it was built from: {plan, tree, target, nodes}.
+    The nodes are as shown (titles withheld where a hidden source wrote them). Shared by the plan preview and
+    the breakdown review (INPROOM-323), so a review always submits exactly what the preview shows."""
+    tree = load_tree(conn, project["id"])
+    source_id = tree["jira_source_id"] if tree else default_source(conn, project)
+    target = target_of(conn, project, source_id)
+    nodes = load_nodes(conn, tree["id"] if tree else None)
+    seen = Seen(conn, project)
+    for n in nodes:
+        n["validation"] = validate(n["kind"], n["fields"] or {}, target)
+        shown = seen.node(n, n["field_origins"] or {})
+        n["title"] = shown["title"]  # INPROOM-317: never a hidden source's words, here either
+        n["fields"] = shown["fields"]
+        n["hidden_blockers"] = (
+            [{"code": "SOURCE_HIDDEN", "detail": "Written from a source you may no longer see"}]
+            if shown["withheld"]
+            else []
+        )
+    extra: list[dict[str, str]] = []
+    if project["mode"] == "MIGRATION":  # INPROOM-315: matched against the existing Jira scope
+        from app.breakdown import match as mt
+
+        extra = mt.freshness(conn, project, target) if nodes else []
+        per_node = mt.node_blockers(conn, project, nodes)
+        for n in nodes:
+            n["match_blockers"] = per_node.get(n["id"], [])
+    plan = write_plan.build(nodes, target, tree["schema_version"] if tree else None, extra)
+    return {"plan": plan, "tree": tree, "target": target, "nodes": nodes}

@@ -1,0 +1,30 @@
+# The breakdown review (INPROOM-323 / story INPROOM-48, agreed 2026-12-14). Read-only, and reserved: the
+# Breakdown review routes start and drive it; projects cannot start it through the process routes.
+schema: inproom.process/v1
+key: breakdown-review
+version: 1
+name: Breakdown review
+description: >-
+  A contributor submits the exact Jira changes of a breakdown; a product owner or project admin accepts it,
+  rejects it, or requests changes. Publishing (INPROOM-49) acts only on an approved, still fresh version.
+start: prepare
+end: [approved]
+stages:
+  - id: prepare
+    name: Prepare the breakdown
+    kind: human
+    roles: [product_owner, tech_lead, developer]
+  - id: review
+    name: Review the Jira changes
+    kind: approval
+    approval: {scope: requirement, approvers: 1, expires_seconds: 604800}
+    timeout_seconds: 1209600
+  - id: approved
+    name: Approved
+    kind: human
+    roles: [product_owner]
+transitions:
+  - {from: prepare, to: review, outcome: done}
+  - {from: review, to: approved, outcome: approved}
+  - {from: review, to: prepare, outcome: rejected}
+  - {from: review, to: prepare, outcome: timeout}

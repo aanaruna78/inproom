@@ -301,6 +301,12 @@ def _check_pins(conn: Connection, current: ProjectSettings, new: ProjectSettings
     key, _ = split_ref(new.process_package)
     if key not in new.processes:
         raise _invalid([(("process_package",), "the main process must be one of the pinned processes")])
+    from app.processes.builtin import RESERVED
+
+    if reserved := sorted(k for k in new.processes if k in RESERVED):
+        raise _invalid(
+            [(("processes", k), f"{k} is run by its feature; it cannot be pinned") for k in reserved]
+        )
     unknown = [
         (("processes", k), f"no process definition {k}@{v}")
         for k, v in sorted(new.processes.items())

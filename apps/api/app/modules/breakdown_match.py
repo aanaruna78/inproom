@@ -36,6 +36,7 @@ from app.modules.breakdown import (
     _record,
     _stale,
     _writable,
+    ensure_editable,
     load_node,
     load_tree,
     node_body,
@@ -74,6 +75,7 @@ def decide_match(
     with tenant_session(principal.tenant_id) as conn:
         access = authorize(conn, principal, request, EDIT, project_id, lock="no_key")
         _writable(access.project)
+        ensure_editable(conn, project_id)
         project = access.project
         if project["mode"] != "MIGRATION":
             raise conflict(

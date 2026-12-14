@@ -328,6 +328,10 @@ def start(
     """Start the project's pinned version of `key`."""
     from app.modules.processes import find  # late, see definition_of
     from app.modules.settings import current_settings
+    from app.processes.builtin import RESERVED
+
+    if key in RESERVED:
+        raise conflict("PROCESS_RESERVED", f"{key} is started by its feature, not through the process routes")
 
     settings = current_settings(conn, actor.principal.tenant_id, project).settings
     version = settings.processes.get(key)
@@ -338,7 +342,24 @@ def start(
     d = find(conn, key, version)
     if d is None:
         raise RuntimeError(f"pinned process {key}@{version} is missing")  # pins are checked when set
-    checked = check_inputs(d, inputs)
+    return _insert(conn, actor, project, d, title, check_inputs(d, inputs))
+
+
+def start_reserved(
+    conn: Connection, actor: Actor, project: dict[str, Any], key: str, title: str
+) -> dict[str, Any]:
+    """Start a reserved built-in (INPROOM-323) at its latest version: its feature drives it, no pin needed."""
+    from app.processes.builtin import RESERVED, builtins
+
+    assert key in RESERVED
+    version = max(v for k, v in builtins() if k == key)
+    return _insert(conn, actor, project, builtins()[(key, version)], title, {})
+
+
+def _insert(
+    conn: Connection, actor: Actor, project: dict[str, Any], d: Any, title: str, checked: dict[str, Any]
+) -> dict[str, Any]:
+    key, version = d.key, d.version
     first = engine.start(d)
     row = dict(
         conn.execute(

@@ -11,6 +11,9 @@ from app.processes import validate
 from app.processes.schema import Definition
 
 DIRECTORY = Path(__file__).resolve().parents[2] / "processes"
+# Built-ins a feature drives itself (INPROOM-323: the breakdown review). They are found like any built-in, so
+# their instances run, but they are not offered: never listed, pinned or started through the process routes.
+RESERVED = frozenset({"breakdown-review"})
 
 
 @lru_cache
@@ -30,3 +33,8 @@ def source(key: str, version: int) -> str:
 
 def keys() -> frozenset[str]:
     return frozenset(k for k, _ in builtins())
+
+
+def offered() -> dict[tuple[str, int], Definition]:
+    """The built-ins projects may list, pin and start."""
+    return {k: d for k, d in builtins().items() if k[0] not in RESERVED}

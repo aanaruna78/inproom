@@ -34,6 +34,7 @@ from app.modules.breakdown import (
     _record,
     _writable,
     check_parent,
+    ensure_editable,
     ensure_tree,
     load_node,
     load_tree,
@@ -105,6 +106,7 @@ def create_run(
     def handler(conn: Connection) -> tuple[int, dict[str, Any]]:
         access = authorize(conn, principal, request, EDIT, project_id, lock="no_key")
         _writable(access.project)
+        ensure_editable(conn, project_id)
         tree = ensure_tree(conn, principal, access.project)
         p = payload
         if p.action in ("generate", "suggest_missing"):
@@ -396,6 +398,7 @@ def decide(
     with tenant_session(principal.tenant_id) as conn:
         access = authorize(conn, principal, request, EDIT, project_id, lock="no_key")
         _writable(access.project)
+        ensure_editable(conn, project_id)
         row = _load_suggestion(conn, project_id, suggestion_id)
         if row["version"] != expected:
             raise precondition_failed(

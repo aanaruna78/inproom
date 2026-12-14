@@ -706,6 +706,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{project_id}/breakdown/reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit the breakdown for approval as the exact Jira changes it would cause (contributors). The same content again answers 200 with the same version. Never writes to Jira */
+        post: operations["submit_review_v1_projects__project_id__breakdown_reviews_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects/{project_id}/breakdown/runs": {
         parameters: {
             query?: never;
@@ -6418,6 +6435,89 @@ export interface components {
             /** Query Terms */
             query_terms: string[];
         };
+        /** Review */
+        Review: {
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Instance Id
+             * Format: uuid
+             */
+            instance_id: string;
+            /** Items */
+            items: components["schemas"]["ReviewItem"][];
+            /** Proposal Entry */
+            proposal_entry: number;
+            /** Proposal Sha256 */
+            proposal_sha256: string;
+            /** Proposal Version */
+            proposal_version: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "in_review" | "changes_requested" | "approved" | "rejected";
+            /** Submission */
+            submission: number;
+            /** Submitted By */
+            submitted_by: string;
+            /**
+             * Tree Id
+             * Format: uuid
+             */
+            tree_id: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Version */
+            version: number;
+        };
+        /** ReviewItem */
+        ReviewItem: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "create" | "update" | "reuse";
+            /**
+             * Changes
+             * @default []
+             */
+            changes: string[];
+            /** Fields */
+            fields?: {
+                [key: string]: unknown;
+            } | null;
+            /** Issue Type */
+            issue_type?: string | null;
+            /** Key */
+            key?: string | null;
+            /** Kind */
+            kind: string;
+            /**
+             * Node Id
+             * Format: uuid
+             */
+            node_id: string;
+            /** Ref */
+            ref: string;
+            /** Title */
+            title: string;
+        };
         /** ReviewRequest */
         ReviewRequest: {
             /**
@@ -10315,6 +10415,67 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    submit_review_v1_projects__project_id__breakdown_reviews_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Review"];
+                };
+            };
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Review"];
+                };
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

@@ -21,7 +21,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import Connection, select
 
-from app.api_errors import ApiError
+from app.api_errors import ApiError, conflict
 from app.auth import CurrentPrincipal, Principal
 from app.authz import authorize
 from app.db import tenant_session
@@ -268,6 +268,19 @@ def _actor(principal: Principal, request: Request, member_roles: frozenset[str])
     return runtime.Actor(principal, member_roles, getattr(request.state, "trace_id", None))
 
 
+def reserved_refused(row: dict[str, Any]) -> dict[str, Any]:
+    """An instance of a reserved built-in (INPROOM-323) is driven only by its feature's routes: the generic
+    routes read it but never change it."""
+    from app.processes.builtin import RESERVED
+
+    if row["process_key"] in RESERVED:
+        raise conflict(
+            "PROCESS_RESERVED",
+            f"{row['process_key']} instances are changed only through their feature (the Breakdown review)",
+        )
+    return row
+
+
 def _on_instance(
     request: Request,
     principal: Principal,
@@ -284,7 +297,7 @@ def _on_instance(
 
     def handle(conn: Connection) -> tuple[int, dict[str, Any]]:
         access = authorize(conn, principal, request, permission, project_id)
-        row = runtime.load(conn, project_id, instance_id, lock=True)
+        row = reserved_refused(runtime.load(conn, project_id, instance_id, lock=True))
         out = change(conn, _actor(principal, request, access.member_roles), row)
         return 200, _out(out)
 
@@ -464,7 +477,7 @@ def submit_proposal(
 
     def handle(conn: Connection) -> tuple[int, dict[str, Any]]:
         access = authorize(conn, principal, request, "project.read", project_id)
-        row = runtime.load(conn, project_id, instance_id, lock=True)
+        row = reserved_refused(runtime.load(conn, project_id, instance_id, lock=True))
         out, created = proposals.submit(
             conn,
             _actor(principal, request, access.member_roles),

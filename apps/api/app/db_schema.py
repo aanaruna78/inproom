@@ -2003,3 +2003,59 @@ Index(
     breakdown_suggestions.c.tree_id,
     breakdown_suggestions.c.state,
 )
+
+
+# INPROOM-323 / story INPROOM-48: breakdown reviews on the breakdown-review process (migration 0050)
+breakdown_reviews = Table(
+    "breakdown_reviews",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")),
+    Column("tenant_id", UUID(as_uuid=True), ForeignKey("tenants.id"), nullable=False),
+    Column("project_id", UUID(as_uuid=True), ForeignKey("projects.id"), nullable=False),
+    Column("tree_id", UUID(as_uuid=True), ForeignKey("breakdown_trees.id"), nullable=False),
+    Column(
+        "instance_id", UUID(as_uuid=True), ForeignKey("process_instances.id"), nullable=False, unique=True
+    ),
+    Column("status", Text, nullable=False, server_default=text("'in_review'")),
+    Column("submission", Integer, nullable=False, server_default=text("1")),  # 1, 2, ... per changed content
+    Column("proposal_entry", Integer, nullable=False),  # the review stage entry of the last submission
+    Column("proposal_version", Integer, nullable=False),  # its proposal version within that entry
+    Column("submitted_by", Text, nullable=False),
+    Column("version", Integer, nullable=False, server_default=text("1")),  # bumped on every change
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    CheckConstraint(
+        "status IN ('in_review','changes_requested','approved','rejected')",
+        name="ck_breakdown_reviews_status",
+    ),
+)
+Index(
+    "uq_breakdown_reviews_open",
+    breakdown_reviews.c.tree_id,
+    unique=True,
+    postgresql_where=text("status IN ('in_review','changes_requested')"),
+)
+Index(
+    "ix_breakdown_reviews_tree",
+    breakdown_reviews.c.tenant_id,
+    breakdown_reviews.c.tree_id,
+    breakdown_reviews.c.created_at,
+)
+
+breakdown_review_comments = Table(  # insert-only
+    "breakdown_review_comments",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")),
+    Column("tenant_id", UUID(as_uuid=True), ForeignKey("tenants.id"), nullable=False),
+    Column("review_id", UUID(as_uuid=True), ForeignKey("breakdown_reviews.id"), nullable=False),
+    Column("proposal_version", Integer, nullable=False),
+    Column("ref", Text, nullable=False),
+    Column("text", Text, nullable=False),
+    Column("author", Text, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+)
+Index(
+    "ix_breakdown_review_comments_review",
+    breakdown_review_comments.c.tenant_id,
+    breakdown_review_comments.c.review_id,
+)
