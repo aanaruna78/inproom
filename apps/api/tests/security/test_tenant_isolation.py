@@ -466,6 +466,7 @@ def _request(client, method, path_template, tenant_ids: Tenant, headers):
         node_id=tenant_ids.project["id"],  # any id: the project check comes first
         run_id=tenant_ids.project["id"],
         suggestion_id=tenant_ids.project["id"],
+        review_id=tenant_ids.project["id"],
     )
     if path_template.endswith("/export"):  # INPROOM-300: an export needs a bounded range
         path += "?from=2026-01-01T00:00:00Z&to=2026-02-01T00:00:00Z"

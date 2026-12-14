@@ -93,6 +93,10 @@ def _parent(parent: dict[str, Any] | None) -> dict[str, Any] | None:
     return {"ref": parent["ref"]}
 
 
+def _cited(node: dict[str, Any]) -> list[tuple[str, int]]:
+    return sorted({(str(r["baseline_id"]), r["requirement_n"]) for r in node.get("source_refs") or []})
+
+
 def build(nodes: list[dict[str, Any]], target: dict[str, Any]) -> dict[str, Any]:
     """`nodes` in tree order with `fields`, `match`, `jira_key`, `ref`, `parent_id`; `target` with a schema.
     Returns {items, counts}."""
@@ -110,6 +114,8 @@ def build(nodes: list[dict[str, Any]], target: dict[str, Any]) -> dict[str, Any]
             "kind": n["kind"],
             "action": action,
             "title": n["title"],
+            # the requirements it was written from: a reader who may no longer see one is shown it withheld
+            "source_refs": [{"baseline_id": b, "requirement_n": k} for b, k in _cited(n)],
         }
         counts[action] += 1
         if action == "reuse":

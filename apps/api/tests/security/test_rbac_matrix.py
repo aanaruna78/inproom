@@ -505,6 +505,7 @@ class World:
     analysis: tuple[str, str, str] = ("", "", "")  # INPROOM-306: a succeeded analysis, its item and finding
     node: str = ""  # INPROOM-313: a breakdown Epic (with a Story and a Subtask)
     run: tuple[str, str] = ("", "")  # INPROOM-314: a finished run and its pending suggestion
+    review: str = ""  # INPROOM-324: a closed breakdown review of that tree
 
 
 WORLD_DOCUMENT = ("world.md", b"# World document")  # PUT re-sends these bytes: same seq, repeatable
@@ -645,6 +646,7 @@ def _build_world(db_client, tokens) -> World:
         seed_analysis(tenant, project["id"], drafted[0]),
         (node := breakdown_routes.seed_tree(db_client, project["id"], owner)),
         breakdown_routes.seed_run(tenant, project["id"]) if node else ("", ""),
+        breakdown_routes.seed_review(tenant, project["id"]) if node else "",
     )
 
 
@@ -751,6 +753,7 @@ def _call(client, method, path, world: World, headers):
         node_id=world.node,
         run_id=world.run[0],
         suggestion_id=world.run[1],
+        review_id=world.review,
     )
     if path.endswith("/export"):  # INPROOM-300: an export needs a bounded range
         url += "?from=2026-01-01T00:00:00Z&to=2026-02-01T00:00:00Z"

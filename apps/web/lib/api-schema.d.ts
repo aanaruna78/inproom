@@ -713,10 +713,28 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** The tree's breakdown reviews, newest first (readers) */
+        get: operations["list_reviews_v1_projects__project_id__breakdown_reviews_get"];
         put?: never;
         /** Submit the breakdown for approval as the exact Jira changes it would cause (contributors). The same content again answers 200 with the same version. Never writes to Jira */
         post: operations["submit_review_v1_projects__project_id__breakdown_reviews_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/breakdown/reviews/{review_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A breakdown review: every submission with its approval status, and for the chosen one (the latest by default) its exact Jira changes, what changed since the last approval, the requirement diff and the comments. Hidden-source content is withheld (readers) */
+        get: operations["get_review_v1_projects__project_id__breakdown_reviews__review_id__get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3697,6 +3715,19 @@ export interface components {
             /** Unified */
             unified: string;
         };
+        /** DiffSinceApproved */
+        DiffSinceApproved: {
+            /** Approved Review Id */
+            approved_review_id: string | null;
+            /** Approved Submission */
+            approved_submission: number | null;
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
+            /** Items */
+            items: components["schemas"]["ItemDiff"][];
+        };
         /** DirectoryUser */
         DirectoryUser: {
             /** Display Name */
@@ -4071,6 +4102,15 @@ export interface components {
             semantic: components["schemas"]["SemanticScore"] | null;
             /** Supported */
             supported: boolean;
+        };
+        /** FieldChange */
+        FieldChange: {
+            /** After */
+            after?: unknown;
+            /** Before */
+            before?: unknown;
+            /** Field */
+            field: string;
         };
         /** FileResult */
         FileResult: {
@@ -4565,6 +4605,28 @@ export interface components {
             kind: "functional" | "non_functional" | "constraint" | "assumption";
             /** Text */
             text: string;
+        };
+        /** ItemDiff */
+        ItemDiff: {
+            /** Action */
+            action: string | null;
+            /** Changes */
+            changes: components["schemas"]["FieldChange"][];
+            /** Key */
+            key?: string | null;
+            /** Kind */
+            kind: string;
+            /** Ref */
+            ref: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "added" | "removed" | "changed" | "unchanged" | "withheld";
+            /** Title */
+            title: string | null;
+            /** Withheld Reason */
+            withheld_reason: string | null;
         };
         /** ItemReview */
         ItemReview: {
@@ -6256,6 +6318,53 @@ export interface components {
             /** Withheld */
             withheld: boolean;
         };
+        /** RequirementDiff */
+        RequirementDiff: {
+            /** Added */
+            added: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Against
+             * @enum {string}
+             */
+            against: "last_approval" | "newer_revision";
+            /**
+             * Against Baseline Id
+             * Format: uuid
+             */
+            against_baseline_id: string;
+            /** Against Revision */
+            against_revision: number;
+            /**
+             * Baseline Id
+             * Format: uuid
+             */
+            baseline_id: string;
+            /** Changed */
+            changed: {
+                [key: string]: unknown;
+            }[];
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
+            /**
+             * Draft Id
+             * Format: uuid
+             */
+            draft_id: string;
+            /** Removed */
+            removed: {
+                [key: string]: unknown;
+            }[];
+            /** Revision */
+            revision: number;
+            /** Withheld */
+            withheld: {
+                [key: string]: unknown;
+            }[];
+        };
         /** RequirementItem */
         RequirementItem: {
             /** Citations */
@@ -6486,6 +6595,91 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** ReviewComment */
+        ReviewComment: {
+            /** Author */
+            author: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Ref */
+            ref: string;
+            /** Submission */
+            submission: number;
+            /** Text */
+            text: string | null;
+            /** Withheld */
+            withheld: boolean;
+        };
+        /** ReviewDetail */
+        ReviewDetail: {
+            /** Comments */
+            comments: components["schemas"]["ReviewComment"][];
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            diff_since_approved: components["schemas"]["DiffSinceApproved"];
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Instance Id
+             * Format: uuid
+             */
+            instance_id: string;
+            /** Items */
+            items: components["schemas"]["ReviewItem"][];
+            /** Proposal Entry */
+            proposal_entry: number;
+            /** Proposal Sha256 */
+            proposal_sha256: string;
+            /** Proposal Version */
+            proposal_version: number;
+            /** Requirement Diff */
+            requirement_diff: components["schemas"]["RequirementDiff"][];
+            /** Selected */
+            selected: number;
+            /** Selected Sha256 */
+            selected_sha256: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "in_review" | "changes_requested" | "approved" | "rejected";
+            /** Submission */
+            submission: number;
+            /** Submitted By */
+            submitted_by: string;
+            /**
+             * Tree Id
+             * Format: uuid
+             */
+            tree_id: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Version */
+            version: number;
+            /** Versions */
+            versions: components["schemas"]["ReviewVersion"][];
+        };
         /** ReviewItem */
         ReviewItem: {
             /**
@@ -6515,8 +6709,22 @@ export interface components {
             node_id: string;
             /** Ref */
             ref: string;
+            /**
+             * Source Refs
+             * @default []
+             */
+            source_refs: {
+                [key: string]: unknown;
+            }[];
             /** Title */
             title: string;
+            /**
+             * Withheld
+             * @default false
+             */
+            withheld: boolean;
+            /** Withheld Reason */
+            withheld_reason?: string | null;
         };
         /** ReviewRequest */
         ReviewRequest: {
@@ -6534,6 +6742,94 @@ export interface components {
         ReviewResult: {
             corrected: components["schemas"]["Edge"] | null;
             edge: components["schemas"]["Edge"];
+        };
+        /** ReviewSummary */
+        ReviewSummary: {
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "in_review" | "changes_requested" | "approved" | "rejected";
+            /** Submission */
+            submission: number;
+            /** Submitted By */
+            submitted_by: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Version */
+            version: number;
+        };
+        /** ReviewVersion */
+        ReviewVersion: {
+            /** Approvals */
+            approvals: string[];
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Needed */
+            needed: number;
+            /** Proposal Entry */
+            proposal_entry: number;
+            /** Proposal Version */
+            proposal_version: number;
+            /** Reasons */
+            reasons: string[];
+            /** Sha256 */
+            sha256: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "approved" | "stale" | "rejected" | "superseded";
+            /** Submission */
+            submission: number;
+            /** Submitted By */
+            submitted_by: string;
+            /** Votes */
+            votes: components["schemas"]["ReviewVote"][];
+        };
+        /** ReviewVote */
+        ReviewVote: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Comment */
+            comment: string | null;
+            /** Decision */
+            decision: string;
+            /** Expires At */
+            expires_at: string | null;
+            /** Fresh */
+            fresh: boolean;
+            /** Reasons */
+            reasons: string[];
+            /** Voter */
+            voter: string;
         };
         /** Revision */
         Revision: {
@@ -10418,6 +10714,51 @@ export interface operations {
             };
         };
     };
+    list_reviews_v1_projects__project_id__breakdown_reviews_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewSummary"][];
+                };
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     submit_review_v1_projects__project_id__breakdown_reviews_post: {
         parameters: {
             query?: never;
@@ -10476,6 +10817,55 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    get_review_v1_projects__project_id__breakdown_reviews__review_id__get: {
+        parameters: {
+            query?: {
+                /** @description The submission to show; the latest by default */
+                version?: number | null;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+                review_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewDetail"];
+                };
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
             };
         };
     };

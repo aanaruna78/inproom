@@ -13,7 +13,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Header, Request
+from fastapi import APIRouter, Header, Query, Request
 from pydantic import BaseModel
 from sqlalchemy import Connection, func, insert, select, update
 
@@ -21,15 +21,20 @@ from app.api_errors import ApiError, conflict
 from app.auth import CurrentPrincipal
 from app.authz import authorize
 from app.breakdown import payload as payloads
+from app.breakdown import review_diff
+from app.breakdown.seen import WITHHELD_TITLE, Seen
+from app.db import tenant_session
 from app.db_schema import (
+    breakdown_review_comments,
     breakdown_reviews,
     breakdown_runs,
+    process_proposals,
     requirement_baselines,
     source_objects,
 )
 from app.idempotency import request_fingerprint, run_idempotent
-from app.modules.breakdown import BASE, EDIT, PROBLEM, _record, _writable, plan_now
-from app.processes import proposals, runtime
+from app.modules.breakdown import BASE, EDIT, PROBLEM, _record, _writable, load_tree, plan_now
+from app.processes import approvals, proposals, runtime
 
 router = APIRouter(tags=["breakdown"])
 PROCESS = "breakdown-review"
@@ -46,6 +51,9 @@ class ReviewItem(BaseModel):
     issue_type: str | None = None
     fields: dict[str, Any] | None = None
     changes: list[str] = []
+    source_refs: list[dict[str, Any]] = []
+    withheld: bool = False  # a source it was written from is hidden from the reader now (INPROOM-324)
+    withheld_reason: str | None = None
 
 
 class Review(BaseModel):
@@ -117,41 +125,50 @@ def sources_of(
     )[: proposals.MAX_SOURCES]
 
 
-def review_body(conn: Connection, review: dict[str, Any]) -> dict[str, Any]:
-    from app.db_schema import process_proposals
-
-    instance = runtime.load(conn, review["project_id"], review["instance_id"])
+def submissions(conn: Connection, review: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every proposal of the review, oldest first: submission n is the n-th (INPROOM-324). Versions restart
+    at each stage entry, so (entry, version) orders them."""
     pp = process_proposals.c
-    p = (
-        conn.execute(
-            select(process_proposals).where(
-                pp.instance_id == instance["id"],
-                pp.entry == review["proposal_entry"],
-                pp.version == review["proposal_version"],
-            )
-        )
-        .mappings()
-        .one()
+    stmt = (
+        select(process_proposals)
+        .where(pp.instance_id == review["instance_id"], pp.stage == "review")
+        .order_by(pp.entry, pp.version)
     )
-    body = p["body"]
+    return [dict(r) for r in conn.execute(stmt).mappings()]
+
+
+def shown(seen: Seen, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The stored items as the reader may see them now: an item written from a hidden source keeps only what
+    names it (ref, kind, action, key), never its title or payload. The stored proposal never changes."""
+    out = []
+    for i in items:
+        reason = seen.why_not(i.get("source_refs") or [])
+        if reason is None:
+            out.append(i | {"withheld": False, "withheld_reason": None})
+            continue
+        kept = {k: i.get(k) for k in ("ref", "node_id", "kind", "action", "key", "issue_type")}
+        out.append(
+            kept
+            | {"title": WITHHELD_TITLE, "fields": None, "changes": [], "source_refs": []}
+            | {"withheld": True, "withheld_reason": reason}
+        )
+    return out
+
+
+def review_body(conn: Connection, review: dict[str, Any], seen: Seen) -> dict[str, Any]:
+    p = submissions(conn, review)[review["submission"] - 1]
+    return _review(review, p, seen)
+
+
+def _review(review: dict[str, Any], p: dict[str, Any], seen: Seen) -> dict[str, Any]:
+    keys = ("id", "tree_id", "instance_id", "status", "submission", "proposal_entry", "proposal_version")
     return Review(
-        **{
-            k: review[k]
-            for k in (
-                "id",
-                "tree_id",
-                "instance_id",
-                "status",
-                "submission",
-                "proposal_entry",
-                "proposal_version",
-            )
-        },
+        **{k: review[k] for k in keys},
         version=review["version"],
         proposal_sha256=p["sha256"],
         submitted_by=review["submitted_by"],
-        counts=body["counts"],
-        items=body["items"],
+        counts=p["body"]["counts"],
+        items=shown(seen, p["body"]["items"]),
         created_at=review["created_at"],
         updated_at=review["updated_at"],
     ).model_dump(mode="json")
@@ -273,7 +290,304 @@ def submit_review(
                 {"proposal_version": p["version"], "sha256": p["sha256"], "counts": c},
             )
         row = dict(conn.execute(select(breakdown_reviews).where(r.id == review_id)).mappings().one())
-        return (201 if created else 200), review_body(conn, row)
+        return (201 if created else 200), review_body(conn, row, Seen(conn, access.project))
 
     fingerprint = request_fingerprint("POST", (BASE + "/reviews").format(project_id=project_id), [])
     return run_idempotent(principal.tenant_id, idempotency_key, fingerprint, handler)
+
+
+# ------------------------------------------------------------------------- reads (INPROOM-324)
+class ReviewSummary(BaseModel):
+    id: uuid.UUID
+    status: Literal["in_review", "changes_requested", "approved", "rejected"]
+    submission: int
+    submitted_by: str
+    counts: dict[str, int]
+    version: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class ReviewVote(BaseModel):
+    voter: str
+    decision: str
+    comment: str | None
+    at: datetime
+    expires_at: datetime | None
+    fresh: bool
+    reasons: list[str]
+
+
+class ReviewVersion(BaseModel):
+    submission: int
+    proposal_entry: int
+    proposal_version: int
+    sha256: str
+    status: Literal["pending", "approved", "stale", "rejected", "superseded"]
+    reasons: list[str]
+    approvals: list[str]
+    needed: int
+    votes: list[ReviewVote]
+    submitted_by: str
+    counts: dict[str, int]
+    created_at: datetime
+
+
+class FieldChange(BaseModel):
+    field: str
+    before: Any = None
+    after: Any = None
+
+
+class ItemDiff(BaseModel):
+    ref: str
+    state: Literal["added", "removed", "changed", "unchanged", "withheld"]
+    kind: str
+    action: str | None
+    title: str | None
+    key: str | None = None
+    changes: list[FieldChange]
+    withheld_reason: str | None
+
+
+class DiffSinceApproved(BaseModel):
+    approved_review_id: uuid.UUID | None  # None: nothing was approved before, so every item is added
+    approved_submission: int | None
+    items: list[ItemDiff]
+    counts: dict[str, int]
+
+
+class RequirementDiff(BaseModel):
+    draft_id: uuid.UUID
+    baseline_id: uuid.UUID  # the revision the submission cites
+    revision: int
+    against_baseline_id: uuid.UUID
+    against_revision: int
+    against: Literal["last_approval", "newer_revision"]
+    added: list[dict[str, Any]]
+    removed: list[dict[str, Any]]
+    changed: list[dict[str, Any]]
+    withheld: list[dict[str, Any]]  # {n, reason}: hidden requirements, never their text
+    counts: dict[str, int]
+
+
+class ReviewComment(BaseModel):
+    id: uuid.UUID
+    submission: int
+    ref: str
+    text: str | None  # None when the item it is on is withheld from the reader
+    withheld: bool
+    author: str
+    created_at: datetime
+
+
+class ReviewDetail(Review):
+    selected: int  # the submission shown: its items, counts and diffs
+    selected_sha256: str
+    versions: list[ReviewVersion]
+    diff_since_approved: DiffSinceApproved
+    requirement_diff: list[RequirementDiff]
+    comments: list[ReviewComment]
+
+
+def _load(conn: Connection, project_id: uuid.UUID, review_id: uuid.UUID) -> dict[str, Any]:
+    r = breakdown_reviews.c
+    row = (
+        conn.execute(select(breakdown_reviews).where(r.id == review_id, r.project_id == project_id))
+        .mappings()
+        .first()
+    )
+    if row is None:
+        raise ApiError(
+            404, "REVIEW_NOT_FOUND", "Review not found", "No such breakdown review in this project"
+        )
+    return dict(row)
+
+
+def version_status(
+    conn: Connection, instance: dict[str, Any], p: dict[str, Any], n: int, last: int
+) -> dict[str, Any]:
+    """INPROOM-43's assessment of one submission. A later submission supersedes it, whatever its stage entry
+    (versions restart at each entry, so 43's own check only sees the same entry)."""
+    a = approvals.assess(conn, instance, approvals.policy_stage(conn, instance, p), p)
+    if n < last and a["status"] in ("pending", "stale", "approved"):
+        a = a | {"status": "superseded", "reasons": [f"submission {last} supersedes submission {n}"]}
+    return a
+
+
+def last_approved(conn: Connection, review: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    """The newest approved review of the tree before this one, and the proposal it approved."""
+    r = breakdown_reviews.c
+    row = (
+        conn.execute(
+            select(breakdown_reviews)
+            .where(
+                r.tree_id == review["tree_id"],
+                r.status == "approved",
+                r.id != review["id"],
+                r.created_at <= review["created_at"],
+            )
+            .order_by(r.updated_at.desc(), r.id)
+            .limit(1)
+        )
+        .mappings()
+        .first()
+    )
+    if row is None:
+        return None
+    return dict(row), submissions(conn, dict(row))[row["submission"] - 1]
+
+
+def requirement_diffs(
+    conn: Connection, project_id: Any, seen: Seen, body: dict[str, Any], approved: dict[str, Any] | None
+) -> list[dict[str, Any]]:
+    """Per cited baseline: against the revision of the same draft the last approval cited, when it differs,
+    and against a newer approved revision of the draft, when there is one. Through the visibility rules."""
+    before = {b["draft_id"]: b for b in (approved or {}).get("baselines") or []}
+    b = requirement_baselines.c
+    out = []
+    for cited in body.get("baselines") or []:
+        newest = (
+            conn.execute(
+                select(b.id, b.revision)
+                .where(b.project_id == project_id, b.draft_id == uuid.UUID(cited["draft_id"]))
+                .order_by(b.revision.desc())
+                .limit(1)
+            )
+            .mappings()
+            .first()
+        )
+        against = []
+        old = before.get(cited["draft_id"])
+        if old is not None and old["id"] != cited["id"]:
+            against.append(("last_approval", old["id"], old["revision"]))
+        if newest is not None and newest["revision"] > cited["revision"]:
+            against.append(("newer_revision", str(newest["id"]), newest["revision"]))
+        for why, other, revision in against:
+            # Oldest first: last approval -> submitted; submitted -> newer revision.
+            pair = (other, cited["id"]) if why == "last_approval" else (cited["id"], other)
+            diff = review_diff.requirements(seen.baseline(pair[0]), seen.baseline(pair[1]))
+            out.append(
+                {
+                    "draft_id": cited["draft_id"],
+                    "baseline_id": cited["id"],
+                    "revision": cited["revision"],
+                    "against_baseline_id": other,
+                    "against_revision": revision,
+                    "against": why,
+                }
+                | diff
+            )
+    return out
+
+
+@router.get(
+    BASE + "/reviews",
+    response_model=list[ReviewSummary],
+    summary="The tree's breakdown reviews, newest first (readers)",
+    responses={403: PROBLEM, 404: PROBLEM},
+)
+def list_reviews(request: Request, principal: CurrentPrincipal, project_id: uuid.UUID):
+    with tenant_session(principal.tenant_id) as conn:
+        authorize(conn, principal, request, "project.read", project_id)
+        tree = load_tree(conn, project_id)
+        if tree is None:
+            return []
+        r, pp = breakdown_reviews.c, process_proposals.c
+        rows = conn.execute(
+            select(breakdown_reviews, pp.body["counts"].label("counts"))
+            .join(
+                process_proposals,
+                (pp.instance_id == r.instance_id)
+                & (pp.entry == r.proposal_entry)
+                & (pp.version == r.proposal_version)
+                & (pp.stage == "review"),
+            )
+            .where(r.tree_id == tree["id"], r.project_id == project_id)
+            .order_by(r.created_at.desc(), r.id)
+        ).mappings()
+        return [ReviewSummary.model_validate(dict(x)).model_dump(mode="json") for x in rows]
+
+
+@router.get(
+    BASE + "/reviews/{review_id}",
+    response_model=ReviewDetail,
+    summary="A breakdown review: every submission with its approval status, and for the chosen one (the "
+    "latest by default) its exact Jira changes, what changed since the last approval, the requirement "
+    "diff and the comments. Hidden-source content is withheld (readers)",
+    responses={403: PROBLEM, 404: PROBLEM},
+)
+def get_review(
+    request: Request,
+    principal: CurrentPrincipal,
+    project_id: uuid.UUID,
+    review_id: uuid.UUID,
+    version: Annotated[
+        int | None, Query(ge=1, description="The submission to show; the latest by default")
+    ] = None,
+):
+    with tenant_session(principal.tenant_id) as conn:
+        access = authorize(conn, principal, request, "project.read", project_id)
+        review = _load(conn, project_id, review_id)
+        seen = Seen(conn, access.project)
+        instance = runtime.load(conn, project_id, review["instance_id"])
+        all_ = submissions(conn, review)
+        last = len(all_)
+        selected = version or last
+        if selected > last:
+            raise ApiError(
+                404, "REVIEW_VERSION_NOT_FOUND", "Submission not found", f"The review has {last} submissions"
+            )
+        versions = []
+        for n, p in enumerate(all_, start=1):
+            a = version_status(conn, instance, p, n, last)
+            versions.append(
+                {
+                    "submission": n,
+                    "proposal_entry": p["entry"],
+                    "proposal_version": p["version"],
+                    "sha256": p["sha256"],
+                    "submitted_by": p["proposer"],
+                    "counts": p["body"]["counts"],
+                    "created_at": p["at"],
+                }
+                | {k: a[k] for k in ("status", "reasons", "approvals", "needed", "votes")}
+            )
+        p = all_[selected - 1]
+        items = shown(seen, p["body"]["items"])
+        before = last_approved(conn, review)
+        old_items = shown(seen, before[1]["body"]["items"]) if before else None
+        diff = review_diff.items(items, old_items)
+        withheld_refs = {i["ref"] for i in items if i["withheld"]}
+        c = breakdown_review_comments.c
+        comments = [
+            {
+                "id": x["id"],
+                "submission": x["proposal_version"],  # the column holds the submission number
+                "ref": x["ref"],
+                "text": None if x["ref"] in withheld_refs else x["text"],
+                "withheld": x["ref"] in withheld_refs,
+                "author": x["author"],
+                "created_at": x["created_at"],
+            }
+            for x in conn.execute(
+                select(breakdown_review_comments)
+                .where(c.review_id == review["id"])
+                .order_by(c.created_at, c.id)
+            ).mappings()
+        ]
+        return ReviewDetail(
+            **_review(review, p, seen),
+            selected=selected,
+            selected_sha256=p["sha256"],
+            versions=versions,
+            diff_since_approved={
+                "approved_review_id": before[0]["id"] if before else None,
+                "approved_submission": before[0]["submission"] if before else None,
+            }
+            | diff,
+            requirement_diff=requirement_diffs(
+                conn, project_id, seen, p["body"], before[1]["body"] if before else None
+            ),
+            comments=comments,
+        ).model_dump(mode="json")

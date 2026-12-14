@@ -84,3 +84,15 @@ def test_the_same_tree_always_builds_the_same_payloads():
     one = json.dumps(payload.build([epic], TARGET), sort_keys=True)
     two = json.dumps(payload.build([dict(epic)], TARGET), sort_keys=True)
     assert one == two and list(payload.build([epic], TARGET)["items"][0]["fields"])[-2:] == ["a", "b"]
+
+
+def test_items_name_the_requirements_they_were_written_from():
+    """INPROOM-324: a reader who may no longer see one of them is shown the item withheld."""
+    b = str(uuid.uuid4())
+    refs = [{"baseline_id": b, "requirement_n": 2}, {"baseline_id": b, "requirement_n": 1}] * 2
+    out = payload.build([node("epic", "E-1", source_refs=refs), node("epic", "E-2")], TARGET)
+    assert out["items"][0]["source_refs"] == [
+        {"baseline_id": b, "requirement_n": 1},
+        {"baseline_id": b, "requirement_n": 2},
+    ]
+    assert out["items"][1]["source_refs"] == []

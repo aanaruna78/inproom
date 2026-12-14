@@ -2617,6 +2617,55 @@
         "title": "DiffResult",
         "type": "object"
       },
+      "DiffSinceApproved": {
+        "properties": {
+          "approved_review_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved Review Id"
+          },
+          "approved_submission": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved Submission"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ItemDiff"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "approved_review_id",
+          "approved_submission",
+          "items",
+          "counts"
+        ],
+        "title": "DiffSinceApproved",
+        "type": "object"
+      },
       "DirectoryUser": {
         "properties": {
           "display_name": {
@@ -3568,6 +3617,25 @@
           "supported"
         ],
         "title": "Explanation",
+        "type": "object"
+      },
+      "FieldChange": {
+        "properties": {
+          "after": {
+            "title": "After"
+          },
+          "before": {
+            "title": "Before"
+          },
+          "field": {
+            "title": "Field",
+            "type": "string"
+          }
+        },
+        "required": [
+          "field"
+        ],
+        "title": "FieldChange",
         "type": "object"
       },
       "FileResult": {
@@ -4906,6 +4974,91 @@
           "kind"
         ],
         "title": "ItemCreate",
+        "type": "object"
+      },
+      "ItemDiff": {
+        "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/FieldChange"
+            },
+            "title": "Changes",
+            "type": "array"
+          },
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "added",
+              "removed",
+              "changed",
+              "unchanged",
+              "withheld"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "withheld_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Withheld Reason"
+          }
+        },
+        "required": [
+          "ref",
+          "state",
+          "kind",
+          "action",
+          "title",
+          "changes",
+          "withheld_reason"
+        ],
+        "title": "ItemDiff",
         "type": "object"
       },
       "ItemReview": {
@@ -9653,6 +9806,95 @@
         "title": "RequirementCitation",
         "type": "object"
       },
+      "RequirementDiff": {
+        "properties": {
+          "added": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Added",
+            "type": "array"
+          },
+          "against": {
+            "enum": [
+              "last_approval",
+              "newer_revision"
+            ],
+            "title": "Against",
+            "type": "string"
+          },
+          "against_baseline_id": {
+            "format": "uuid",
+            "title": "Against Baseline Id",
+            "type": "string"
+          },
+          "against_revision": {
+            "title": "Against Revision",
+            "type": "integer"
+          },
+          "baseline_id": {
+            "format": "uuid",
+            "title": "Baseline Id",
+            "type": "string"
+          },
+          "changed": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Changed",
+            "type": "array"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "draft_id": {
+            "format": "uuid",
+            "title": "Draft Id",
+            "type": "string"
+          },
+          "removed": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Removed",
+            "type": "array"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "withheld": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Withheld",
+            "type": "array"
+          }
+        },
+        "required": [
+          "draft_id",
+          "baseline_id",
+          "revision",
+          "against_baseline_id",
+          "against_revision",
+          "against",
+          "added",
+          "removed",
+          "changed",
+          "withheld",
+          "counts"
+        ],
+        "title": "RequirementDiff",
+        "type": "object"
+      },
       "RequirementItem": {
         "properties": {
           "citations": {
@@ -10265,6 +10507,191 @@
         "title": "Review",
         "type": "object"
       },
+      "ReviewComment": {
+        "properties": {
+          "author": {
+            "title": "Author",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
+          "submission": {
+            "title": "Submission",
+            "type": "integer"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          },
+          "withheld": {
+            "title": "Withheld",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "submission",
+          "ref",
+          "text",
+          "withheld",
+          "author",
+          "created_at"
+        ],
+        "title": "ReviewComment",
+        "type": "object"
+      },
+      "ReviewDetail": {
+        "properties": {
+          "comments": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewComment"
+            },
+            "title": "Comments",
+            "type": "array"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "diff_since_approved": {
+            "$ref": "#/components/schemas/DiffSinceApproved"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "instance_id": {
+            "format": "uuid",
+            "title": "Instance Id",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "proposal_entry": {
+            "title": "Proposal Entry",
+            "type": "integer"
+          },
+          "proposal_sha256": {
+            "title": "Proposal Sha256",
+            "type": "string"
+          },
+          "proposal_version": {
+            "title": "Proposal Version",
+            "type": "integer"
+          },
+          "requirement_diff": {
+            "items": {
+              "$ref": "#/components/schemas/RequirementDiff"
+            },
+            "title": "Requirement Diff",
+            "type": "array"
+          },
+          "selected": {
+            "title": "Selected",
+            "type": "integer"
+          },
+          "selected_sha256": {
+            "title": "Selected Sha256",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "in_review",
+              "changes_requested",
+              "approved",
+              "rejected"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "submission": {
+            "title": "Submission",
+            "type": "integer"
+          },
+          "submitted_by": {
+            "title": "Submitted By",
+            "type": "string"
+          },
+          "tree_id": {
+            "format": "uuid",
+            "title": "Tree Id",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          },
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewVersion"
+            },
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "tree_id",
+          "instance_id",
+          "status",
+          "submission",
+          "proposal_entry",
+          "proposal_version",
+          "proposal_sha256",
+          "submitted_by",
+          "counts",
+          "items",
+          "version",
+          "created_at",
+          "updated_at",
+          "selected",
+          "selected_sha256",
+          "versions",
+          "diff_since_approved",
+          "requirement_diff",
+          "comments"
+        ],
+        "title": "ReviewDetail",
+        "type": "object"
+      },
       "ReviewItem": {
         "properties": {
           "action": {
@@ -10331,9 +10758,34 @@
             "title": "Ref",
             "type": "string"
           },
+          "source_refs": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Source Refs",
+            "type": "array"
+          },
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "withheld": {
+            "default": false,
+            "title": "Withheld",
+            "type": "boolean"
+          },
+          "withheld_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Withheld Reason"
           }
         },
         "required": [
@@ -10405,6 +10857,216 @@
           "corrected"
         ],
         "title": "ReviewResult",
+        "type": "object"
+      },
+      "ReviewSummary": {
+        "properties": {
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "in_review",
+              "changes_requested",
+              "approved",
+              "rejected"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "submission": {
+            "title": "Submission",
+            "type": "integer"
+          },
+          "submitted_by": {
+            "title": "Submitted By",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "submission",
+          "submitted_by",
+          "counts",
+          "version",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ReviewSummary",
+        "type": "object"
+      },
+      "ReviewVersion": {
+        "properties": {
+          "approvals": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Approvals",
+            "type": "array"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "needed": {
+            "title": "Needed",
+            "type": "integer"
+          },
+          "proposal_entry": {
+            "title": "Proposal Entry",
+            "type": "integer"
+          },
+          "proposal_version": {
+            "title": "Proposal Version",
+            "type": "integer"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "approved",
+              "stale",
+              "rejected",
+              "superseded"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "submission": {
+            "title": "Submission",
+            "type": "integer"
+          },
+          "submitted_by": {
+            "title": "Submitted By",
+            "type": "string"
+          },
+          "votes": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewVote"
+            },
+            "title": "Votes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "submission",
+          "proposal_entry",
+          "proposal_version",
+          "sha256",
+          "status",
+          "reasons",
+          "approvals",
+          "needed",
+          "votes",
+          "submitted_by",
+          "counts",
+          "created_at"
+        ],
+        "title": "ReviewVersion",
+        "type": "object"
+      },
+      "ReviewVote": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "comment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment"
+          },
+          "decision": {
+            "title": "Decision",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "fresh": {
+            "title": "Fresh",
+            "type": "boolean"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "voter": {
+            "title": "Voter",
+            "type": "string"
+          }
+        },
+        "required": [
+          "voter",
+          "decision",
+          "comment",
+          "at",
+          "expires_at",
+          "fresh",
+          "reasons"
+        ],
+        "title": "ReviewVote",
         "type": "object"
       },
       "Revision": {
@@ -17993,6 +18655,62 @@
       }
     },
     "/v1/projects/{project_id}/breakdown/reviews": {
+      "get": {
+        "operationId": "list_reviews_v1_projects__project_id__breakdown_reviews_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ReviewSummary"
+                  },
+                  "title": "Response List Reviews V1 Projects  Project Id  Breakdown Reviews Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "problem+json"
+          },
+          "404": {
+            "description": "problem+json"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "The tree's breakdown reviews, newest first (readers)",
+        "tags": [
+          "breakdown"
+        ]
+      },
       "post": {
         "operationId": "submit_review_v1_projects__project_id__breakdown_reviews_post",
         "parameters": [
@@ -18063,6 +18781,89 @@
           }
         ],
         "summary": "Submit the breakdown for approval as the exact Jira changes it would cause (contributors). The same content again answers 200 with the same version. Never writes to Jira",
+        "tags": [
+          "breakdown"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/breakdown/reviews/{review_id}": {
+      "get": {
+        "operationId": "get_review_v1_projects__project_id__breakdown_reviews__review_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "review_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Review Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The submission to show; the latest by default",
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The submission to show; the latest by default",
+              "title": "Version"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "problem+json"
+          },
+          "404": {
+            "description": "problem+json"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "A breakdown review: every submission with its approval status, and for the chosen one (the latest by default) its exact Jira changes, what changed since the last approval, the requirement diff and the comments. Hidden-source content is withheld (readers)",
         "tags": [
           "breakdown"
         ]

@@ -20,6 +20,11 @@ MATCH = ("POST", "/v1/projects/{project_id}/breakdown/nodes/{node_id}/match")  #
 ROUTES[MATCH] = "project.requirements.edit"
 REVIEWS = ("POST", "/v1/projects/{project_id}/breakdown/reviews")  # INPROOM-323
 ROUTES[REVIEWS] = "project.requirements.edit"
+REVIEW_READS = {  # INPROOM-324
+    ("GET", "/v1/projects/{project_id}/breakdown/reviews"): "project.read",
+    ("GET", "/v1/projects/{project_id}/breakdown/reviews/{review_id}"): "project.read",
+}
+ROUTES |= REVIEW_READS
 # The shared worlds' projects are NEW projects: authorized callers get 409 NOT_A_MIGRATION_PROJECT. Their Jira
 # write mode is read-only, so a submission's plan is blocked (409 PLAN_BLOCKED) and the tree is never locked.
 BUSINESS_RULE = {MATCH: "409", REVIEWS: "409"}
@@ -107,3 +112,57 @@ def seed_run(tenant, project_id: str) -> tuple[str, str]:
             .returning(breakdown_suggestions.c.id)
         ).scalar_one()
     return str(run), str(suggestion)
+
+
+def seed_review(tenant, project_id: str) -> str:
+    """A closed (rejected) breakdown review of the world's tree with one empty submission, for the review
+    reads (INPROOM-324). A world's plan is blocked, so it is seeded through the runtime; closed, so the tree
+    stays editable. Returns the review's id."""
+    import uuid
+
+    from sqlalchemy import insert, select
+
+    from app.auth import Principal
+    from app.db import tenant_session
+    from app.db_schema import breakdown_reviews, breakdown_trees, projects
+    from app.processes import proposals, runtime
+
+    pid = uuid.UUID(project_id)
+    with tenant_session(tenant) as conn:
+        project = dict(conn.execute(select(projects).where(projects.c.id == pid)).mappings().one())
+        tree = conn.execute(
+            select(breakdown_trees.c.id).where(breakdown_trees.c.project_id == pid)
+        ).scalar_one()
+        actor = runtime.Actor(
+            Principal(user_id="owner", tenant_id=tenant, roles=frozenset({"tenant_admin"})),
+            frozenset({"product_owner"}),
+        )
+        row = runtime.start_reserved(conn, actor, project, "breakdown-review", "World review")
+        row = runtime.end_stage(conn, actor, row, "done", row["entry"])
+        counts = {"create": 0, "update": 0, "reuse": 0, "fields_changed": 0}
+        p, _ = proposals.submit(
+            conn,
+            actor,
+            row,
+            summary="World review",
+            body={"tree_id": str(tree), "baselines": [], "items": [], "counts": counts},
+            target=None,
+            source_ids=[],
+            expected_entry=row["entry"],
+        )
+        return str(
+            conn.execute(
+                insert(breakdown_reviews)
+                .values(
+                    tenant_id=tenant,
+                    project_id=pid,
+                    tree_id=tree,
+                    instance_id=row["id"],
+                    status="rejected",
+                    proposal_entry=p["entry"],
+                    proposal_version=p["version"],
+                    submitted_by="owner",
+                )
+                .returning(breakdown_reviews.c.id)
+            ).scalar_one()
+        )
