@@ -160,6 +160,15 @@ def gather(conn: Connection, tenant: uuid.UUID, project: dict[str, Any], rev: di
         found = _pinned_revision(conn, project["id"], pin)
         assert found is not None  # not hidden
         parsed = parse_of(conn, found["id"])
+        if parsed is None and found["current_revision_id"] != found["id"]:
+            # INPROOM-311: replaced since it was pinned, and the old parse is gone: waiting would never end
+            ev.findings.append(
+                rules.Finding(
+                    "source_inaccessible",
+                    f"{name} (revision {pin['seq']}) was replaced; analyse again to use the new one",
+                )
+            )
+            continue
         if parsed is None or parsed["status"] == "PENDING":
             ev.pending.append(pin["document_id"])
             continue

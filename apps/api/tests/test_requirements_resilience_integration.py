@@ -227,3 +227,59 @@ def test_the_size_limit_and_the_same_name_with_other_bytes(env, monkeypatch):
     assert [f["outcome"] for f in twins] == ["added", "added"]  # same name, other content: two documents
     assert twins[0]["document_id"] != twins[1]["document_id"]
     assert rows(e, "source_objects") == 3
+
+
+def replace_outside_the_draft(e, draft, data):
+    """The ordinary project documents route, not the draft's (INPROOM-311)."""
+    [linked] = get(e, draft).json()["documents"]
+    doc, seq = linked["document_id"], linked["seq"]
+    r = e.client.put(
+        f"/v1/projects/{e.pid}/documents/{doc}",
+        files={"file": ("spec.md", data)},
+        headers=e.h(**{"If-Match": f'"{seq}"'}),
+    )
+    assert r.status_code == 200, r.text
+
+
+def test_a_document_replaced_outside_the_draft_is_repinned_when_analysed_again(env, fake):
+    """INPROOM-311: analysing again pins the current document revisions in a new immutable draft revision."""
+    e = env
+    draft = create(e, text="").json()["id"]
+    put_files(e, draft, ("spec.md", b"# Spec\n\nOrders ship within two days."))
+    drain(e)
+    fake.script = [answer([req("Orders ship within two days", [1])])]
+    first = done(e, draft)
+    before = get(e, draft).json()
+    replace_outside_the_draft(e, draft, b"# Spec\n\nOrders ship the same day.")
+    drain(e)
+    assert result(e, draft, first["id"])["stale"]
+    fake.script = [answer([req("Orders ship the same day", [1])])]
+    second = done(e, draft)
+    assert (second["status"], second["stale"], second["revision"]) == (
+        "succeeded",
+        False,
+        before["revision"] + 1,
+    )
+    assert [r["text"] for r in second["requirements"]] == ["Orders ship the same day"]
+    revs = {r["n"]: r for r in get(e, draft, "/revisions").json()}
+    assert revs[before["revision"]]["documents"][0]["seq"] == 1  # history is immutable
+    assert revs[before["revision"] + 1]["documents"][0]["seq"] == 2
+    assert result(e, draft, first["id"])["revision"] == before["revision"]
+
+
+def test_a_replacement_racing_a_queued_analysis_ends_it_instead_of_waiting(env, fake):
+    """INPROOM-311: an analysis whose pinned parse was replaced away does not wait for a parse that never
+    comes: it finishes, says why, and is stale; the next analysis uses the new revision."""
+    e = env
+    draft = create(e, text=TYPED).json()["id"]
+    put_files(e, draft, ("spec.md", b"# Spec\n\nRefunds take five days."))
+    drain(e)
+    queued = analyse(e, draft).json()
+    replace_outside_the_draft(e, draft, b"# Spec\n\nRefunds take one day.")
+    fake.script = [answer([req("Users sign in with SSO", [1])])] * 2
+    drain(e)
+    a = result(e, draft, queued["id"])
+    assert a["status"] == "succeeded" and a["stale"], a
+    assert any("was replaced" in f["detail"] for f in a["findings"] if f["kind"] == "source_inaccessible")
+    second = done(e, draft)
+    assert second["status"] == "succeeded" and not second["stale"]

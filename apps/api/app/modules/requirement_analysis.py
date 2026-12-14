@@ -30,7 +30,7 @@ from app.db_schema import (
 )
 from app.idempotency import request_fingerprint, run_idempotent
 from app.models import tasks
-from app.modules.requirements import BASE, EDIT, load_draft
+from app.modules.requirements import BASE, EDIT, linked_documents, load_draft, new_revision
 from app.modules.settings import parse_if_match
 from app.requirements import analysis as an
 from app.sync import queue
@@ -285,6 +285,21 @@ def queue_analysis(
                 f"Revision {payload.revision} is not current; the draft is at {draft['revision']}",
             )
         rev = an.revision_row(conn, draft_id, draft["revision"])
+        linked = {(x["document_id"], x["seq"]) for x in linked_documents(conn, project_id, draft_id)}
+        if linked != {(x["document_id"], x["seq"]) for x in rev["documents"]}:
+            # INPROOM-311: a linked document was replaced outside the draft (the project documents route).
+            # Analysing again pins the documents as they are now, in a new immutable revision.
+            draft = new_revision(conn, principal, draft)
+            _record(
+                conn,
+                principal,
+                request,
+                "requirements.draft.updated",
+                project_id,
+                str(draft_id),
+                {"fields": ["documents"], "revision": draft["revision"], "chars": len(draft["text"])},
+            )
+            rev = an.revision_row(conn, draft_id, draft["revision"])
         if not an.paragraphs(rev["text"]) and not rev["documents"]:
             raise ApiError(
                 422, "NOTHING_TO_ANALYZE", "Nothing to analyse", "Type the requirements or add documents"
