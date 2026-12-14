@@ -8,6 +8,7 @@ import { apiClient } from "@/lib/api";
 import {
   ACTION_LABEL,
   ACTIVE_RUN,
+  fieldLabel,
   BLOCKER_LABEL,
   CHILD_OF,
   childrenOf,
@@ -106,11 +107,14 @@ function Proposed({
   byParent,
   ids,
   editable,
+  busyRun,
 }: {
   rows: Suggestion[];
   byParent: Map<string | null, Suggestion[]>;
   ids: Record<string, string>;
   editable: boolean;
+  /** The run still working: what it proposed cannot be accepted yet (INPROOM-319). */
+  busyRun: string | null;
 }) {
   if (!rows.length) return null;
   return (
@@ -138,6 +142,12 @@ function Proposed({
             </details>
             {editable && !s.withheld && (
               <div className="row">
+                {s.run_id === busyRun ? (
+                  <span className="hint" data-testid={`not-ready-${s.id}`}>
+                    Still being specified: accept it when the run has finished.
+                  </span>
+                ) : (
+                  <>
                 <Form
                   action={decideSuggestion}
                   testId={`accept-${s.id}`}
@@ -154,6 +164,8 @@ function Proposed({
                     className="inline"
                   />
                 )}
+                  </>
+                )}
                 <Form
                   action={decideSuggestion}
                   testId={`reject-${s.id}`}
@@ -164,7 +176,7 @@ function Proposed({
                 />
               </div>
             )}
-            <Proposed rows={kids} byParent={byParent} ids={ids} editable={editable} />
+            <Proposed rows={kids} byParent={byParent} ids={ids} editable={editable} busyRun={busyRun} />
           </li>
         );
       })}
@@ -181,6 +193,7 @@ function Nodes({
   here,
   ids,
   editable,
+  busyRun,
 }: {
   rows: BreakdownNode[];
   byParent: Map<string | null, BreakdownNode[]>;
@@ -190,6 +203,7 @@ function Nodes({
   here: string;
   ids: Record<string, string>;
   editable: boolean;
+  busyRun: string | null;
 }) {
   return (
     <ul className="tree">
@@ -222,8 +236,9 @@ function Nodes({
               here={here}
               ids={ids}
               editable={editable}
+              busyRun={busyRun}
             />
-            <Proposed rows={proposedUnder.get(n.id) ?? []} byParent={byProposed} ids={ids} editable={editable} />
+            <Proposed rows={proposedUnder.get(n.id) ?? []} byParent={byProposed} ids={ids} editable={editable} busyRun={busyRun} />
           </li>
         );
       })}
@@ -334,6 +349,7 @@ export default async function BreakdownPage({
   const draftOf = new Map(baselines.map((b) => [b.id, b.draftId]));
   const run = t.latest_run ?? null;
   const active = !!run && ACTIVE_RUN.includes(run.status);
+  const busyRun = active && run ? run.id : null;
   const byParent = childrenOf(t.nodes);
   const children = t.suggestions.filter((s) => s.kind === "child");
   const proposedUnder = new Map<string | null, Suggestion[]>();
@@ -441,8 +457,9 @@ export default async function BreakdownPage({
               here={here}
               ids={ids}
               editable={editable}
+              busyRun={busyRun}
             />
-            <Proposed rows={proposedUnder.get(null) ?? []} byParent={byProposed} ids={ids} editable={editable} />
+            <Proposed rows={proposedUnder.get(null) ?? []} byParent={byProposed} ids={ids} editable={editable} busyRun={busyRun} />
             {editable && (
               <Form action={addNode} testId="add-epic" submitLabel="Add Epic" hidden={{ ...ids, kind: "epic" }}>
                 <Field name="title" label="Epic title" required maxLength={300} />
@@ -530,10 +547,10 @@ export default async function BreakdownPage({
                             {Object.keys(pl.after).map((k) => (
                               <tr key={k} data-testid="patch-field" data-field={k} data-human={human.has(k) || undefined}>
                                 <td>
-                                  <input type="checkbox" name="field" value={k} defaultChecked={!human.has(k)} aria-label={`Use the suggested ${k}`} />
+                                  <input type="checkbox" name="field" value={k} defaultChecked={!human.has(k)} aria-label={`Use the suggested ${fieldLabel(k).toLowerCase()}`} />
                                 </td>
-                                <th scope="row">
-                                  {k}
+                                <th scope="row" className="field-name">
+                                  {fieldLabel(k)}
                                   {human.has(k) && <span className="chip warning"> you wrote this</span>}
                                 </th>
                                 <td>

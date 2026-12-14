@@ -34,6 +34,15 @@ export const LIST_FIELDS: [string, string][] = [
   ["open_questions", "Open questions"],
   ["assumptions", "Assumptions"],
 ];
+/** A field's label for people: never its key (`user_problem` reads "User problem"). */
+const FIELD_LABELS: Record<string, string> = Object.fromEntries([
+  ...TEXT_FIELDS,
+  ...LIST_FIELDS,
+  ["tests", "Tests"],
+  ["confidence", "Confidence"],
+]);
+export const fieldLabel = (key: string) =>
+  FIELD_LABELS[key] ?? key.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
 export const TEST_KINDS: [string, string][] = [
   ["positive", "Positive"],
   ["negative", "Negative"],

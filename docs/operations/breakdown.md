@@ -45,13 +45,18 @@ flowchart LR
 
 - **One active run per tree** (409 `RUN_IN_PROGRESS`). Runs take an `Idempotency-Key`. Each job execution makes one model call, as the person who asked for the run, then queues the next step. A retried step supersedes its own pending output, so nothing is duplicated.
 - **Evidence** is only what the requester may still see. Requirements citing a hidden source are left out and listed in the run's `progress.excluded`. Nodes and suggestions written from them are shown withheld: no title, and no AI fields. Nor are they sent to the model again: a detail step for such an item makes no call and adds nothing, even when the source was hidden mid-run.
+- **Hidden sources on every read and in every model input** (INPROOM-317, INPROOM-318). The tree, suggestions, the write plan and node revisions all withhold what a hidden source wrote. The plan blocks such items with `SOURCE_HIDDEN`. Stored revisions never change. Model inputs follow the same rule: an outline's existing titles, a detail step's parent and siblings, and the items a match step sends.
 - **Suggestions.** A `child` is a proposed node: accepting it adds it, and by default its proposed descendants (`include_children`). A child under a proposed parent needs the parent accepted first (`PARENT_NOT_ACCEPTED`). A `patch` holds before and after per field. Accepting it applies the AI fields by default; fields a person wrote change only when named in `fields`. A patch made against an older node version is `stale` and refused (409 `SUGGESTION_STALE`): regenerate to compare with the current version. Decisions need `If-Match` on the suggestion's version, and a decided suggestion is `SUGGESTION_SETTLED`.
+- **Only finished work is accepted** (INPROOM-319). A suggestion from a run that is still queued or running cannot be accepted (409 `RUN_NOT_FINISHED`), and the page shows no Accept button for it until the run ends. Rejecting is allowed at any time. A decided suggestion never changes afterwards, even when a step was already waiting on the model.
+- **Regeneration reconciles children** (INPROOM-320). With `include_children`, a proposed child whose normalized title matches an existing child is not proposed again. Instead, what changed becomes a field patch on that child, which keeps its id and ref. Only new scope is proposed as a new child.
+- **Nested entries are grounded** (INPROOM-321). A proposed Subtask's done criteria are checked like the node's own fields: an id that is not in the evidence fails the answer, and an uncited entry is stored as an assumption.
 - **Coverage** of the latest run's baseline counts the requirements a Story or Subtask cites. Epics only group them.
 
 ## Matching (MIGRATION projects)
 
 - **Candidates** are present inventory issues of a compatible type: epics for an Epic, standard issues for a Story. Issues under the parent's matched Jira issue come first. Within each group, hybrid knowledge-search hits over the synced Jira issues come first (keyword, plus semantic when the model policy and the embedder allow it), then title overlap. One candidate per key, at most 10.
 - **Secured issues never appear.** The scan records each issue's Jira security level. An issue whose level the source's security policy does not serve (INPROOM-188), or whose synced copy is not visible, is never a candidate, never sent to the model, and refused as a decision's key.
+- **The classification cap applies** (INPROOM-322). While the migrated Jira source is classified above the project's cap, matching has no candidates and makes no model call. The plan shows `CLASSIFICATION_EXCEEDS_PROJECT`, reuse and update decisions are refused (`UNKNOWN_JIRA_ISSUE`), and stored matches are shown without issue details. Matching works again once the policy or the cap allows the source.
 - **`breakdown.match@1`** classifies each item as `reuse`, `update` (with the fields that differ), `create` or `conflict`. A deterministic pre-check overrides it: an exact normalized-title match is never `create`, it becomes `conflict`. A batch with no candidates makes no model call. Stored matches carry the candidates, the reasons and the issue as the inventory had it.
 - **Unverified.** When matching cannot be trusted, items are stored as `unverified` with the reasons, and no model call is made. That happens with a stale inventory, a paused source or no write permission.
 - **Decisions** (`POST …/nodes/{node}/match`, `If-Match` on the node's version):
@@ -77,6 +82,8 @@ Reuse and update pin the issue's `updated` from the inventory. The codes are `JI
 | `SCHEMA_CHANGED` | tree | Review the nodes' checks, then confirm the target again (`PUT target`) |
 | `EMPTY_TREE` | tree | Add or accept nodes |
 | `INVENTORY_STALE` | tree (MIGRATION) | Scan Jira again. Causes: no confirmed baseline, a failed, outdated or old scan, a scan without security levels, Jira changes synced after the scan, or a target other than the migrated project |
+| `CLASSIFICATION_EXCEEDS_PROJECT` | tree (MIGRATION) | Adjust the Jira source's policy or the project's classification cap, then match again |
+| `SOURCE_HIDDEN` | node | The item was written from a source you may no longer see: restore access, or regenerate it from the current baseline |
 | `MATCH_REQUIRED` | node (MIGRATION) | Run matching, after fixing what makes it unverified |
 | `MATCH_DECISION_REQUIRED` | node (MIGRATION) | Reuse, update or create anyway |
 | `REMOTE_CHANGED` | node (MIGRATION) | The reused or updated issue changed or disappeared in Jira: review it, then decide again |
@@ -98,7 +105,7 @@ Runs act as the person who asked. A person who loses edit rights mid-run fails t
 | `BREAKDOWN_NODE_NOT_FOUND`, `BREAKDOWN_RUN_NOT_FOUND`, `BASELINE_NOT_FOUND`, `JIRA_SOURCE_NOT_FOUND` | 404 | Check the id. Ids from another project or tenant are 404 too |
 | `PRECONDITION_REQUIRED`, `PRECONDITION_FAILED` | 428, 412 | Send `If-Match`. On 412, reload and redo |
 | `PROJECT_ARCHIVED` | 409 | Restore the project; the tree stays readable |
-| `NOTHING_TO_BREAK_DOWN`, `NODE_REQUIRED`, `CANNOT_EXPAND`, `RUN_IN_PROGRESS` | 409, 422 | See Runs and suggestions |
+| `NOTHING_TO_BREAK_DOWN`, `NODE_REQUIRED`, `CANNOT_EXPAND`, `RUN_IN_PROGRESS`, `RUN_NOT_FINISHED` | 409, 422 | See Runs and suggestions |
 | `PARENT_NOT_ACCEPTED`, `SUGGESTION_SETTLED`, `SUGGESTION_STALE`, `SOURCE_HIDDEN`, `UNKNOWN_FIELD`, `NOTHING_TO_CHANGE` | 409, 422 | Accept the parent first, reload, regenerate, or generate again with the current sources |
 | `NOT_A_MIGRATION_PROJECT`, `NOTHING_TO_MATCH`, `CANNOT_MATCH`, `JIRA_KEY_REQUIRED`, `UNKNOWN_JIRA_ISSUE`, `REASON_REQUIRED` | 409, 422 | See Matching |
 | Run `error.code`: `ACCESS_REVOKED`, `PROJECT_ARCHIVED`, `NOTHING_TO_BREAK_DOWN`, `MODEL_*` | on the run | Restore access, restore the project, or follow the [model gateway](model-gateway.md)'s action. Then start the run again: completed steps' suggestions stay |
@@ -128,6 +135,7 @@ Runs act as the person who asked. A person who loses edit rights mid-run fails t
 | `tests/test_breakdown_generation_integration.py` | Generate, expand, regenerate with human edits, failures, retries, hidden sources, roles |
 | `tests/test_breakdown_migration_integration.py` | Matching, decisions, stale inventory, remote changes, paused source, permission, secured issues |
 | `tests/test_breakdown_resilience_integration.py` | Outages, timeouts, malformed answers, a worker stopped mid-run, a step finished by another execution, a source hidden mid-run, concurrent edits, duplicate requests, suggest-missing told what is already proposed |
+| `tests/test_breakdown_qa_fixes_integration.py`, `tests/test_breakdown_classification_integration.py` | QA fixes INPROOM-317 to 322: hidden sources in the plan, revisions and model inputs; acceptance only after the run; reconciled children; grounded nested criteria; the classification cap in matching |
 | `tests/security/test_breakdown_security.py` | Cross-project and cross-tenant parents, runs, baselines and decisions; prompt injection; secrets scrubbed before the model |
 | `tests/security/test_rbac_matrix.py`, `test_tenant_isolation.py` | Every route, every actor, every tenant |
 | `apps/web/e2e/breakdown.spec.ts` | The browser journeys, with axe (WCAG 2.1 AA) in each state |

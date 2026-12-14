@@ -174,6 +174,8 @@ class NodeRevision(BaseModel):
     cause: str
     created_by: str
     created_at: datetime
+    withheld: bool = False  # INPROOM-317: the node was written from a source the reader may no longer see
+    withheld_reason: str | None = None
 
 
 class PlanItem(BaseModel):
@@ -290,6 +292,8 @@ def node_body(row: dict[str, Any], target: dict[str, Any] | None, seen: Seen | N
     body["validation"] = validate(row["kind"], row["fields"] or {}, target)
     if seen is not None:
         body = seen.node(body, row["field_origins"] or {})
+        if "match" in body:
+            body["match"] = seen.match(body["match"])
     return Node(**body).model_dump(mode="json")
 
 
@@ -299,6 +303,8 @@ def suggestion_body(row: dict[str, Any], nodes: dict[Any, dict[str, Any]], seen:
     stale = row["kind"] == "patch" and node is not None and node["version"] != row["based_on_version"]
     body = {k: row[k] for k in Suggestion.model_fields if k in row}
     body |= {"payload": payload, "stale": stale, "withheld": reason is not None, "withheld_reason": reason}
+    if "match" in body:
+        body["match"] = seen.match(body["match"])
     return Suggestion(**body).model_dump(mode="json")
 
 
@@ -715,13 +721,23 @@ def update_node(
 )
 def node_revisions(request: Request, principal: CurrentPrincipal, project_id: uuid.UUID, node_id: uuid.UUID):
     with tenant_session(principal.tenant_id) as conn:
-        authorize(conn, principal, request, "project.read", project_id)
-        load_node(conn, project_id, node_id)
+        access = authorize(conn, principal, request, "project.read", project_id)
+        node = load_node(conn, project_id, node_id)
+        seen = Seen(conn, access.project)
         r = breakdown_node_revisions.c
         rows = conn.execute(
             select(breakdown_node_revisions).where(r.node_id == node_id).order_by(r.n)
         ).mappings()
-        return [NodeRevision(**{k: row[k] for k in NodeRevision.model_fields}) for row in rows]
+        out = []
+        for row in rows:  # the stored revisions never change; what the reader sees follows the node's sources
+            body = {k: row[k] for k in NodeRevision.model_fields if k in row}
+            body = seen.node(
+                body | {"source_refs": node["source_refs"], "origin": node["origin"]},
+                row["field_origins"] or {},
+            )
+            body["match"] = seen.match(body.get("match"))
+            out.append(NodeRevision(**{k: body[k] for k in NodeRevision.model_fields if k in body}))
+        return out
 
 
 @router.get(
@@ -737,8 +753,16 @@ def get_plan(request: Request, principal: CurrentPrincipal, project_id: uuid.UUI
         source_id = tree["jira_source_id"] if tree else default_source(conn, access.project)
         target = target_of(conn, access.project, source_id)
         nodes = load_nodes(conn, tree["id"] if tree else None)
+        seen = Seen(conn, access.project)
         for n in nodes:
             n["validation"] = validate(n["kind"], n["fields"] or {}, target)
+            shown = seen.node(n, n["field_origins"] or {})
+            n["title"] = shown["title"]  # INPROOM-317: never a hidden source's words, here either
+            n["hidden_blockers"] = (
+                [{"code": "SOURCE_HIDDEN", "detail": "Written from a source you may no longer see"}]
+                if shown["withheld"]
+                else []
+            )
         extra: list[dict[str, str]] = []
         if access.project["mode"] == "MIGRATION":  # INPROOM-315: matched against the existing Jira scope
             from app.breakdown import match as mt

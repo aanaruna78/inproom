@@ -246,11 +246,21 @@ def detail_check(ids: set[int], child_kind: str | None):
             _text_ok(f"children[{i}].title", child.title)
             if any(n not in ids for n in child.cites):
                 raise ValueError(f"children[{i}].cites: an id that is not in the evidence")
+            for j, item in enumerate(child.done_criteria):  # INPROOM-321: nested entries are grounded too
+                _text_ok(f"children[{i}].done_criteria[{j}]", item.text)
+                if any(n not in ids for n in item.cites):
+                    raise ValueError(f"children[{i}].done_criteria[{j}]: an id that is not in the evidence")
         if child_kind is None and out.children:
             raise ValueError("this item takes no children")
         if seen["answers"] > 1:
             return
         bad = [label for label, i in items_of(out.fields) if not i.cites and not i.assumption]
+        bad += [
+            f"children[{c}].done_criteria[{j}]"
+            for c, child in enumerate(out.children)
+            for j, i in enumerate(child.done_criteria)
+            if not i.cites and not i.assumption
+        ]
         if bad:
             raise ValueError(f"{bad[0]}: an entry without citations must be marked as an assumption")
 
@@ -264,6 +274,14 @@ def grounded(fields: NodeFields) -> dict[str, Any]:
         if not item.cites:
             item.assumption = True
     return fields.model_dump(mode="json", exclude_none=True)
+
+
+def grounded_items(items: list[Item]) -> list[dict[str, Any]]:
+    """Nested entries (a child's done criteria) as stored, by the same rule as `grounded` (INPROOM-321)."""
+    for item in items:
+        if not item.cites:
+            item.assumption = True
+    return [i.model_dump(mode="json", exclude_none=True) for i in items]
 
 
 def cited(fields: dict[str, Any]) -> list[int]:

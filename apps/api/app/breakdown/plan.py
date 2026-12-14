@@ -85,6 +85,7 @@ def build(
         itype = issue_type_for(n["kind"], target) if target and target.get("schema") else None
         mine = [v for v in n.get("validation") or [] if v["code"] not in NODE_ONLY]
         mine += n.get("match_blockers") or []  # INPROOM-315
+        mine += n.get("hidden_blockers") or []  # INPROOM-317
         items.append(
             {
                 "node_id": n["id"],

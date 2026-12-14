@@ -17,6 +17,7 @@ class Seen:
     def __init__(self, conn: Connection, project: dict[str, Any]):
         self.conn, self.project = conn, project
         self.cache: dict[str, tuple[list[dict[str, Any]], dict[int, str]]] = {}
+        self._jira_over: tuple[str, str] | None | bool = False  # not looked up yet
 
     def baseline(self, baseline_id: Any) -> tuple[list[dict[str, Any]], dict[int, str]]:
         """(visible requirements, {n: reason} of the hidden ones)."""
@@ -49,3 +50,32 @@ class Seen:
             return payload, None
         hidden = {k: payload[k] for k in ("kind", "source_refs", "human_fields", "basis") if k in payload}
         return hidden | {"title": WITHHELD_TITLE}, reason
+
+    def jira_restricted(self) -> tuple[str, str] | None:
+        """(classification, cap) when the migrated Jira source is classified above the project's cap
+        (INPROOM-322): its issues are then neither candidates nor shown in matches."""
+        if self._jira_over is False:
+            from app.content import policies
+            from app.modules.migration import plan_of
+
+            plan = plan_of(self.conn, self.project["id"])
+            self._jira_over = (
+                policies.exceeds(self.conn, "jira", plan["jira_source_id"], self.project["id"])
+                if plan is not None and plan["jira_source_id"] is not None
+                else None
+            )
+        return self._jira_over  # type: ignore[return-value]
+
+    def match(self, m: dict[str, Any] | None) -> dict[str, Any] | None:
+        """A stored match as the reader may see it: no Jira issue content while the source is over the cap."""
+        if not m or not self.jira_restricted():
+            return m
+        kept = {k: m[k] for k in ("classification", "decision", "matched_at") if k in m}
+        return kept | {
+            "jira_key": None,
+            "issue": None,
+            "candidates": [],
+            "reasons": [],
+            "differences": [],
+            "withheld": True,
+        }

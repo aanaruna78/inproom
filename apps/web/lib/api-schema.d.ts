@@ -5329,6 +5329,13 @@ export interface components {
             parent_id: string | null;
             /** Title */
             title: string;
+            /**
+             * Withheld
+             * @default false
+             */
+            withheld: boolean;
+            /** Withheld Reason */
+            withheld_reason?: string | null;
         };
         /**
          * NodeUpdate

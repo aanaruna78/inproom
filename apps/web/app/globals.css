@@ -230,6 +230,7 @@ ul.results { padding-left: 18px; }
 .requirements ol.source > li.cited { border: 2px solid var(--blue); background: #eef4fc; }
 
 /* The Breakdown page (INPROOM-316): the same contrast-safe muted text as Requirements. */
+.breakdown th.field-name { text-transform: none; letter-spacing: normal; font-size: 14px; color: inherit; }
 .breakdown { --muted: #4a5568; }
 .breakdown .stack-col { display: flex; flex-direction: column; gap: 20px; }
 .breakdown textarea, .breakdown input:not([type="checkbox"]), .breakdown select { width: 100%; font: inherit; }

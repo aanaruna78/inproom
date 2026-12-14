@@ -403,6 +403,15 @@ def decide(
             )
         if row["state"] != "pending":
             raise conflict("SUGGESTION_SETTLED", f"This suggestion is already {row['state']}")
+        if payload.action == "accept":  # INPROOM-319: what is accepted is exactly what was reviewed, complete
+            status = conn.execute(
+                select(breakdown_runs.c.status).where(breakdown_runs.c.id == row["run_id"])
+            ).scalar()
+            if status in ("queued", "running"):
+                raise conflict(
+                    "RUN_NOT_FINISHED",
+                    "The run that proposed this is still working on it; accept it when the run has finished",
+                )
         seen = Seen(conn, access.project)
         if payload.action == "accept" and seen.why_not(row["payload"].get("source_refs") or []):
             raise conflict("SOURCE_HIDDEN", "It was written from a source you may no longer see")

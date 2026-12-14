@@ -23,6 +23,7 @@ from app import audit
 from app.api_errors import ApiError
 from app.breakdown import generate as gen
 from app.breakdown import match as mt
+from app.breakdown.seen import Seen
 from app.breakdown.validate import PUBLISHER_FILLS, issue_type_for
 from app.db import tenant_session
 from app.db_schema import (
@@ -143,10 +144,25 @@ def _project(conn: Connection, run: dict[str, Any]) -> dict[str, Any]:
     return dict(conn.execute(select(projects).where(projects.c.id == run["project_id"])).mappings().one())
 
 
-def _tree_titles(conn: Connection, run: dict[str, Any]) -> list[str]:
-    nodes = conn.execute(
-        select(breakdown_nodes.c.title).where(breakdown_nodes.c.tree_id == run["tree_id"])
-    ).scalars()
+def _visible_node(seen: Seen, row: dict[str, Any]) -> dict[str, Any] | None:
+    """A node as the requester may see it now, or None when nothing of it may be shown: written from a hidden
+    source and not by a person (INPROOM-318)."""
+    shown = seen.node(row, row.get("field_origins") or {})
+    if shown["withheld"] and row.get("origin") != "user":
+        return None
+    return shown
+
+
+def _tree_titles(conn: Connection, run: dict[str, Any], seen: Seen) -> list[str]:
+    """Titles already in the tree or pending, as the requester may see them now (INPROOM-318): a title written
+    from a hidden source is never model context."""
+    nodes = [
+        shown["title"]
+        for r in conn.execute(
+            select(breakdown_nodes).where(breakdown_nodes.c.tree_id == run["tree_id"])
+        ).mappings()
+        if not (shown := seen.node(dict(r), r["field_origins"] or {}))["withheld"] or r["origin"] == "user"
+    ]
     pending = conn.execute(
         select(breakdown_suggestions.c.payload).where(
             breakdown_suggestions.c.tree_id == run["tree_id"],
@@ -155,7 +171,7 @@ def _tree_titles(conn: Connection, run: dict[str, Any]) -> list[str]:
             breakdown_suggestions.c.run_id != run["id"],
         )
     ).scalars()
-    return [*nodes, *(p["title"] for p in pending)]
+    return [*nodes, *(p["title"] for p in pending if seen.payload(p)[1] is None)]
 
 
 def _covered(conn: Connection, run: dict[str, Any]) -> set[int]:
@@ -186,7 +202,9 @@ def prepare(
         if run["action"] == "suggest_missing":
             covered = _covered(conn, run)
             visible = [r for r in visible if r["n"] not in covered]
-        sent, scrubbed = gen.outline_request(project["mode"], visible, _tree_titles(conn, run))
+        sent, scrubbed = gen.outline_request(
+            project["mode"], visible, _tree_titles(conn, run, Seen(conn, project))
+        )
         return {
             "task": gen.BREAKDOWN_OUTLINE,
             "sent": sent,
@@ -197,6 +215,7 @@ def prepare(
             "empty": not visible,
         }
     _, kind_of, ident = key.split(":")
+    seen = Seen(conn, project)  # INPROOM-318: context, like evidence, is only what the requester may see now
     if kind_of == "n":  # an existing node
         node = dict(
             conn.execute(select(breakdown_nodes).where(breakdown_nodes.c.id == ident)).mappings().one()
@@ -208,19 +227,23 @@ def prepare(
                 .mappings()
                 .one()
             )
-            parent["summary"] = (parent["fields"] or {}).get("description") or ""
+            parent = _visible_node(seen, parent)
+            if parent is not None:
+                parent["summary"] = (parent["fields"] or {}).get("description") or ""
         siblings = [
-            t
-            for t in conn.execute(
-                select(breakdown_nodes.c.title).where(
+            shown["title"]
+            for r in conn.execute(
+                select(breakdown_nodes).where(
                     breakdown_nodes.c.tree_id == run["tree_id"],
                     breakdown_nodes.c.parent_id == node["parent_id"]
                     if node["parent_id"]
                     else breakdown_nodes.c.parent_id.is_(None),
                     breakdown_nodes.c.id != node["id"],
                 )
-            ).scalars()
+            ).mappings()
+            if (shown := _visible_node(seen, dict(r))) is not None
         ]
+        hidden = seen.why_not(node["source_refs"] or [])
         refs = [r["requirement_n"] for r in node["source_refs"] or []]
         baseline = run["baseline_id"] or next((r["baseline_id"] for r in node["source_refs"] or []), None)
         wants_children = run["action"] == "expand" or run["options"].get("include_children")
@@ -244,24 +267,31 @@ def prepare(
                     breakdown_suggestions.c.id == sug["parent_suggestion_id"]
                 )
             ).scalar_one()
-            parent = {"kind": p["kind"], "title": p["title"], "summary": p["fields"].get("description") or ""}
+            shown, reason = seen.payload(p)
+            parent = (
+                None
+                if reason
+                else {"kind": p["kind"], "title": p["title"], "summary": p["fields"].get("description") or ""}
+            )
         elif sug["node_id"]:
             pn = (
                 conn.execute(select(breakdown_nodes).where(breakdown_nodes.c.id == sug["node_id"]))
                 .mappings()
                 .one()
             )
-            parent = {
-                "kind": pn["kind"],
-                "title": pn["title"],
-                "summary": (pn["fields"] or {}).get("description"),
-            }
+            pv = _visible_node(seen, dict(pn))
+            parent = (
+                {"kind": pv["kind"], "title": pv["title"], "summary": (pv["fields"] or {}).get("description")}
+                if pv is not None
+                else None
+            )
         siblings = []
+        hidden = seen.payload(sug["payload"])[1] or sug["state"] != "pending"  # rejected meanwhile: skip
         refs = [r["requirement_n"] for r in sug["payload"]["source_refs"]]
         baseline = run["baseline_id"]
         child_kind = "subtask" if run["options"].get("include_subtasks") else None
     visible, excluded = baseline_requirements(conn, project, baseline)
-    if {e["n"] for e in excluded} & set(refs):
+    if hidden or {e["n"] for e in excluded} & set(refs):
         # written from a source the requester may no longer see: its title and fields are withheld from
         # readers (seen.py), so they are not sent to the model either; the step adds nothing
         return {
@@ -392,6 +422,8 @@ def store(
     baseline = prepared["baseline"]
     if kind_of == "s":  # complete the suggested Story in place
         sug = dict(conn.execute(select(breakdown_suggestions).where(s.id == ident)).mappings().one())
+        if sug["state"] != "pending":  # INPROOM-319: a decided suggestion never changes afterwards
+            return added
         payload = sug["payload"] | {
             "fields": sug["payload"]["fields"] | fields,
             "source_refs": _refs(
@@ -420,11 +452,35 @@ def store(
             )
         parent_cols = {"node_id": node["id"]}
         child_kind = prepared["child_kind"]
+    existing = (  # INPROOM-320: the node's children by normalized title, to reconcile instead of duplicating
+        {
+            mt.norm(r["title"]): dict(r)
+            for r in conn.execute(
+                select(breakdown_nodes).where(breakdown_nodes.c.parent_id == parent_cols["node_id"])
+            ).mappings()
+        }
+        if "node_id" in parent_cols
+        else {}
+    )
     for i, child in enumerate(out.children if child_kind else []):
         cfields: dict[str, Any] = {"description": child.summary}
         if child.done_criteria:
-            cfields["done_criteria"] = [c.model_dump() for c in child.done_criteria]
-        crefs = _refs(baseline, child.cites)
+            cfields["done_criteria"] = gen.grounded_items(child.done_criteria)
+        crefs = _refs(baseline, [*child.cites, *gen.cited(cfields)])  # what its criteria cite, too
+        same = existing.pop(mt.norm(child.title), None)
+        if same is not None:  # the child exists: only what changed, as a reviewable patch on it
+            patch = gen.patch_of(same, cfields)
+            if patch["after"]:
+                _add(
+                    conn,
+                    run,
+                    key,
+                    "patch",
+                    patch | {"model": model, "source_refs": crefs},
+                    node_id=same["id"],
+                    based_on_version=same["version"],
+                )
+            continue
         cid = _add(
             conn,
             run,
@@ -462,6 +518,8 @@ def _match_targets(conn: Connection, run: dict[str, Any]) -> list[dict[str, Any]
         rows = [dict(r) for r in conn.execute(stmt.order_by(n.created_at, n.id)).mappings()]
         if not run["node_id"]:
             rows = [r for r in rows if mt.needs_match(r["match"])]
+        seen = Seen(conn, _project(conn, run))  # INPROOM-318: nothing written from a hidden source is matched
+        rows = [v for r in rows if (v := _visible_node(seen, r)) is not None]
         return [
             {
                 "ref": ("node", r["id"]),
@@ -482,8 +540,9 @@ def _match_targets(conn: Connection, run: dict[str, Any]) -> list[dict[str, Any]
         ).mappings()
     ]
     out = []
+    seen = Seen(conn, _project(conn, run))
     for r in rows:
-        if r["payload"]["kind"] not in ("epic", "story"):
+        if r["payload"]["kind"] not in ("epic", "story") or seen.payload(r["payload"])[1]:
             continue
         parent = None
         if r["parent_suggestion_id"]:

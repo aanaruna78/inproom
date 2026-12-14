@@ -56,6 +56,20 @@ CATALOG: dict[str, tuple[str, str, str]] = {
         "It resembles an existing Jira issue; a person must decide before anything is created.",
         "Reuse the issue, update it, or create a new one anyway with a reason.",
     ),
+    # INPROOM-322: the central classification cap applies to matching
+    "CLASSIFICATION_EXCEEDS_PROJECT": (
+        "Jira source above the project's classification",
+        "The migrated Jira source is classified above what this project may use, so its issues cannot be "
+        "matched or shown.",
+        "Ask a project admin to adjust the source policy or the project's classification cap, then match "
+        "again.",
+    ),
+    # INPROOM-317: read-time source visibility in the write plan
+    "SOURCE_HIDDEN": (
+        "Written from a hidden source",
+        "This item was written from a requirement whose source you may no longer see, so it is withheld.",
+        "Restore access to the source, or regenerate the item from the current baseline.",
+    ),
     "REMOTE_CHANGED": (
         "Changed in Jira",
         "The Jira issue this item reuses or updates changed (or disappeared) since the decision.",

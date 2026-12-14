@@ -278,6 +278,15 @@ def freshness(conn: Connection, project: dict[str, Any], target: dict[str, Any] 
             add("SOURCE_PAUSED", f"The Jira source cannot be read now ({reason}): resume or reconnect it")
         elif reason == "PERMISSION_LOST":
             add("NO_WRITE_PERMISSION", "The Jira credential lost access to the project")
+    if plan is not None:  # INPROOM-322: the central classification cap, as for every other content read
+        from app.content import policies
+
+        over = policies.exceeds(conn, "jira", plan["jira_source_id"], project["id"])
+        if over:
+            add(
+                "CLASSIFICATION_EXCEEDS_PROJECT",
+                f"The Jira source is classified {over[0]}; this project allows up to {over[1]}",
+            )
     if plan is not None and target is not None and str(plan["jira_source_id"]) != str(target["source_id"]):
         add("INVENTORY_STALE", "The breakdown targets another Jira project than the one being migrated")
     if run is not None and run["status"] == "SUCCEEDED":
@@ -316,12 +325,13 @@ def freshness(conn: Connection, project: dict[str, Any], target: dict[str, Any] 
 def allowed_rows(conn: Connection, project: dict[str, Any], kind: str) -> list[dict[str, Any]]:
     """Present inventory issues of a type compatible with `kind` that may be shown: not under a security
     level the source does not serve, and not withheld from knowledge (RESTRICTED or otherwise not current)."""
+    from app.content import policies
     from app.content.ingest import security_allows
     from app.modules.migration import plan_of
 
     plan = plan_of(conn, project["id"])
-    if plan is None:
-        return []
+    if plan is None or policies.exceeds(conn, "jira", plan["jira_source_id"], project["id"]):
+        return []  # INPROOM-322: a source over the project's classification cap gives no candidates
     source = _source(conn, plan["jira_source_id"]) or {}
     t, o = migration_issues.c, source_objects.c
     hidden = set(
