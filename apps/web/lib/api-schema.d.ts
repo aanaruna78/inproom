@@ -741,6 +741,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{project_id}/breakdown/reviews/{review_id}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Accept, reject or request changes on exactly the submission reviewed (project admins and product owners, never its submitter). A retry with the same Idempotency-Key answers the same */
+        post: operations["decide_review_v1_projects__project_id__breakdown_reviews__review_id__decision_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects/{project_id}/breakdown/runs": {
         parameters: {
             query?: never;
@@ -3656,6 +3673,25 @@ export interface components {
              */
             include_children: boolean;
         };
+        /** DecisionIn */
+        DecisionIn: {
+            /**
+             * Comments
+             * @default []
+             */
+            comments: components["schemas"]["ItemComment"][];
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "accept" | "reject" | "request_changes";
+            /** Note */
+            note?: string | null;
+            /** Proposal Sha256 */
+            proposal_sha256: string;
+            /** Proposal Version */
+            proposal_version: number;
+        };
         /** Derivative */
         Derivative: {
             /** Built At */
@@ -3727,6 +3763,17 @@ export interface components {
             };
             /** Items */
             items: components["schemas"]["ItemDiff"][];
+        };
+        /** DiffSincePrevious */
+        DiffSincePrevious: {
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
+            /** Items */
+            items: components["schemas"]["ItemDiff"][];
+            /** Previous Submission */
+            previous_submission: number;
         };
         /** DirectoryUser */
         DirectoryUser: {
@@ -4595,6 +4642,13 @@ export interface components {
             source_id: string;
             /** Title */
             title: string;
+        };
+        /** ItemComment */
+        ItemComment: {
+            /** Ref */
+            ref: string;
+            /** Text */
+            text: string;
         };
         /** ItemCreate */
         ItemCreate: {
@@ -6632,6 +6686,7 @@ export interface components {
              */
             created_at: string;
             diff_since_approved: components["schemas"]["DiffSinceApproved"];
+            diff_since_previous: components["schemas"]["DiffSincePrevious"] | null;
             /**
              * Id
              * Format: uuid
@@ -10866,6 +10921,63 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    decide_review_v1_projects__project_id__breakdown_reviews__review_id__decision_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                project_id: string;
+                review_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecisionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewDetail"];
+                };
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

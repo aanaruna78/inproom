@@ -25,9 +25,12 @@ REVIEW_READS = {  # INPROOM-324
     ("GET", "/v1/projects/{project_id}/breakdown/reviews/{review_id}"): "project.read",
 }
 ROUTES |= REVIEW_READS
+DECISION = ("POST", "/v1/projects/{project_id}/breakdown/reviews/{review_id}/decision")  # INPROOM-325
+ROUTES[DECISION] = "project.requirements.approve"
 # The shared worlds' projects are NEW projects: authorized callers get 409 NOT_A_MIGRATION_PROJECT. Their Jira
 # write mode is read-only, so a submission's plan is blocked (409 PLAN_BLOCKED) and the tree is never locked.
-BUSINESS_RULE = {MATCH: "409", REVIEWS: "409"}
+# The world's review is closed, so an authorized decision is 409 REVIEW_SETTLED.
+BUSINESS_RULE = {MATCH: "409", REVIEWS: "409", DECISION: "409"}
 ACCEPTED = {("POST", "/v1/projects/{project_id}/breakdown/runs")}
 
 
@@ -40,6 +43,11 @@ def breakdown_body(method: str, path: str, jira_source_id: str) -> dict | None:
         return {"json": {"title": "World epic"}}
     if method == "POST" and path.endswith("/runs"):
         return {"json": {"action": "regenerate", "node_id": None}}  # the caller fills the node
+    if method == "POST" and path.endswith("/reviews/{review_id}/decision"):
+        sha = "0" * 64
+        return {
+            "json": {"decision": "reject", "proposal_version": 1, "proposal_sha256": sha, "note": "matrix"}
+        }
     if method == "POST" and path.endswith("/decision"):
         return {"json": {"action": "reject"}}
     if method == "POST" and path.endswith("/match"):

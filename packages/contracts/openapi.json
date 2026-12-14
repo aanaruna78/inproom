@@ -2435,6 +2435,57 @@
         "title": "Decision",
         "type": "object"
       },
+      "DecisionIn": {
+        "properties": {
+          "comments": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ItemComment"
+            },
+            "maxItems": 100,
+            "title": "Comments",
+            "type": "array"
+          },
+          "decision": {
+            "enum": [
+              "accept",
+              "reject",
+              "request_changes"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "proposal_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Proposal Sha256",
+            "type": "string"
+          },
+          "proposal_version": {
+            "minimum": 1.0,
+            "title": "Proposal Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "decision",
+          "proposal_version",
+          "proposal_sha256"
+        ],
+        "title": "DecisionIn",
+        "type": "object"
+      },
       "Derivative": {
         "properties": {
           "built_at": {
@@ -2664,6 +2715,35 @@
           "counts"
         ],
         "title": "DiffSinceApproved",
+        "type": "object"
+      },
+      "DiffSincePrevious": {
+        "properties": {
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ItemDiff"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "previous_submission": {
+            "title": "Previous Submission",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "previous_submission",
+          "items",
+          "counts"
+        ],
+        "title": "DiffSincePrevious",
         "type": "object"
       },
       "DirectoryUser": {
@@ -4947,6 +5027,28 @@
           "title"
         ],
         "title": "Item",
+        "type": "object"
+      },
+      "ItemComment": {
+        "properties": {
+          "ref": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Ref",
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ref",
+          "text"
+        ],
+        "title": "ItemComment",
         "type": "object"
       },
       "ItemCreate": {
@@ -10583,6 +10685,16 @@
           "diff_since_approved": {
             "$ref": "#/components/schemas/DiffSinceApproved"
           },
+          "diff_since_previous": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DiffSincePrevious"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -10686,6 +10798,7 @@
           "selected_sha256",
           "versions",
           "diff_since_approved",
+          "diff_since_previous",
           "requirement_diff",
           "comments"
         ],
@@ -18864,6 +18977,92 @@
           }
         ],
         "summary": "A breakdown review: every submission with its approval status, and for the chosen one (the latest by default) its exact Jira changes, what changed since the last approval, the requirement diff and the comments. Hidden-source content is withheld (readers)",
+        "tags": [
+          "breakdown"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/breakdown/reviews/{review_id}/decision": {
+      "post": {
+        "operationId": "decide_review_v1_projects__project_id__breakdown_reviews__review_id__decision_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "review_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Review Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecisionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "problem+json"
+          },
+          "404": {
+            "description": "problem+json"
+          },
+          "409": {
+            "description": "problem+json"
+          },
+          "422": {
+            "description": "problem+json"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Accept, reject or request changes on exactly the submission reviewed (project admins and product owners, never its submitter). A retry with the same Idempotency-Key answers the same",
         "tags": [
           "breakdown"
         ]

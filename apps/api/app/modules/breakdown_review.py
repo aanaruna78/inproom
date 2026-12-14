@@ -14,12 +14,13 @@ from datetime import datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Header, Query, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import Connection, func, insert, select, update
 
+from app import audit
 from app.api_errors import ApiError, conflict
 from app.auth import CurrentPrincipal
-from app.authz import authorize
+from app.authz import authorize, policy
 from app.breakdown import payload as payloads
 from app.breakdown import review_diff
 from app.breakdown.seen import WITHHELD_TITLE, Seen
@@ -174,6 +175,69 @@ def _review(review: dict[str, Any], p: dict[str, Any], seen: Seen) -> dict[str, 
     ).model_dump(mode="json")
 
 
+def current(conn: Connection, project: dict[str, Any]) -> dict[str, Any]:
+    """What a submission would be now: {tree, plan, nodes, running, body, summary, baselines,
+    proposal_target}. `body` is None when the tree is empty, a run is working or the plan is blocked.
+    Submitting and freshness at use (INPROOM-325) build it the same way, so an unchanged tree rebuilds the
+    same body."""
+    now = plan_now(conn, project)
+    tree, plan, nodes = now["tree"], now["plan"], now["nodes"]
+    out = now | {"running": False, "body": None, "summary": None, "baselines": [], "proposal_target": None}
+    if tree is None or not nodes:
+        return out
+    rc = breakdown_runs.c
+    out["running"] = (
+        conn.execute(
+            select(rc.id).where(rc.tree_id == tree["id"], rc.status.in_(("queued", "running")))
+        ).first()
+        is not None
+    )
+    if out["running"] or not plan["ready"]:
+        return out
+    built = payloads.build(nodes, now["target"])
+    baselines = baselines_of(conn, project["id"], nodes)
+    c = built["counts"]
+    return out | {
+        "body": {
+            "tree_id": str(tree["id"]),
+            "baselines": sorted(
+                (
+                    {"id": str(b["id"]), "draft_id": str(b["draft_id"]), "revision": b["revision"]}
+                    for b in baselines
+                ),
+                key=lambda b: b["id"],
+            ),
+            "items": built["items"],
+            "counts": c,
+        },
+        "summary": f"Breakdown: {c['create']} to create, {c['update']} to update, {c['reuse']} to reuse",
+        "baselines": baselines,
+        "proposal_target": {"source_id": str(now["target"]["source_id"])},
+    }
+
+
+def outdated(conn: Connection, project: dict[str, Any], p: dict[str, Any]) -> list[str]:
+    """The breakdown's own reasons a submitted version no longer stands (INPROOM-325), beyond INPROOM-43's:
+    the tree, the plan or the Jira payloads are not what was submitted any more."""
+    now = current(conn, project)
+    if now["tree"] is None or not now["nodes"]:
+        return ["the tree is empty now"]
+    if now["running"]:
+        return ["a breakdown run is working on the tree"]
+    if now["body"] is None:
+        codes = sorted(
+            {b["code"] for b in now["plan"]["blockers"]}
+            | {b["code"] for i in now["plan"]["items"] for b in i["blockers"]}
+        )
+        return [f"the write plan is blocked now ({', '.join(codes)})"]
+    if (
+        proposals.as_stored(conn, now["body"]) != p["body"]
+        or proposals.as_stored(conn, now["proposal_target"]) != p["target"]
+    ):
+        return ["the tree changed after this version was submitted: submit it again"]
+    return []
+
+
 @router.post(
     BASE + "/reviews",
     status_code=201,
@@ -191,17 +255,13 @@ def submit_review(
     def handler(conn: Connection) -> tuple[int, dict[str, Any]]:
         access = authorize(conn, principal, request, EDIT, project_id, lock="no_key")
         _writable(access.project)
-        now = plan_now(conn, access.project)
+        now = current(conn, access.project)
         tree, plan, nodes = now["tree"], now["plan"], now["nodes"]
         if tree is None or not nodes:
             raise conflict("EMPTY_TREE", "The tree has no Epics, Stories or Subtasks to submit")
-        if conn.execute(
-            select(breakdown_runs.c.id).where(
-                breakdown_runs.c.tree_id == tree["id"], breakdown_runs.c.status.in_(("queued", "running"))
-            )
-        ).first():
+        if now["running"]:
             raise conflict("RUN_IN_PROGRESS", "A breakdown run is still working: submit when it has finished")
-        if not plan["ready"]:
+        if now["body"] is None:
             blockers = plan["blockers"] + [
                 b | {"ref": i["ref"], "title": i["title"]} for i in plan["items"] for b in i["blockers"]
             ]
@@ -212,22 +272,8 @@ def submit_review(
                 f"The write plan is blocked ({len(blockers)} blockers): fix them, then submit",
                 blockers=blockers[:100],
             )
-        built = payloads.build(nodes, now["target"])
-        baselines = baselines_of(conn, project_id, nodes)
-        body = {
-            "tree_id": str(tree["id"]),
-            "baselines": sorted(
-                (
-                    {"id": str(b["id"]), "draft_id": str(b["draft_id"]), "revision": b["revision"]}
-                    for b in baselines
-                ),
-                key=lambda b: b["id"],
-            ),
-            "items": built["items"],
-            "counts": built["counts"],
-        }
-        c = built["counts"]
-        summary = f"Breakdown: {c['create']} to create, {c['update']} to update, {c['reuse']} to reuse"
+        body, summary, baselines = now["body"], now["summary"], now["baselines"]
+        c = body["counts"]
         actor = runtime.Actor(principal, access.member_roles, getattr(request.state, "trace_id", None))
         review = open_review(conn, tree["id"], lock=True)
         if review is None:
@@ -242,7 +288,7 @@ def submit_review(
             instance,
             summary=summary,
             body=body,
-            target={"source_id": str(now["target"]["source_id"])},
+            target=now["proposal_target"],
             source_ids=sources_of(conn, project_id, nodes, baselines),
             expected_entry=instance["entry"],
         )
@@ -357,6 +403,12 @@ class DiffSinceApproved(BaseModel):
     counts: dict[str, int]
 
 
+class DiffSincePrevious(BaseModel):
+    previous_submission: int
+    items: list[ItemDiff]
+    counts: dict[str, int]
+
+
 class RequirementDiff(BaseModel):
     draft_id: uuid.UUID
     baseline_id: uuid.UUID  # the revision the submission cites
@@ -386,17 +438,17 @@ class ReviewDetail(Review):
     selected_sha256: str
     versions: list[ReviewVersion]
     diff_since_approved: DiffSinceApproved
+    diff_since_previous: DiffSincePrevious | None  # the submission before it in this review (AC 5)
     requirement_diff: list[RequirementDiff]
     comments: list[ReviewComment]
 
 
-def _load(conn: Connection, project_id: uuid.UUID, review_id: uuid.UUID) -> dict[str, Any]:
+def _load(
+    conn: Connection, project_id: uuid.UUID, review_id: uuid.UUID, *, lock: bool = False
+) -> dict[str, Any]:
     r = breakdown_reviews.c
-    row = (
-        conn.execute(select(breakdown_reviews).where(r.id == review_id, r.project_id == project_id))
-        .mappings()
-        .first()
-    )
+    stmt = select(breakdown_reviews).where(r.id == review_id, r.project_id == project_id)
+    row = conn.execute(stmt.with_for_update() if lock else stmt).mappings().first()
     if row is None:
         raise ApiError(
             404, "REVIEW_NOT_FOUND", "Review not found", "No such breakdown review in this project"
@@ -528,66 +580,310 @@ def get_review(
 ):
     with tenant_session(principal.tenant_id) as conn:
         access = authorize(conn, principal, request, "project.read", project_id)
-        review = _load(conn, project_id, review_id)
-        seen = Seen(conn, access.project)
-        instance = runtime.load(conn, project_id, review["instance_id"])
-        all_ = submissions(conn, review)
-        last = len(all_)
-        selected = version or last
-        if selected > last:
-            raise ApiError(
-                404, "REVIEW_VERSION_NOT_FOUND", "Submission not found", f"The review has {last} submissions"
-            )
-        versions = []
-        for n, p in enumerate(all_, start=1):
-            a = version_status(conn, instance, p, n, last)
-            versions.append(
-                {
-                    "submission": n,
-                    "proposal_entry": p["entry"],
-                    "proposal_version": p["version"],
-                    "sha256": p["sha256"],
-                    "submitted_by": p["proposer"],
-                    "counts": p["body"]["counts"],
-                    "created_at": p["at"],
-                }
-                | {k: a[k] for k in ("status", "reasons", "approvals", "needed", "votes")}
-            )
-        p = all_[selected - 1]
-        items = shown(seen, p["body"]["items"])
-        before = last_approved(conn, review)
-        old_items = shown(seen, before[1]["body"]["items"]) if before else None
-        diff = review_diff.items(items, old_items)
-        withheld_refs = {i["ref"] for i in items if i["withheld"]}
-        c = breakdown_review_comments.c
-        comments = [
+        return read_review(conn, access.project, review_id, version)
+
+
+def read_review(
+    conn: Connection, project: dict[str, Any], review_id: uuid.UUID, version: int | None
+) -> dict[str, Any]:
+    project_id = project["id"]
+    review = _load(conn, project_id, review_id)
+    seen = Seen(conn, project)
+    instance = runtime.load(conn, project_id, review["instance_id"])
+    all_ = submissions(conn, review)
+    last = len(all_)
+    selected = version or last
+    if selected > last:
+        raise ApiError(
+            404, "REVIEW_VERSION_NOT_FOUND", "Submission not found", f"The review has {last} submissions"
+        )
+    versions = []
+    for n, p in enumerate(all_, start=1):
+        a = version_status(conn, instance, p, n, last)
+        if n == last and a["status"] == "approved" and (extra := outdated(conn, project, p)):
+            a = a | {"status": "stale", "reasons": [f"approval stale: {r}" for r in extra]}
+        versions.append(
             {
-                "id": x["id"],
-                "submission": x["proposal_version"],  # the column holds the submission number
-                "ref": x["ref"],
-                "text": None if x["ref"] in withheld_refs else x["text"],
-                "withheld": x["ref"] in withheld_refs,
-                "author": x["author"],
-                "created_at": x["created_at"],
+                "submission": n,
+                "proposal_entry": p["entry"],
+                "proposal_version": p["version"],
+                "sha256": p["sha256"],
+                "submitted_by": p["proposer"],
+                "counts": p["body"]["counts"],
+                "created_at": p["at"],
             }
-            for x in conn.execute(
-                select(breakdown_review_comments)
-                .where(c.review_id == review["id"])
-                .order_by(c.created_at, c.id)
-            ).mappings()
-        ]
-        return ReviewDetail(
-            **_review(review, p, seen),
-            selected=selected,
-            selected_sha256=p["sha256"],
-            versions=versions,
-            diff_since_approved={
-                "approved_review_id": before[0]["id"] if before else None,
-                "approved_submission": before[0]["submission"] if before else None,
-            }
-            | diff,
-            requirement_diff=requirement_diffs(
-                conn, project_id, seen, p["body"], before[1]["body"] if before else None
-            ),
-            comments=comments,
-        ).model_dump(mode="json")
+            | {k: a[k] for k in ("status", "reasons", "approvals", "needed", "votes")}
+        )
+    p = all_[selected - 1]
+    items = shown(seen, p["body"]["items"])
+    before = last_approved(conn, review)
+    old_items = shown(seen, before[1]["body"]["items"]) if before else None
+    diff = review_diff.items(items, old_items)
+    withheld_refs = {i["ref"] for i in items if i["withheld"]}
+    c = breakdown_review_comments.c
+    comments = [
+        {
+            "id": x["id"],
+            "submission": x["proposal_version"],  # the column holds the submission number
+            "ref": x["ref"],
+            "text": None if x["ref"] in withheld_refs else x["text"],
+            "withheld": x["ref"] in withheld_refs,
+            "author": x["author"],
+            "created_at": x["created_at"],
+        }
+        for x in conn.execute(
+            select(breakdown_review_comments).where(c.review_id == review["id"]).order_by(c.created_at, c.id)
+        ).mappings()
+    ]
+    return ReviewDetail(
+        **_review(review, p, seen),
+        selected=selected,
+        selected_sha256=p["sha256"],
+        versions=versions,
+        diff_since_approved={
+            "approved_review_id": before[0]["id"] if before else None,
+            "approved_submission": before[0]["submission"] if before else None,
+        }
+        | diff,
+        diff_since_previous=(
+            {"previous_submission": selected - 1}
+            | review_diff.items(items, shown(seen, all_[selected - 2]["body"]["items"]))
+            if selected > 1
+            else None
+        ),
+        requirement_diff=requirement_diffs(
+            conn, project_id, seen, p["body"], before[1]["body"] if before else None
+        ),
+        comments=comments,
+    ).model_dump(mode="json")
+
+
+# ------------------------------------------------------------------- decisions (INPROOM-325)
+APPROVE = "project.requirements.approve"  # project admins and product owners: the `requirement` scope
+
+
+class ItemComment(BaseModel):
+    ref: str = Field(min_length=1, max_length=100)
+    text: str = Field(min_length=1, max_length=2000)
+
+
+class DecisionIn(BaseModel):
+    decision: Literal["accept", "reject", "request_changes"]
+    proposal_version: int = Field(ge=1)  # the INPROOM-43 version, as the review shows it ...
+    proposal_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")  # ... and its hash: exactly what was reviewed
+    note: str | None = Field(default=None, max_length=2000)
+    comments: list[ItemComment] = Field(default=[], max_length=100)
+
+
+def _denied(actor: runtime.Actor, review: dict[str, Any], reason: str) -> None:
+    audit.record_denied(
+        actor.principal,
+        "breakdown.review.decide",
+        "breakdown_review",
+        str(review["id"]),
+        trace_id=actor.trace_id,
+        reason=reason[:500],
+        project_id=review["project_id"],
+    )
+
+
+def approved(conn: Connection, actor: runtime.Actor, project: dict[str, Any]) -> dict[str, Any]:
+    """The tree's approved review and the version it approved, only while every approval rule holds NOW
+    (INPROOM-325): INPROOM-43's (latest version, hash, sources, expiry, the approvers' rights) and the
+    breakdown's (the tree, the plan and the payloads are still what was approved). Otherwise 409
+    APPROVAL_STALE with every reason, audited. Never cached: INPROOM-49 calls it before publishing."""
+    tree = load_tree(conn, project["id"])
+    r = breakdown_reviews.c
+    review = (
+        conn.execute(
+            select(breakdown_reviews)
+            .where(r.tree_id == (tree["id"] if tree else None), r.status == "approved")
+            .order_by(r.updated_at.desc(), r.id)
+            .limit(1)
+        )
+        .mappings()
+        .first()
+        if tree
+        else None
+    )
+    if review is None:
+        raise ApiError(
+            409,
+            "APPROVAL_STALE",
+            "Fresh approval needed",
+            "The breakdown has no approved review: submit it for approval",
+            approval_status="missing",
+            reasons=["the breakdown has no approved review"],
+        )
+    review = dict(review)
+    instance = runtime.load(conn, project["id"], review["instance_id"])
+    p = submissions(conn, review)[review["submission"] - 1]
+    approvals.require(conn, actor, instance, p)
+    if reasons := outdated(conn, project, p):
+        _denied(actor, review, f"approval.require: {'; '.join(reasons)}")
+        raise ApiError(
+            409,
+            "APPROVAL_STALE",
+            "Fresh approval needed",
+            f"Submission {review['submission']} is stale: {'; '.join(reasons)}"[:500],
+            approval_status="stale",
+            reasons=reasons,
+        )
+    return {"review": review, "proposal": p}
+
+
+@router.post(
+    BASE + "/reviews/{review_id}/decision",
+    response_model=ReviewDetail,
+    summary="Accept, reject or request changes on exactly the submission reviewed (project admins and "
+    "product owners, never its submitter). A retry with the same Idempotency-Key answers the same",
+    responses={s: PROBLEM for s in (403, 404, 409, 422)},
+)
+def decide_review(
+    request: Request,
+    principal: CurrentPrincipal,
+    project_id: uuid.UUID,
+    review_id: uuid.UUID,
+    body: DecisionIn,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+):
+    def handler(conn: Connection) -> tuple[int, dict[str, Any]]:
+        access = authorize(conn, principal, request, APPROVE, project_id, lock="no_key")
+        _writable(access.project)
+        actor = runtime.Actor(principal, access.member_roles, getattr(request.state, "trace_id", None))
+        review = _load(conn, project_id, review_id, lock=True)
+        instance = runtime.load(conn, project_id, review["instance_id"], lock=True)
+        if review["status"] != "in_review" or instance["stage"] != "review" or instance["status"] != "active":
+            raise conflict(
+                "REVIEW_SETTLED",
+                f"The review is {review['status'].replace('_', ' ')}: nothing waits for a decision",
+            )
+        p = proposals.latest(conn, instance)
+        assert p is not None
+        if (body.proposal_version, body.proposal_sha256) != (p["version"], p["sha256"]):
+            reason = (
+                f"submission {review['submission']} (version {p['version']}) supersedes the version reviewed"
+            )
+            _denied(actor, review, reason)
+            raise ApiError(
+                409,
+                "APPROVAL_STALE",
+                "Fresh approval needed",
+                f"{reason}: review it and decide again",
+                approval_status="superseded",
+                reasons=[reason],
+                current_version=p["version"],
+                current_sha256=p["sha256"],
+            )
+        if principal.user_id in approvals.proposers(conn, instance, p):
+            _denied(actor, review, "the submitter cannot decide their own submission")
+            raise ApiError(
+                403,
+                policy.SELF_APPROVAL_FORBIDDEN,
+                "Forbidden",
+                "You submitted this version: another project admin or product owner decides it",
+            )
+        if body.decision != "accept" and not (body.note or "").strip():
+            raise ApiError(
+                422,
+                "NOTE_REQUIRED",
+                "Unprocessable",
+                "Say why: a note is required to reject or request changes",
+            )
+        refs = {i["ref"] for i in p["body"]["items"]}
+        if unknown := sorted({c.ref for c in body.comments} - refs):
+            raise ApiError(
+                422,
+                "COMMENT_REF_UNKNOWN",
+                "Unprocessable",
+                f"Comments name items not in this version: {', '.join(unknown[:10])}",
+                refs=unknown[:100],
+            )
+        if body.decision == "accept":
+            if problems := approvals.proposal_problems(conn, instance, p):
+                _denied(actor, review, "; ".join(problems))
+                raise ApiError(
+                    409,
+                    "APPROVAL_STALE",
+                    "Fresh approval needed",
+                    f"This version cannot be approved: {'; '.join(problems)}"[:500] + ". Submit it again",
+                    approval_status="stale",
+                    reasons=problems,
+                )
+            if reasons := outdated(conn, access.project, p):
+                _denied(actor, review, "; ".join(reasons))
+                raise ApiError(
+                    409,
+                    "REVIEW_OUTDATED",
+                    "Conflict",
+                    f"This version no longer matches the breakdown: {'; '.join(reasons)}"[:500],
+                    reasons=reasons,
+                )
+        vote = "approve" if body.decision == "accept" else "reject"
+        note = (body.note or "").strip() or None
+        runtime.vote(
+            conn,
+            actor,
+            instance,
+            vote,
+            instance["entry"],
+            note,
+            proposal_version=p["version"],
+            proposal_sha256=p["sha256"],
+        )
+        instance = runtime.load(conn, project_id, review["instance_id"], lock=True)
+        status = review["status"]
+        if body.decision == "accept":
+            status = "approved" if instance["stage"] == "approved" else "in_review"
+        elif body.decision == "request_changes":
+            status = "changes_requested"  # the stage went back to prepare: the tree is editable
+        else:
+            if instance["status"] in ("active", "held"):
+                runtime.cancel(conn, actor, instance, f"rejected: {note}")
+            status = "rejected"
+        r = breakdown_reviews.c
+        conn.execute(
+            update(breakdown_reviews)
+            .where(r.id == review["id"])
+            .values(status=status, version=r.version + 1, updated_at=func.now())
+        )
+        if body.comments:
+            conn.execute(
+                insert(breakdown_review_comments),
+                [
+                    {
+                        "tenant_id": principal.tenant_id,
+                        "review_id": review["id"],
+                        "proposal_version": review["submission"],  # the submission number
+                        "ref": c.ref,
+                        "text": c.text,
+                        "author": principal.user_id,
+                    }
+                    for c in body.comments
+                ],
+            )
+        _record(
+            conn,
+            principal,
+            request,
+            "breakdown.review.decided",
+            project_id,
+            "breakdown_review",
+            review["id"],
+            {
+                "decision": body.decision,
+                "submission": review["submission"],
+                "proposal_version": p["version"],
+                "sha256": p["sha256"],
+                "comments": len(body.comments),
+                "status": status,
+            },
+        )
+        return 200, read_review(conn, access.project, review["id"], None)
+
+    fingerprint = request_fingerprint(
+        "POST",
+        (BASE + "/reviews/{review_id}/decision").format(project_id=project_id, review_id=review_id),
+        body.model_dump(mode="json"),
+    )
+    return run_idempotent(principal.tenant_id, idempotency_key, fingerprint, handler)
