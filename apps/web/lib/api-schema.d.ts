@@ -2825,6 +2825,8 @@ export interface components {
             revision: number;
             /** Sha256 */
             sha256: string;
+            /** Withheld */
+            withheld: boolean;
         };
         /** Body_replace_document_v1_projects__project_id__requirements__draft_id__documents__document_id__put */
         Body_replace_document_v1_projects__project_id__requirements__draft_id__documents__document_id__put: {
@@ -3877,7 +3879,7 @@ export interface components {
             /** Citations */
             citations: components["schemas"]["RequirementCitation"][];
             /** Detail */
-            detail: string;
+            detail: string | null;
             /**
              * Id
              * Format: uuid
@@ -5900,7 +5902,7 @@ export interface components {
             /** N */
             n: number;
             /** Original Text */
-            original_text: string;
+            original_text: string | null;
             /**
              * Review
              * @enum {string}
@@ -5916,7 +5918,7 @@ export interface components {
              */
             source: "model" | "user";
             /** Text */
-            text: string;
+            text: string | null;
             /** Version */
             version: number;
             /** Withheld */

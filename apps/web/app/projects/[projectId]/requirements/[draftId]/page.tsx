@@ -25,8 +25,16 @@ export const dynamic = "force-dynamic";
 const KINDS = ["functional", "non_functional", "constraint", "assumption"];
 const FINDINGS = Object.keys(FINDING_LABEL);
 
+const HIDDEN_LABEL: Record<string, string> = {
+  DELETED: "deleted",
+  PURGED: "purged",
+  SOURCE_DISABLED: "uploads are turned off in the project settings",
+  CLASSIFICATION_EXCEEDS_PROJECT: "classified above this project's limit",
+};
+const WITHHELD = "Withheld: written from a source you can no longer see. Analyse again to use the current sources.";
+
 function Cite({ c, projectId }: { c: Citation; projectId: string }) {
-  if (c.withheld) return <li className="hint" data-testid="citation-withheld">Source not visible to you.</li>;
+  if (c.withheld) return <li className="hint" data-testid="citation-withheld">Source not visible to you ({HIDDEN_LABEL[c.reason ?? ""] ?? c.reason ?? "withheld"}).</li>;
   if (c.kind === "text") {
     return (
       <li data-testid="citation">
@@ -90,22 +98,22 @@ function Results({ a, ids, editable, projectId }: { a: Analysis; ids: Record<str
               {rows.map((r) => (
                 <li key={r.id} data-testid="requirement" data-review={r.review} aria-label={`Requirement ${r.n}`}>
                   <p>
-                    <strong>{r.n}.</strong> {r.text}{" "}
+                    <strong>{r.n}.</strong> {r.withheld ? <em data-testid="item-withheld">{WITHHELD}</em> : r.text}{" "}
                     <span className="chip">{r.source === "user" ? "added by hand" : `${r.confidence} confidence`}</span>{" "}
                     <span className="chip" data-testid="review-state">{r.review}</span>
                   </p>
-                  {r.text !== r.original_text && <p className="hint">Originally: {r.original_text}</p>}
+                  {!r.withheld && r.text !== r.original_text && <p className="hint">Originally: {r.original_text}</p>}
                   {r.citations.length > 0 && <ul className="cites">{r.citations.map((c, i) => <Cite key={i} c={c} projectId={projectId} />)}</ul>}
                   {editable && (
                     <div className="review">
                       <Form action={reviewItem} testId="confirm" submitLabel={`Confirm ${r.n}`} className="inline" hidden={{ ...at, item_id: r.id, version: r.version, review: "confirmed" }} />
                       <Form action={reviewItem} testId="reject" submitLabel={`Reject ${r.n}`} className="inline" hidden={{ ...at, item_id: r.id, version: r.version, review: "rejected" }} />
-                      <details>
+                      {!r.withheld && <details>
                         <summary>Edit {r.n}</summary>
                         <Form action={reviewItem} testId="edit" submitLabel={`Save ${r.n}`} hidden={{ ...at, item_id: r.id, version: r.version, review: "edited" }}>
-                          <Field name="text" label="New wording" rows={2} required maxLength={4000} fallback={r.text} />
+                          <Field name="text" label="New wording" rows={2} required maxLength={4000} fallback={r.text ?? ""} />
                         </Form>
-                      </details>
+                      </details>}
                     </div>
                   )}
                 </li>
@@ -132,7 +140,7 @@ function Results({ a, ids, editable, projectId }: { a: Analysis; ids: Record<str
             <ul className="items">
               {rows.map((f) => (
                 <li key={f.id} data-testid="finding" data-kind={f.kind} data-resolved={f.resolved}>
-                  <p>{f.detail}</p>
+                  <p>{f.withheld ? <em data-testid="finding-withheld">{WITHHELD}</em> : f.detail}</p>
                   {f.citations.length > 0 && <ul className="cites">{f.citations.map((c, i) => <Cite key={i} c={c} projectId={projectId} />)}</ul>}
                   {f.resolved && <p className="hint">Resolved by {f.resolved_by}{f.resolution ? `: ${f.resolution}` : ""}</p>}
                   {editable && (
@@ -281,6 +289,11 @@ export default async function DraftWorkspace({
                 <p className="alert success" role="status">
                   Approved by {baseline.data.approved_by}: {baseline.data.requirements.length} requirements, {baseline.data.open_questions.length} open questions carried forward.
                 </p>
+                {baseline.data.withheld && (
+                  <p className="alert warning" role="note" data-testid="baseline-withheld">
+                    Some approved entries cite sources you can no longer see, so their text is withheld. The approved record itself is unchanged.
+                  </p>
+                )}
                 <p className="hint">Baseline SHA-256 <code>{baseline.data.sha256.slice(0, 16)}…</code> (revision {baseline.data.revision})</p>
                 <p className="hint">Next: the work-item tree (coming next, INPROOM-47).</p>
               </div>

@@ -71,8 +71,8 @@ class RequirementItem(BaseModel):
     id: uuid.UUID
     n: int
     kind: str
-    text: str
-    original_text: str
+    text: str | None  # None while withheld: generated from a source the reader may not see (INPROOM-309)
+    original_text: str | None
     confidence: str
     source: Literal["model", "user"]
     review: Literal["proposed", "confirmed", "edited", "rejected"]
@@ -87,7 +87,7 @@ class FindingOut(BaseModel):
     id: uuid.UUID
     n: int
     kind: str
-    detail: str
+    detail: str | None  # None while withheld
     requirements: list[int]
     resolved: bool
     resolution: str | None
@@ -156,8 +156,9 @@ class Baseline(BaseModel):
     draft_id: uuid.UUID
     revision: int
     analysis_id: uuid.UUID
-    requirements: list[dict[str, Any]]
+    requirements: list[dict[str, Any]]  # as approved; an entry citing a hidden source shows no content
     open_questions: list[dict[str, Any]]
+    withheld: bool  # some entries are withheld now; `sha256` is still the digest of the stored snapshot
     sha256: str
     approved_by: str
     approved_at: datetime
@@ -198,6 +199,19 @@ def _version(value: str | None, what: str) -> int:
     return parse_if_match(value, what)
 
 
+GENERATED = ("text", "original_text", "detail")  # content written from the cited sources
+
+
+def shown(seen: an.Visibility, r: dict[str, Any]) -> dict[str, Any]:
+    """`r` as the reader may see it now (INPROOM-309): when any cited source is hidden, the citations show
+    only the reason and the generated content is withheld too, because it was written from that source."""
+    cites, withheld = seen.show(r["anchors"])
+    out = dict(r) | {"citations": cites, "withheld": withheld}
+    if withheld:
+        out |= {k: None for k in GENERATED if k in r}
+    return out
+
+
 def body(conn: Connection, principal: Principal, project: dict, draft: dict, row: dict) -> dict[str, Any]:
     seen = an.Visibility(conn, principal.tenant_id, project)
     e, f = extracted_requirements.c, requirement_findings.c
@@ -205,24 +219,14 @@ def body(conn: Connection, principal: Principal, project: dict, draft: dict, row
     for r in conn.execute(
         select(extracted_requirements).where(e.analysis_id == row["id"]).order_by(e.n)
     ).mappings():
-        cites, withheld = seen.show(r["anchors"])
-        items.append(
-            RequirementItem(
-                **{k: r[k] for k in RequirementItem.model_fields if k in r},
-                citations=cites,
-                withheld=withheld,
-            )
-        )
+        v = shown(seen, dict(r))
+        items.append(RequirementItem(**{k: v[k] for k in RequirementItem.model_fields if k in v}))
     findings = []
     for r in conn.execute(
         select(requirement_findings).where(f.analysis_id == row["id"]).order_by(f.n)
     ).mappings():
-        cites, withheld = seen.show(r["anchors"])
-        findings.append(
-            FindingOut(
-                **{k: r[k] for k in FindingOut.model_fields if k in r}, citations=cites, withheld=withheld
-            )
-        )
+        v = shown(seen, dict(r))
+        findings.append(FindingOut(**{k: v[k] for k in FindingOut.model_fields if k in v}))
     out = Analysis(
         **{k: row[k] for k in Analysis.model_fields if k in row},
         stale=an.stale(conn, row, draft),
@@ -622,7 +626,7 @@ def list_notes(request: Request, principal: CurrentPrincipal, project_id: uuid.U
 # ---------------------------------------------------------------- baseline
 
 
-def readiness(conn: Connection, draft: dict) -> tuple[dict | None, list[str]]:
+def readiness(conn: Connection, draft: dict, seen: an.Visibility) -> tuple[dict | None, list[str]]:
     """The analysis a baseline would come from, and what is missing for it."""
     row = an.latest(conn, draft["id"])
     if row is None:
@@ -638,13 +642,29 @@ def readiness(conn: Connection, draft: dict) -> tuple[dict | None, list[str]]:
             missing.append(f"{c['unreviewed']} requirement(s) not reviewed")
         if c["requirements"] - c["rejected"] == 0:
             missing.append("no requirement left to approve")
+        e, f = extracted_requirements.c, requirement_findings.c
+        kept = conn.execute(
+            select(e.n, e.anchors).where(e.analysis_id == row["id"], e.review != "rejected")
+        ).all()
+        open_ = conn.execute(
+            select(f.n, f.anchors).where(f.analysis_id == row["id"], f.resolved.is_(False))
+        ).all()
+        hidden = [n for n, anchors in (*kept, *open_) if seen.show(anchors)[1]]
+        if hidden:  # INPROOM-309: nobody approves what they cannot see
+            missing.append(f"{len(hidden)} item(s) cite sources that are no longer visible; analyse again")
     if draft["status"] == "approved":
         missing.append("this revision is already approved")
     return row, missing
 
 
-def _baseline(r: dict) -> dict[str, Any]:
-    return Baseline(**{k: r[k] for k in Baseline.model_fields}).model_dump(mode="json")
+def _baseline(seen: an.Visibility, r: dict) -> dict[str, Any]:
+    """The approved snapshot filtered for the reader now; the stored rows and their digest never change."""
+    reqs, questions = ([shown(seen, x) for x in r[k]] for k in ("requirements", "open_questions"))
+    for x in (*reqs, *questions):
+        x["anchors"] = x.pop("citations")
+    withheld = any(x["withheld"] for x in (*reqs, *questions))
+    v = r | {"requirements": reqs, "open_questions": questions, "withheld": withheld}
+    return Baseline(**{k: v[k] for k in Baseline.model_fields}).model_dump(mode="json")
 
 
 @router.post(
@@ -664,11 +684,11 @@ def approve(
 ):
     e, f = extracted_requirements.c, requirement_findings.c
     with tenant_session(principal.tenant_id) as conn:
-        _, draft = _editable(conn, principal, request, project_id, draft_id, APPROVE)
+        project, draft = _editable(conn, principal, request, project_id, draft_id, APPROVE)
         expected = _version(if_match, "draft")
         if draft["version"] != expected:
             raise precondition_failed(f"The draft was changed meanwhile; it is at version {draft['version']}")
-        row, missing = readiness(conn, draft)
+        row, missing = readiness(conn, draft, an.Visibility(conn, principal.tenant_id, project))
         if missing or row is None:
             raise ApiError(409, "BASELINE_NOT_READY", "Not ready", "; ".join(missing), missing=missing)
         reqs = [
@@ -735,7 +755,7 @@ def approve(
                 "sha256": digest,
             },
         )
-        return _baseline(dict(created))
+        return _baseline(an.Visibility(conn, principal.tenant_id, project), dict(created))
 
 
 @router.get(
@@ -747,13 +767,14 @@ def approve(
 def list_baselines(request: Request, principal: CurrentPrincipal, project_id: uuid.UUID, draft_id: uuid.UUID):
     b = requirement_baselines.c
     with tenant_session(principal.tenant_id) as conn:
-        _readable(conn, principal, request, project_id, draft_id)
+        project, _ = _readable(conn, principal, request, project_id, draft_id)
         rows = conn.execute(
             select(requirement_baselines)
             .where(b.draft_id == draft_id)
             .order_by(b.approved_at.desc(), b.id.desc())
         )
-        return [_baseline(dict(r)) for r in rows.mappings()]
+        seen = an.Visibility(conn, principal.tenant_id, project)
+        return [_baseline(seen, dict(r)) for r in rows.mappings()]
 
 
 @router.get(
@@ -765,7 +786,7 @@ def list_baselines(request: Request, principal: CurrentPrincipal, project_id: uu
 def get_baseline(request: Request, principal: CurrentPrincipal, project_id: uuid.UUID, draft_id: uuid.UUID):
     b = requirement_baselines.c
     with tenant_session(principal.tenant_id) as conn:
-        _readable(conn, principal, request, project_id, draft_id)
+        project, _ = _readable(conn, principal, request, project_id, draft_id)
         row = (
             conn.execute(
                 select(requirement_baselines)
@@ -778,4 +799,4 @@ def get_baseline(request: Request, principal: CurrentPrincipal, project_id: uuid
         )
         if row is None:
             raise ApiError(404, "BASELINE_NOT_FOUND", "Not found", "This draft has no approved baseline")
-        return _baseline(dict(row))
+        return _baseline(an.Visibility(conn, principal.tenant_id, project), dict(row))

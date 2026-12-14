@@ -714,6 +714,10 @@
           "sha256": {
             "title": "Sha256",
             "type": "string"
+          },
+          "withheld": {
+            "title": "Withheld",
+            "type": "boolean"
           }
         },
         "required": [
@@ -723,6 +727,7 @@
           "analysis_id",
           "requirements",
           "open_questions",
+          "withheld",
           "sha256",
           "approved_by",
           "approved_at"
@@ -3573,8 +3578,15 @@
             "type": "array"
           },
           "detail": {
-            "title": "Detail",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
           },
           "id": {
             "format": "uuid",
@@ -9017,8 +9029,15 @@
             "type": "integer"
           },
           "original_text": {
-            "title": "Original Text",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Text"
           },
           "review": {
             "enum": [
@@ -9062,8 +9081,15 @@
             "type": "string"
           },
           "text": {
-            "title": "Text",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
           },
           "version": {
             "title": "Version",

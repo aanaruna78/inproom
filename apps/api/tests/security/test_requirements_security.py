@@ -218,3 +218,69 @@ def test_the_classification_cap_withholds_results_and_keeps_text_from_the_model(
     assert [f["kind"] for f in second["findings"]].count("source_inaccessible") == 1
     cap(e, "internal")  # back within the cap: shown again, nothing was deleted
     assert not analysis.result(e, draft, a["id"])["requirements"][0]["withheld"]
+
+
+def test_a_hidden_source_withholds_generated_text_everywhere_but_keeps_the_snapshot(env, fake):
+    """INPROOM-309: once a cited document is hidden, no read shows text written from it - analyses, the
+    approval answer, the latest baseline and the history - while the stored snapshot and its digest stay."""
+    e = env
+    draft = create(e, text="").json()["id"]
+    put_files(e, draft, ("keep.md", b"# Keep\n\nHIDDEN_SOURCE_FACT: invoices are kept for 7 years."))
+    drain(e)
+    fake.script = [
+        answer(
+            [req("HIDDEN_SOURCE_FACT invoices are kept 7 years", [1])],
+            findings=[{"kind": "ambiguity", "detail": "HIDDEN_SOURCE_FACT: which invoices?", "cites": [1]}],
+        )
+    ]
+    a = done(e, draft)
+    item = a["requirements"][0]
+    e.client.patch(
+        f"{base(e)}/{draft}/analyses/{a['id']}/items/{item['id']}",
+        json={"review": "confirmed"},
+        headers=e.h(**{"If-Match": f'"{item["version"]}"'}),
+    )
+    version = get(e, draft).json()["version"]
+    approved = e.client.post(f"{base(e)}/{draft}/approve", headers=e.h(**{"If-Match": f'"{version}"'}))
+    assert approved.status_code == 201 and "HIDDEN_SOURCE_FACT" in approved.text  # visible when approved
+    stored = e.q("SELECT sha256 FROM requirement_baselines WHERE tenant_id=:t")
+    doc = get(e, draft).json()["documents"][0]["document_id"]
+    assert e.client.delete(f"/v1/projects/{e.pid}/documents/{doc}", headers=e.h()).status_code in (200, 204)
+    now = analysis.result(e, draft, a["id"])
+    latest, history = get(e, draft, "/baseline"), get(e, draft, "/baselines")
+    for text in (json.dumps(now), latest.text, history.text):
+        assert "HIDDEN_SOURCE_FACT" not in text and "keep.md" not in text and doc not in text
+    r, f = now["requirements"][0], [x for x in now["findings"] if x["kind"] == "ambiguity"][0]
+    assert (r["withheld"], r["text"], r["original_text"], f["withheld"], f["detail"]) == (
+        True,
+        None,
+        None,
+        True,
+        None,
+    )
+    assert latest.json()["withheld"] and latest.json()["sha256"] == stored == history.json()[0]["sha256"]
+    assert latest.json()["requirements"][0]["anchors"] == [
+        {"kind": "section", "withheld": True, "reason": "DELETED"}
+    ]
+    assert e.q("SELECT sha256 FROM requirement_baselines WHERE tenant_id=:t") == stored  # unchanged
+
+
+def test_nobody_approves_requirements_whose_sources_are_hidden(env, fake):
+    """INPROOM-309: approval refuses while a kept item cites a hidden source."""
+    e = env
+    draft = create(e, text="").json()["id"]
+    put_files(e, draft, ("gone.md", b"# Gone\n\nReports are exported nightly."))
+    drain(e)
+    fake.script = [answer([req("Reports are exported nightly", [1])])]
+    a = done(e, draft)
+    item = a["requirements"][0]
+    e.client.patch(
+        f"{base(e)}/{draft}/analyses/{a['id']}/items/{item['id']}",
+        json={"review": "confirmed"},
+        headers=e.h(**{"If-Match": f'"{item["version"]}"'}),
+    )
+    cap(e, "confidential")
+    version = get(e, draft).json()["version"]
+    r = e.client.post(f"{base(e)}/{draft}/approve", headers=e.h(**{"If-Match": f'"{version}"'}))
+    assert (r.status_code, r.json()["code"]) == (409, "BASELINE_NOT_READY")
+    assert any("no longer visible" in m for m in r.json()["missing"]), r.json()
