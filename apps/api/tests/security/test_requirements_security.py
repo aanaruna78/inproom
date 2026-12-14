@@ -178,3 +178,43 @@ def test_nothing_reaches_jira_through_the_whole_flow(env, fake, fake_jira):
     ]:
         imports = re.findall(r"^\s*(?:from|import)\s+([\w.]+)", path.read_text(), re.MULTILINE)
         assert not [i for i in imports if "jira" in i or i.startswith(("app.tools", "app.connectors"))], path
+
+
+def cap(e, classification):
+    """Classify the project's uploads (the default cap is internal: confidential is over it)."""
+    current = e.client.get(f"/v1/projects/{e.pid}/sources/upload/{e.pid}/policy", headers=e.h())
+    version = current.json().get("version", 0) if current.status_code == 200 else 0
+    r = e.client.put(
+        f"/v1/projects/{e.pid}/sources/upload/{e.pid}/policy",
+        json={"tier": "reference", "classification": classification, "reason": "INPROOM-310"},
+        headers=e.h(**{"If-Match": f'"{version}"'}),
+    )
+    assert r.status_code == 200, r.text
+
+
+def test_the_classification_cap_withholds_results_and_keeps_text_from_the_model(env, fake):
+    """INPROOM-310: the project's classification cap governs requirements as it governs every content read."""
+    e = env
+    draft = create(e, text="").json()["id"]
+    put_files(e, draft, ("ops.md", b"# Ops\n\nCAPPED_SECRET_PLAN keeps backups for 30 days."))
+    drain(e)
+    fake.script = [answer([req("Backups are kept for 30 days", [1])])]
+    a = done(e, draft)
+    assert not a["requirements"][0]["withheld"]
+    cap(e, "confidential")
+    after = analysis.result(e, draft, a["id"])
+    [cite] = after["requirements"][0]["citations"]
+    assert after["requirements"][0]["withheld"]
+    assert cite == {**cite, "withheld": True, "reason": "CLASSIFICATION_EXCEEDS_PROJECT"}
+    fake.requests.clear()
+    fake.script = []
+    again = e.client.post(
+        f"{base(e)}/{draft}/analyses", json={"revision": get(e, draft).json()["revision"]}, headers=e.h()
+    )
+    assert again.status_code == 202, again.text
+    drain(e)
+    second = analysis.result(e, draft, again.json()["id"])
+    assert "CAPPED_SECRET_PLAN" not in json.dumps(fake.requests)  # never sent: the input path checks too
+    assert [f["kind"] for f in second["findings"]].count("source_inaccessible") == 1
+    cap(e, "internal")  # back within the cap: shown again, nothing was deleted
+    assert not analysis.result(e, draft, a["id"])["requirements"][0]["withheld"]

@@ -52,7 +52,7 @@ class AnalyzeRequest(BaseModel):
 class RequirementCitation(BaseModel):
     kind: str | None
     withheld: bool
-    reason: str | None = None  # why it is withheld: DELETED, PURGED, SOURCE_DISABLED
+    reason: str | None = None  # e.g. DELETED, PURGED, SOURCE_DISABLED, CLASSIFICATION_EXCEEDS_PROJECT
     revision: int | None = None  # typed text
     paragraph: int | None = None
     document_id: str | None = None  # a document section

@@ -30,7 +30,6 @@ from app.db_schema import (
     source_revisions,
 )
 from app.models import tasks
-from app.modules import settings as settings_module
 from app.requirements import rules
 
 QUOTE = 300
@@ -67,7 +66,19 @@ def _pinned_revision(conn: Connection, project_id: uuid.UUID, pin: dict[str, Any
     o, r = source_objects.c, source_revisions.c
     row = (
         conn.execute(
-            select(o.status, o.title, r.id, r.purged_at, r.content_sha256)
+            select(
+                o.status,
+                o.status_reason,
+                o.source_kind,
+                o.source_id,
+                o.project_id,
+                o.external_id,
+                o.title,
+                o.current_revision_id,
+                r.id,
+                r.purged_at,
+                r.content_sha256,
+            )
             .select_from(source_objects.join(source_revisions, r.object_id == o.id))
             .where(
                 o.project_id == project_id,
@@ -103,8 +114,26 @@ def parse_of(conn: Connection, revision_id: uuid.UUID) -> dict[str, Any] | None:
     return dict(row) if row else None
 
 
-def uploads_allowed(conn: Connection, tenant: uuid.UUID, project: dict[str, Any]) -> bool:
-    return "upload" in settings_module.current_settings(conn, tenant, project).settings.sources.allowed_kinds
+HIDDEN_BECAUSE = {
+    "DELETED": "it was deleted",
+    "PURGED": "its content was purged",
+    "SOURCE_DISABLED": "uploads are not an allowed source in the project settings",
+    "CLASSIFICATION_EXCEEDS_PROJECT": "its source is classified above the project's maximum classification",
+}
+
+
+def hidden_reason(conn: Connection, project_id: uuid.UUID, pin: dict[str, Any]) -> str | None:
+    """Why the project may not see this pinned document revision now, or None (INPROOM-310). The one content
+    rule (`access_reason`: item status, source status, the classification cap) plus the revision's purge."""
+    from app.modules.content import access_reason
+
+    found = _pinned_revision(conn, project_id, pin)
+    if found is None:
+        return "DELETED"
+    denied = access_reason(conn, found)
+    if denied is not None:
+        return denied[0]
+    return "PURGED" if found["purged_at"] is not None else None
 
 
 def gather(conn: Connection, tenant: uuid.UUID, project: dict[str, Any], rev: dict[str, Any]) -> Evidence:
@@ -119,18 +148,17 @@ def gather(conn: Connection, tenant: uuid.UUID, project: dict[str, Any], rev: di
                 "anchor": {"kind": "text", "revision": rev["n"], "paragraph": i, "quote": _quote(text)},
             }
         )
-    allowed = uploads_allowed(conn, tenant, project)
     for pin in rev["documents"]:
         name = pin["filename"]
-        found = _pinned_revision(conn, project["id"], pin)
-        if not allowed or found is None or found["status"] == "DELETED" or found["purged_at"] is not None:
-            why = (
-                "uploads are disabled in the project settings" if not allowed else "it was deleted or purged"
-            )
+        hidden = hidden_reason(conn, project["id"], pin)
+        if hidden is not None:
+            why = HIDDEN_BECAUSE.get(hidden, f"it is {hidden.lower().replace('_', ' ')}")
             ev.findings.append(
                 rules.Finding("source_inaccessible", f"{name} (revision {pin['seq']}) cannot be read: {why}")
             )
             continue
+        found = _pinned_revision(conn, project["id"], pin)
+        assert found is not None  # not hidden
         parsed = parse_of(conn, found["id"])
         if parsed is None or parsed["status"] == "PENDING":
             ev.pending.append(pin["document_id"])
@@ -367,28 +395,19 @@ def latest_summary(conn: Connection, draft: dict[str, Any]) -> dict[str, Any] | 
 
 
 class Visibility:
-    """Whether the reader may see each cited document now (deleted, purged, uploads disabled -> withheld)."""
+    """Whether the reader may see each cited document now, by the same rule as every other content read
+    (`hidden_reason`): deleted, purged, excluded, uploads not allowed, or classified above the cap."""
 
     def __init__(self, conn: Connection, tenant: uuid.UUID, project: dict[str, Any]):
         self.conn, self.project = conn, project
-        self.allowed = uploads_allowed(conn, tenant, project)
         self.cache: dict[tuple[str, int], str | None] = {}
 
     def why_not(self, anchor: dict[str, Any]) -> str | None:
         if anchor.get("kind") != "section":
             return None
-        if not self.allowed:
-            return "SOURCE_DISABLED"
         key = (anchor["document_id"], anchor["seq"])
         if key not in self.cache:
-            found = _pinned_revision(self.conn, self.project["id"], anchor)
-            self.cache[key] = (
-                "DELETED"
-                if found is None or found["status"] == "DELETED"
-                else "PURGED"
-                if found["purged_at"] is not None
-                else None
-            )
+            self.cache[key] = hidden_reason(self.conn, self.project["id"], anchor)
         return self.cache[key]
 
     def show(self, anchors: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], bool]:
