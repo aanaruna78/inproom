@@ -6800,6 +6800,8 @@ export interface components {
         };
         /** ReviewSummary */
         ReviewSummary: {
+            /** Awaiting Decision */
+            awaiting_decision: boolean;
             /** Counts */
             counts: {
                 [key: string]: number;

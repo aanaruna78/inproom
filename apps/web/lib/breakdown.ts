@@ -7,6 +7,56 @@ export type Suggestion = components["schemas"]["Suggestion"];
 export type BreakdownRun = components["schemas"]["Run"];
 export type WritePlan = components["schemas"]["WritePlan"];
 export type PlanItem = components["schemas"]["PlanItem"];
+export type ReviewSummary = components["schemas"]["ReviewSummary"];
+export type ReviewDetail = components["schemas"]["ReviewDetail"];
+export type ReviewItem = components["schemas"]["ReviewItem"];
+export type ItemDiff = components["schemas"]["ItemDiff"];
+
+/** The breakdown review (INPROOM-48): statuses in plain words. */
+export const REVIEW_STATUS: Record<string, string> = {
+  in_review: "In review",
+  changes_requested: "Changes requested",
+  approved: "Approved",
+  rejected: "Rejected",
+};
+export const VERSION_STATUS: Record<string, string> = {
+  pending: "Waiting for a decision",
+  approved: "Approved",
+  stale: "Approval stale",
+  rejected: "Rejected",
+  superseded: "Superseded",
+};
+export const DIFF_STATE: Record<string, string> = {
+  added: "Added",
+  removed: "Removed",
+  changed: "Changed",
+  unchanged: "Unchanged",
+  withheld: "Withheld",
+};
+
+/** An Atlassian Document Format value as readable text: paragraphs and headings on their own lines, list
+ * entries as "- ". Anything else is shown as JSON. */
+export function adfText(value: unknown): string {
+  type Node = { type?: string; text?: string; content?: Node[] };
+  const walk = (n: Node, depth: number): string[] => {
+    if (n.type === "text") return [n.text ?? ""];
+    const inner = (n.content ?? []).flatMap((c) => walk(c, n.type === "bulletList" ? depth + 1 : depth));
+    if (n.type === "paragraph" || n.type === "heading") return [inner.join("")];
+    if (n.type === "listItem") return inner.map((line, i) => (i === 0 ? `${"  ".repeat(Math.max(depth - 1, 0))}- ${line}` : line));
+    return inner;
+  };
+  const doc = value as Node | null;
+  if (!doc || doc.type !== "doc") return typeof value === "string" ? value : JSON.stringify(value);
+  return walk(doc, 0).join("\n");
+}
+
+/** A payload value as text for the review tables. */
+export function shownValue(value: unknown): string {
+  if (value === null || value === undefined) return "not set";
+  if (typeof value === "string") return value;
+  if (typeof value === "object" && (value as { type?: string }).type === "doc") return adfText(value);
+  return JSON.stringify(value);
+}
 
 export const ACTIVE_RUN = ["queued", "running"];
 
@@ -109,6 +159,17 @@ export const NEXT_STEP: Record<string, string> = {
   ACCESS_REVOKED: "You can no longer edit requirements in this project: ask a project admin.",
   PROJECT_ARCHIVED: "The project is archived: restore it to make changes.",
   FORBIDDEN: "You don't have permission to do this.",
+  // INPROOM-48: the breakdown review
+  TREE_IN_REVIEW: "The breakdown is in review: wait for the decision, or ask the reviewer to request changes.",
+  EMPTY_TREE: "Add at least one Epic first.",
+  PLAN_BLOCKED: "Fix what the write plan lists, then submit again.",
+  REVIEW_SETTLED: "This review was already decided: reload the page.",
+  APPROVAL_STALE: "Review the current version, then decide on it.",
+  REVIEW_OUTDATED: "The breakdown changed since it was submitted: ask the contributor to submit it again.",
+  NOTE_REQUIRED: "Say why in the note.",
+  COMMENT_REF_UNKNOWN: "Comment only on items of this version.",
+  SELF_APPROVAL_FORBIDDEN: "You submitted this version: another project admin or product owner decides it.",
+  REVIEW_NOT_FOUND: "The review does not exist in this project.",
 };
 
 export const nextStep = (code?: string | null) =>

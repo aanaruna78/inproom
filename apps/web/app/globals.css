@@ -246,3 +246,7 @@ ul.results { padding-left: 18px; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .breakdown button.danger { border: 0; border-radius: 8px; padding: 10px 14px; font-weight: 600; cursor: pointer; min-height: 24px; }
 .breakdown form.inline button.danger { background: #fff; border: 1px solid var(--red); color: #9b1c1c; padding: 6px 10px; font-weight: 400; }
+/* INPROOM-326: the breakdown review */
+.breakdown .pre { white-space: pre-wrap; word-break: break-word; }
+.breakdown dl dt { font-weight: 600; margin-top: 6px; }
+.breakdown dl dd { margin: 0 0 0 12px; }

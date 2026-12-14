@@ -19,6 +19,7 @@ import {
   MATCH_LABEL,
   nextStep,
   ORIGIN_LABEL,
+  REVIEW_STATUS,
   RUN_LABEL,
   TEST_KINDS,
   TEXT_FIELDS,
@@ -314,12 +315,13 @@ export default async function BreakdownPage({
   const here = `/projects/${projectId}/breakdown`;
   const api = await apiClient(here);
   const path = { params: { path: { project_id: projectId } } };
-  const [project, perms, tree, plan, drafts] = await Promise.all([
+  const [project, perms, tree, plan, drafts, reviews] = await Promise.all([
     read(api.GET("/v1/projects/{project_id}", path)),
     read(api.GET("/v1/projects/{project_id}/permissions/me", path)),
     read(api.GET("/v1/projects/{project_id}/breakdown", path)),
     read(api.GET("/v1/projects/{project_id}/breakdown/plan", path)),
     read(api.GET("/v1/projects/{project_id}/requirements", path)),
+    read(api.GET("/v1/projects/{project_id}/breakdown/reviews", path)),
   ]);
   if (project.problem?.status === 404 || project.problem?.status === 422) notFound();
   if (project.problem || tree.problem) {
@@ -333,7 +335,9 @@ export default async function BreakdownPage({
   const p = project.data;
   const t: Tree = tree.data;
   const can = (perm: string) => !!perms.data?.permissions.includes(perm);
-  const editable = can("project.requirements.edit") && p.status !== "ARCHIVED";
+  // INPROOM-48: while a submission waits for a decision the tree is locked (the API answers TREE_IN_REVIEW)
+  const inReview = (reviews.data ?? []).find((r) => r.awaiting_decision);
+  const editable = can("project.requirements.edit") && p.status !== "ARCHIVED" && !inReview;
   const migration = t.mode === "MIGRATION";
   const ids = { project_id: projectId };
   const approved = (drafts.data?.items ?? []).filter((d) => d.status === "approved");
@@ -375,6 +379,18 @@ export default async function BreakdownPage({
         {t.target ? `Target: ${t.target.name} (${t.target.jira_key}).` : "No Jira project is chosen yet."} AI only suggests:
         nothing changes until you accept it, and nothing is written to Jira here.
       </p>
+
+      {inReview && (
+        <p className="alert warning" role="status" data-testid="locked-banner">
+          Locked: submission {inReview.submission} is in review. Nothing here can change until it is decided.{" "}
+          <Link href={`${here}/review?review=${inReview.id}`}>Open the review</Link>
+        </p>
+      )}
+      {(reviews.data?.length ?? 0) > 0 && !inReview && (
+        <p className="hint" data-testid="review-link">
+          <Link href={`${here}/review`}>Review and approval</Link>: {REVIEW_STATUS[reviews.data![0].status]?.toLowerCase()} (submission {reviews.data![0].submission}).
+        </p>
+      )}
 
       {run && (
         <section className="card" aria-labelledby="run" data-testid="run" data-run-id={run.id}>
@@ -650,6 +666,11 @@ export default async function BreakdownPage({
             <section className="card">
               <p className="hint">Choose an item in the tree to see and edit its specification.</p>
             </section>
+          )}
+          {plan.data && (
+            <p data-testid="to-review">
+              <Link href={`${here}/review`}>{can("project.requirements.edit") ? "Submit for approval" : "See the review"}</Link>: approvers see exactly what publishing would send to Jira.
+            </p>
           )}
           {plan.data ? <Plan plan={plan.data} /> : plan.problem && <ProblemAlert what="Could not compute the write plan" problem={plan.problem} retry={here} />}
         </div>

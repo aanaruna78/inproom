@@ -146,3 +146,61 @@ export async function decideMatch(_prev: FormState, form: FormData): Promise<For
     message: decision === "create_anyway" ? "It will be a new Jira issue." : `Linked to ${data.jira_key}.`,
   };
 }
+
+const review = (projectId: string) => `/projects/${projectId}/breakdown/review`;
+
+/** Submits the breakdown for approval as the exact Jira changes it would cause (INPROOM-48). */
+export async function submitReview(_prev: FormState, form: FormData): Promise<FormState> {
+  const projectId = str(form, "project_id");
+  const api = await apiClient(review(projectId));
+  const { data, error, response } = await api.POST("/v1/projects/{project_id}/breakdown/reviews", {
+    params: { path: { project_id: projectId }, header: { "Idempotency-Key": str(form, "idempotency_key") } },
+  });
+  if (error || !data) return failed(error, response.status);
+  revalidatePath(review(projectId));
+  revalidatePath(page(projectId));
+  return {
+    status: "success",
+    message:
+      response.status === 201
+        ? `Submitted as submission ${data.submission}. The breakdown is locked until it is decided.`
+        : `Nothing changed since submission ${data.submission}: it is still waiting for a decision.`,
+  };
+}
+
+/** Accept, reject or request changes on exactly the submission shown; comments are per item. */
+export async function decideReview(_prev: FormState, form: FormData): Promise<FormState> {
+  const projectId = str(form, "project_id");
+  const decision = str(form, "decision") as "accept" | "reject" | "request_changes";
+  const note = str(form, "note");
+  const comments: { ref: string; text: string }[] = [];
+  const values: Record<string, string> = { note };
+  for (const [k, v] of form.entries()) {
+    if (!k.startsWith("comment:")) continue;
+    values[k] = String(v);
+    if (String(v).trim()) comments.push({ ref: k.slice(8), text: String(v).trim() });
+  }
+  const api = await apiClient(review(projectId));
+  const { data, error, response } = await api.POST("/v1/projects/{project_id}/breakdown/reviews/{review_id}/decision", {
+    params: {
+      path: { project_id: projectId, review_id: str(form, "review_id") },
+      header: { "Idempotency-Key": str(form, "idempotency_key") },
+    },
+    body: {
+      decision,
+      proposal_version: Number(str(form, "proposal_version")),
+      proposal_sha256: str(form, "proposal_sha256"),
+      note: note.trim() || null,
+      comments,
+    },
+  });
+  if (error || !data) return failed(error, response.status, values);
+  revalidatePath(review(projectId));
+  revalidatePath(page(projectId));
+  const said: Record<string, string> = {
+    accept: data.status === "approved" ? "Approved." : "Your approval is recorded; more approvals are needed.",
+    request_changes: "Changes requested. The breakdown can be edited again.",
+    reject: "Rejected. The breakdown can be edited again.",
+  };
+  return { status: "success", message: said[decision] };
+}

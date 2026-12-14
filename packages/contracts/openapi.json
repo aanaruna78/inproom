@@ -10974,6 +10974,10 @@
       },
       "ReviewSummary": {
         "properties": {
+          "awaiting_decision": {
+            "title": "Awaiting Decision",
+            "type": "boolean"
+          },
           "counts": {
             "additionalProperties": {
               "type": "integer"
@@ -11022,6 +11026,7 @@
         "required": [
           "id",
           "status",
+          "awaiting_decision",
           "submission",
           "submitted_by",
           "counts",

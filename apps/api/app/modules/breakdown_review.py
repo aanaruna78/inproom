@@ -29,6 +29,7 @@ from app.db_schema import (
     breakdown_review_comments,
     breakdown_reviews,
     breakdown_runs,
+    process_instances,
     process_proposals,
     requirement_baselines,
     source_objects,
@@ -346,6 +347,7 @@ def submit_review(
 class ReviewSummary(BaseModel):
     id: uuid.UUID
     status: Literal["in_review", "changes_requested", "approved", "rejected"]
+    awaiting_decision: bool  # a submission waits on the review stage: the tree is locked (TREE_IN_REVIEW)
     submission: int
     submitted_by: str
     counts: dict[str, int]
@@ -545,9 +547,10 @@ def list_reviews(request: Request, principal: CurrentPrincipal, project_id: uuid
         tree = load_tree(conn, project_id)
         if tree is None:
             return []
-        r, pp = breakdown_reviews.c, process_proposals.c
+        r, pp, i = breakdown_reviews.c, process_proposals.c, process_instances.c
+        waiting = (r.status == "in_review") & (i.stage == "review") & (i.status == "active")
         rows = conn.execute(
-            select(breakdown_reviews, pp.body["counts"].label("counts"))
+            select(breakdown_reviews, pp.body["counts"].label("counts"), waiting.label("awaiting_decision"))
             .join(
                 process_proposals,
                 (pp.instance_id == r.instance_id)
@@ -555,6 +558,7 @@ def list_reviews(request: Request, principal: CurrentPrincipal, project_id: uuid
                 & (pp.version == r.proposal_version)
                 & (pp.stage == "review"),
             )
+            .join(process_instances, i.id == r.instance_id)
             .where(r.tree_id == tree["id"], r.project_id == project_id)
             .order_by(r.created_at.desc(), r.id)
         ).mappings()
@@ -753,10 +757,16 @@ def decide_review(
         actor = runtime.Actor(principal, access.member_roles, getattr(request.state, "trace_id", None))
         review = _load(conn, project_id, review_id, lock=True)
         instance = runtime.load(conn, project_id, review["instance_id"], lock=True)
-        if review["status"] != "in_review" or instance["stage"] != "review" or instance["status"] != "active":
+        if review["status"] != "in_review":
             raise conflict(
                 "REVIEW_SETTLED",
                 f"The review is {review['status'].replace('_', ' ')}: nothing waits for a decision",
+            )
+        if instance["stage"] != "review" or instance["status"] != "active":
+            raise conflict(
+                "REVIEW_SETTLED",
+                f"Submission {review['submission']} no longer waits for a decision (its review time ran "
+                "out): submit the breakdown again",
             )
         p = proposals.latest(conn, instance)
         assert p is not None
