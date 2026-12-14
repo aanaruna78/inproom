@@ -84,3 +84,7 @@ export function grouped<T extends { kind: string }>(rows: T[], order: string[]):
   const kinds = [...order, ...rows.map((r) => r.kind).filter((k) => !order.includes(k))];
   return [...new Set(kinds)].map((k) => [k, rows.filter((r) => r.kind === k)] as [string, T[]]).filter(([, r]) => r.length);
 }
+
+/** Typed text split into paragraphs exactly as the API numbers them for citations (blank-line separated). */
+export const paragraphs = (text: string) =>
+  (text ?? "").split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);

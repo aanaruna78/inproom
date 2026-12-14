@@ -33,16 +33,22 @@ const HIDDEN_LABEL: Record<string, string> = {
 };
 const WITHHELD = "Withheld: written from a source you can no longer see. Analyse again to use the current sources.";
 
-function Cite({ c, projectId }: { c: Citation; projectId: string }) {
+/** A citation links to its exact place (INPROOM-312): the pinned document revision with the cited section
+ * selected, or the typed paragraph of the draft revision it came from. */
+function Cite({ c, source }: { c: Citation; source: string }) {
   if (c.withheld) return <li className="hint" data-testid="citation-withheld">Source not visible to you ({HIDDEN_LABEL[c.reason ?? ""] ?? c.reason ?? "withheld"}).</li>;
   if (c.kind === "text") {
     return (
       <li data-testid="citation">
-        Your text, paragraph {c.paragraph} (revision {c.revision}): <q>{c.quote}</q>
+        <Link href={`${source}?revision=${c.revision}&paragraph=${c.paragraph}#p-${c.paragraph}`}>
+          Your text, paragraph {c.paragraph}
+        </Link>{" "}
+        (revision {c.revision}): <q>{c.quote}</q>
       </li>
     );
   }
-  const href = `/projects/${projectId}/knowledge?kind=upload&item=${encodeURIComponent(`upload:${projectId}:${c.document_id}`)}&seq=${c.seq}`;
+  const anchor = c.anchor ?? "";
+  const href = `${source}?document=${encodeURIComponent(c.document_id ?? "")}&seq=${c.seq}&anchor=${encodeURIComponent(anchor)}${anchor ? `#${encodeURIComponent(anchor)}` : ""}`;
   return (
     <li data-testid="citation">
       <Link href={href}>
@@ -86,6 +92,7 @@ function DocumentRow({ d, ids, editable, uploadUrl }: { d: DraftDocument; ids: R
 
 function Results({ a, ids, editable, projectId }: { a: Analysis; ids: Record<string, string>; editable: boolean; projectId: string }) {
   const at = { ...ids, analysis_id: a.id };
+  const source = `/projects/${projectId}/requirements/${ids.draft_id}/source`;
   return (
     <>
       <section className="card" aria-labelledby="reqs" data-testid="requirements">
@@ -103,7 +110,7 @@ function Results({ a, ids, editable, projectId }: { a: Analysis; ids: Record<str
                     <span className="chip" data-testid="review-state">{r.review}</span>
                   </p>
                   {!r.withheld && r.text !== r.original_text && <p className="hint">Originally: {r.original_text}</p>}
-                  {r.citations.length > 0 && <ul className="cites">{r.citations.map((c, i) => <Cite key={i} c={c} projectId={projectId} />)}</ul>}
+                  {r.citations.length > 0 && <ul className="cites">{r.citations.map((c, i) => <Cite key={i} c={c} source={source} />)}</ul>}
                   {editable && (
                     <div className="review">
                       <Form action={reviewItem} testId="confirm" submitLabel={`Confirm ${r.n}`} className="inline" hidden={{ ...at, item_id: r.id, version: r.version, review: "confirmed" }} />
@@ -141,7 +148,7 @@ function Results({ a, ids, editable, projectId }: { a: Analysis; ids: Record<str
               {rows.map((f) => (
                 <li key={f.id} data-testid="finding" data-kind={f.kind} data-resolved={f.resolved}>
                   <p>{f.withheld ? <em data-testid="finding-withheld">{WITHHELD}</em> : f.detail}</p>
-                  {f.citations.length > 0 && <ul className="cites">{f.citations.map((c, i) => <Cite key={i} c={c} projectId={projectId} />)}</ul>}
+                  {f.citations.length > 0 && <ul className="cites">{f.citations.map((c, i) => <Cite key={i} c={c} source={source} />)}</ul>}
                   {f.resolved && <p className="hint">Resolved by {f.resolved_by}{f.resolution ? `: ${f.resolution}` : ""}</p>}
                   {editable && (
                     <Form action={resolveFinding} testId="resolve" submitLabel={f.resolved ? "Reopen" : "Mark resolved"} hidden={{ ...at, finding_id: f.id, version: f.version, resolved: String(!f.resolved) }}>

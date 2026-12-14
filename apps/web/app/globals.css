@@ -224,3 +224,7 @@ form.inline { display: inline-flex; gap: 8px; align-items: center; }
 form.inline button, .review button { background: #fff; border: 1px solid #c8d3e1; border-radius: 8px; padding: 6px 10px; cursor: pointer; font: inherit; color: inherit; }
 ul.cites { padding-left: 18px; font-size: 13px; }
 ul.results { padding-left: 18px; }
+.requirements ol.source { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.requirements ol.source > li { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; background: var(--surface); scroll-margin-top: 16px; }
+.requirements ol.source > li h2 { font-size: 15px; margin: 0 0 6px; }
+.requirements ol.source > li.cited { border: 2px solid var(--blue); background: #eef4fc; }

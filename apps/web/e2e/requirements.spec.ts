@@ -74,7 +74,7 @@ function fixtures(): Record<string, string> {
     ],
     { cwd: "../api" },
   );
-  writeFileSync(join(dir, "notes.md"), "# Notes\n\nAudit every approval for 7 years.\n");
+  writeFileSync(join(dir, "notes.md"), "# Notes\n\nAudit every approval for 7 years.\n\n## Retention\n\nKeep exported reports for 90 days.\n");
   writeFileSync(join(dir, "plain.txt"), "The dashboard shows pending approvals, newest first.\n");
   writeFileSync(join(dir, "tool.exe"), Buffer.from([0x4d, 0x5a, 0x90, 0x00, 0x62, 0x69, 0x6e]));
   writeFileSync(join(dir, "rules.md"), "# Rules\n\nRefunds within 14 days.\n");
@@ -179,6 +179,24 @@ test("upload, type, analyse, cite, review and approve; short input; stale; roles
   await expect(alice.getByTestId("approval-missing")).toContainText(`review ${count} more`);
   await accessible(alice, "analysed");
   await shot(alice, "requirements-2-analysed");
+
+  // 2b) A citation opens its exact place (INPROOM-312): a non-first section of a document, and a typed paragraph.
+  await alice.locator('[data-testid="citation"] a', { hasText: "Retention" }).first().click();
+  const cited = alice.locator('[data-testid="source-section"][aria-current="location"]');
+  await expect(cited).toHaveCount(1);
+  await expect(cited).toContainText("Keep exported reports for 90 days.");
+  await expect(cited).toBeInViewport();
+  await expect(alice.getByTestId("source-section").first()).not.toHaveAttribute("aria-current", "location");
+  expect(new URL(alice.url()).hash).toBe(`#${await cited.getAttribute("data-anchor")}`);
+  await accessible(alice, "cited section");
+  await shot(alice, "requirements-2b-cited-section");
+  await alice.goBack();
+  await alice.locator('[data-testid="citation"] a', { hasText: "Your text, paragraph 1" }).first().click();
+  const para = alice.locator('[data-testid="source-paragraph"][aria-current="location"]');
+  await expect(para).toHaveCount(1);
+  await expect(para).toHaveAttribute("id", "p-1");
+  await alice.goBack();
+  await expect(alice.getByTestId("requirement")).toHaveCount(count);
 
   // 3) Review: confirm by keyboard, edit, reject, confirm the rest.
   const confirm1 = alice.getByRole("button", { name: "Confirm 1", exact: true });
