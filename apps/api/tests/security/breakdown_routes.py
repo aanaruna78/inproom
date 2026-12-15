@@ -46,7 +46,13 @@ def breakdown_body(method: str, path: str, jira_source_id: str) -> dict | None:
     if method == "POST" and path.endswith("/reviews/{review_id}/decision"):
         sha = "0" * 64
         return {
-            "json": {"decision": "reject", "proposal_version": 1, "proposal_sha256": sha, "note": "matrix"}
+            "json": {
+                "decision": "reject",
+                "submission": 1,
+                "proposal_version": 1,
+                "proposal_sha256": sha,
+                "note": "matrix",
+            }
         }
     if method == "POST" and path.endswith("/decision"):
         return {"json": {"action": "reject"}}

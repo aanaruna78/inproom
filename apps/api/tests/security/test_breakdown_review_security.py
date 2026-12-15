@@ -41,6 +41,7 @@ def test_a_review_is_only_reachable_through_its_own_project(selected, tokens):
         base + "/decision",
         json={
             "decision": "accept",
+            "submission": review["submission"],
             "proposal_version": review["proposal_version"],
             "proposal_sha256": review["proposal_sha256"],
         },

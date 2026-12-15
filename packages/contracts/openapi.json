@@ -2476,10 +2476,16 @@
             "minimum": 1.0,
             "title": "Proposal Version",
             "type": "integer"
+          },
+          "submission": {
+            "minimum": 1.0,
+            "title": "Submission",
+            "type": "integer"
           }
         },
         "required": [
           "decision",
+          "submission",
           "proposal_version",
           "proposal_sha256"
         ],

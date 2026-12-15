@@ -220,7 +220,7 @@ export default async function ReviewPage({
   const mine = !!d && !!me.data && current?.submitted_by === me.data.user_id;
   const decidable = !!d && d.status === "in_review" && latest && !!locked && locked.id === d.id;
   const ids = { project_id: projectId };
-  const bound = d ? { ...ids, review_id: d.id, proposal_version: d.proposal_version, proposal_sha256: d.selected_sha256 } : ids;
+  const bound = d ? { ...ids, review_id: d.id, submission: d.submission, proposal_version: d.proposal_version, proposal_sha256: d.selected_sha256 } : ids;
   const settled: Record<string, string> = {
     changes_requested: "Changes were requested: the contributor edits the breakdown and submits it again.",
     approved: "Approved. Publishing to Jira checks again that the approval still holds.",

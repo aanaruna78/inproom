@@ -3691,6 +3691,8 @@ export interface components {
             proposal_sha256: string;
             /** Proposal Version */
             proposal_version: number;
+            /** Submission */
+            submission: number;
         };
         /** Derivative */
         Derivative: {

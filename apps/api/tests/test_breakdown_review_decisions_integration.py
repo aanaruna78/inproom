@@ -28,6 +28,7 @@ env, selected = bt.env, bt.selected
 def decide(e, review, decision, headers, key=None, **body):
     payload = {
         "decision": decision,
+        "submission": review["submission"],
         "proposal_version": review["proposal_version"],
         "proposal_sha256": review["proposal_sha256"],
     } | body
@@ -185,6 +186,29 @@ def test_a_blocked_plan_or_a_superseded_version_is_refused(selected):
     assert (other.status_code, other.json()["code"]) == (409, "APPROVAL_STALE")
     assert other.json()["current_sha256"] == review["proposal_sha256"]
     assert e.q("SELECT count(*) FROM process_votes WHERE tenant_id=:t") == 0
+
+
+def test_a_decision_on_an_earlier_submission_never_decides_an_unchanged_resubmission(selected):
+    """INPROOM-327: versions restart at each stage entry, so an unchanged resubmission has the same version
+    and hash as the submission before it. Only its number tells them apart, and the decision must name it."""
+    e = selected
+    _, _, dev, po, first = submitted(e)
+    assert decide(e, first, "request_changes", po, note="Look again").status_code == 200
+    second = rv.submit(e, dev).json()
+    assert second["submission"] == 2
+    assert (second["proposal_version"], second["proposal_sha256"]) == (
+        first["proposal_version"],
+        first["proposal_sha256"],
+    )
+    stale = decide(e, first, "accept", po)
+    assert (stale.status_code, stale.json()["code"]) == (409, "APPROVAL_STALE")
+    assert stale.json()["current_submission"] == 2
+    assert e.q("SELECT status FROM breakdown_reviews WHERE id=:r", r=first["id"]) == "in_review"
+    assert e.q("SELECT count(*) FROM process_votes WHERE tenant_id=:t AND decision='approve'") == 0
+    missing = decide(e, second | {"submission": None}, "accept", po)
+    assert missing.status_code == 422
+    ok = decide(e, second, "accept", po)
+    assert (ok.status_code, ok.json()["status"]) == (200, "approved")
 
 
 def test_expiry_and_a_lost_role_make_an_approval_stale(selected, monkeypatch):

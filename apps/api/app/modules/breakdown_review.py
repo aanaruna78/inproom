@@ -673,6 +673,9 @@ class ItemComment(BaseModel):
 
 class DecisionIn(BaseModel):
     decision: Literal["accept", "reject", "request_changes"]
+    # The submission decided, as the review shows it (INPROOM-327): versions restart at each stage entry, so
+    # an unchanged resubmission has the same version and hash as the one before it, never the same number.
+    submission: int = Field(ge=1)
     proposal_version: int = Field(ge=1)  # the INPROOM-43 version, as the review shows it ...
     proposal_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")  # ... and its hash: exactly what was reviewed
     note: str | None = Field(default=None, max_length=2000)
@@ -770,9 +773,11 @@ def decide_review(
             )
         p = proposals.latest(conn, instance)
         assert p is not None
-        if (body.proposal_version, body.proposal_sha256) != (p["version"], p["sha256"]):
+        reviewed = (body.submission, body.proposal_version, body.proposal_sha256)
+        if reviewed != (review["submission"], p["version"], p["sha256"]):
             reason = (
-                f"submission {review['submission']} (version {p['version']}) supersedes the version reviewed"
+                f"submission {review['submission']} (version {p['version']}) supersedes the submission "
+                f"reviewed ({body.submission})"
             )
             _denied(actor, review, reason)
             raise ApiError(
@@ -782,6 +787,7 @@ def decide_review(
                 f"{reason}: review it and decide again",
                 approval_status="superseded",
                 reasons=[reason],
+                current_submission=review["submission"],
                 current_version=p["version"],
                 current_sha256=p["sha256"],
             )

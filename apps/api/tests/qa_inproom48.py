@@ -16,7 +16,6 @@ from tests.test_requirements_intake_integration import drain
 pytestmark = pytest.mark.integration
 
 
-@pytest.mark.xfail(strict=True, reason="INPROOM-327: an old decision approves a later submission")
 def test_an_old_decision_cannot_accept_a_new_submission(selected):  # noqa: F811
     e = selected
     _, _, dev, po, first = d.submitted(e)

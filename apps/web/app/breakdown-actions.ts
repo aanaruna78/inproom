@@ -188,6 +188,7 @@ export async function decideReview(_prev: FormState, form: FormData): Promise<Fo
     },
     body: {
       decision,
+      submission: Number(str(form, "submission")),
       proposal_version: Number(str(form, "proposal_version")),
       proposal_sha256: str(form, "proposal_sha256"),
       note: note.trim() || null,
