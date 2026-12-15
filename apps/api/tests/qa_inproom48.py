@@ -63,7 +63,6 @@ def test_an_older_approval_cannot_survive_a_new_open_review(selected):  # noqa: 
     )
 
 
-@pytest.mark.xfail(strict=True, reason="INPROOM-329: source pins use the latest revision, not the cited one")
 def test_a_changed_cited_document_cannot_be_freshly_approved(selected, fake):  # noqa: F811
     e = selected
     rr.generated(e, [("spec.md", b"# Spec\n\nQA48_RETENTION is seven years.")])

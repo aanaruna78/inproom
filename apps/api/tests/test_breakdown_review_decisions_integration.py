@@ -15,12 +15,13 @@ from app.auth import Principal
 from app.db import tenant_session
 from app.db_schema import projects
 from app.modules import breakdown_review as br
-from app.processes import approvals, runtime
+from app.processes import approvals, proposals, runtime
 from tests import test_breakdown_review_integration as rv
 from tests import test_breakdown_review_reads_integration as rr
 from tests import test_breakdown_tree_integration as bt
 from tests.test_breakdown_generation_integration import fake  # noqa: F401
 from tests.test_documents_integration import member
+from tests.test_requirements_intake_integration import drain
 
 pytestmark = pytest.mark.integration
 env, selected = bt.env, bt.selected
@@ -266,3 +267,45 @@ def test_a_hidden_source_makes_an_approval_stale(selected, fake):  # noqa: F811
     assert e.client.delete(f"/v1/projects/{e.pid}/documents/{external}", headers=e.h()).status_code == 204
     reasons = stale_reasons(e)
     assert any("no longer visible" in r or "changed" in r for r in reasons), reasons
+
+
+def test_the_cited_revision_is_pinned_and_a_replaced_document_refuses_the_submission(selected, fake):  # noqa: F811
+    """INPROOM-329: the proposal pins the revision the cited requirements were written from, not the
+    document's current one. A replaced document makes the approval stale, and a submission after it is
+    refused."""
+    e = selected
+    rr.generated(e, [("spec.md", b"# Spec\n\nRetention is seven years.")])
+    dev = member(e, "dave", "developer")
+    po = member(e, "paula", "product_owner")
+    review = rv.submit(e, dev).json()
+    pinned = (
+        "SELECT r.seq FROM process_proposals p, jsonb_array_elements(p.sources) s "
+        "JOIN source_revisions r ON r.id=(s->>'revision_id')::uuid WHERE p.instance_id=:i"
+    )
+    assert e.q(pinned, i=review["instance_id"]) == 1
+    doc = e.q("SELECT external_id FROM source_objects WHERE tenant_id=:t AND source_kind='upload'")
+    replaced = e.client.put(
+        f"/v1/projects/{e.pid}/documents/{doc}",
+        files={"file": ("spec.md", b"# Spec\n\nRetention is thirty days.")},
+        headers=e.h(**{"If-Match": '"1"'}),
+    )
+    assert replaced.status_code == 200, replaced.text
+    drain(e)
+    stale = decide(e, review, "accept", po)
+    assert (stale.status_code, stale.json()["code"]) == (409, "APPROVAL_STALE")
+    assert any("changed" in r for r in stale.json()["reasons"]), stale.json()
+    again = rv.submit(e, dev)
+    assert (again.status_code, again.json()["code"]) == (409, "SOURCE_CHANGED")
+    assert again.json()["sources"] == [{"document_id": doc, "title": "spec.md", "seq": 1, "current_seq": 2}]
+    assert "spec.md (cited revision 1, now revision 2)" in again.json()["detail"]
+    # The pin is the cited revision even when the document moved on, and only the object's own revision.
+    obj = e.q("SELECT id FROM source_objects WHERE tenant_id=:t AND source_kind='upload'")
+    first, second = (
+        e.q("SELECT id FROM source_revisions WHERE object_id=:o AND seq=:n", o=obj, n=n) for n in (1, 2)
+    )
+    with tenant_session(e.tenant) as conn:
+        pins = proposals.pin_at(conn, uuid.UUID(e.pid), [(obj, first)])
+        assert pins == [{"object_id": str(obj), "revision_id": str(first)}] and first != second
+        with pytest.raises(ApiError) as caught:
+            proposals.pin_at(conn, uuid.UUID(e.pid), [(uuid.uuid4(), first)])
+        assert caught.value.status == 422

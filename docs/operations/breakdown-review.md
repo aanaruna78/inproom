@@ -31,13 +31,14 @@ flowchart LR
 `POST …/breakdown/reviews` (`project.requirements.edit`, Idempotency-Key):
 
 - It builds the payloads from exactly what the plan preview shows (`plan_now`), so a review never submits something the preview does not show. It refuses an empty tree (409 `EMPTY_TREE`), an active run (409 `RUN_IN_PROGRESS`) and a blocked plan (409 `PLAN_BLOCKED`, listing every blocker with its item).
+- **Sources:** the proposal pins the document revisions the cited requirements were written from: each anchor's own revision, never the document's current one. When a cited document was replaced (or removed) after its requirements were written, it refuses the submission (409 `SOURCE_CHANGED`, listing each document with its cited and current revision). Update the requirements baseline from the new revision, then regenerate the breakdown. A document replaced after submitting makes the submission stale (INPROOM-43's source check).
 - **The payload per item:**
   - `create`: the Jira REST v3 body: project, issue type id, summary, the description in Atlassian Document Format (the work-item contract in order, each entry with "(requirement n)" or "(assumption)"), the parent (the Jira key when the parent exists, otherwise `{"ref"}` for INPROOM-49 to resolve) and the required fields set in `jira_fields`;
   - `update` (a MIGRATION decision): only the changing fields, each as `{current, new}`; `current` is `null` where the inventory does not hold it (the description);
   - `reuse`: the key, and nothing to send.
 
   Each item also names the requirements it was written from (`source_refs`). The counts are create, update, reuse and fields.
-- **The proposal body** is the tree id, the cited baselines (id, draft, revision), the items and the counts. Its target is the Jira source. Its sources pin the uploaded documents the cited requirements come from, at their current revisions. The same content again is the same version (200). New content is the next version (201). Audited as `breakdown.review.submitted`.
+- **The proposal body** is the tree id, the cited baselines (id, draft, revision), the items and the counts. Its target is the Jira source. Its sources pin the uploaded documents the cited requirements come from, at the revisions they were written from (see Sources above). The same content again is the same version (200). New content is the next version (201). Audited as `breakdown.review.submitted`.
 - **The lock.** While a submission waits on the review stage, every write to the tree answers 409 `TREE_IN_REVIEW` with the review id: nodes, the target, runs, suggestion decisions and match decisions. The review list shows it as `awaiting_decision`, and the Breakdown page shows a "Locked" banner with no write actions.
 
 ## Reading
@@ -87,6 +88,7 @@ Otherwise it raises 409 `APPROVAL_STALE` with every reason, audited. The review 
 | 409 `EMPTY_TREE` | nothing to submit | add an Epic |
 | 409 `RUN_IN_PROGRESS` | a run is working on the tree | wait for it to finish |
 | 409 `PLAN_BLOCKED` | the write plan is blocked (`blockers` lists each, with its item) | fix them, then submit |
+| 409 `SOURCE_CHANGED` | a cited document was replaced or removed after its requirements were written (`sources`) | update the baseline, regenerate, submit |
 | 409 `TREE_IN_REVIEW` | a write while a submission waits for a decision | wait, or ask the reviewer to request changes |
 | 409 `REVIEW_SETTLED` | the review was decided, or its time ran out | reload; submit again when it ran out |
 | 409 `APPROVAL_STALE` | another version was reviewed, or the approval no longer holds (`reasons`) | review the current version |

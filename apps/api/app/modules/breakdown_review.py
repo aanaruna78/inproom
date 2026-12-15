@@ -33,6 +33,7 @@ from app.db_schema import (
     process_proposals,
     requirement_baselines,
     source_objects,
+    source_revisions,
 )
 from app.idempotency import request_fingerprint, run_idempotent
 from app.modules.breakdown import BASE, EDIT, PROBLEM, _record, _writable, load_tree, plan_now
@@ -99,32 +100,64 @@ def baselines_of(conn: Connection, project_id: Any, nodes: list[dict[str, Any]])
 
 def sources_of(
     conn: Connection, project_id: Any, nodes: list[dict[str, Any]], baselines: list[dict[str, Any]]
-) -> list[uuid.UUID]:
-    """The uploaded documents the cited requirements come from: pinned at their current revision, so a change
-    or a hidden source makes an approval stale (INPROOM-43)."""
+) -> list[dict[str, Any]]:
+    """The uploaded document revisions the cited requirements were written from (INPROOM-329): each anchor's
+    own revision, never the document's current one, so the approval binds the bytes the content came from.
+    Each: {document_id, seq, title, object_id, revision_id, current_seq}; object_id and revision_id are None
+    when the document or that revision is gone."""
     cited = {(r["baseline_id"], r["requirement_n"]) for n in nodes for r in n.get("source_refs") or []}
-    documents = {
-        a["document_id"]
+    anchors = {
+        (a["document_id"], int(a["seq"]))
         for b in baselines
         for req in b["requirements"]
         if (str(b["id"]), req["n"]) in cited
         for a in req.get("anchors") or []
         if a.get("kind") == "section"
     }
-    if not documents:
+    if not anchors:
         return []
-    o = source_objects.c
-    return sorted(
-        conn.execute(
-            select(o.id).where(
+    o, r = source_objects.c, source_revisions.c
+    cur = source_revisions.alias("cur")
+    objects = {
+        x["external_id"]: dict(x)
+        for x in conn.execute(
+            select(o.id, o.external_id, o.title, cur.c.seq.label("current_seq"))
+            .select_from(source_objects.outerjoin(cur, cur.c.id == o.current_revision_id))
+            .where(
                 o.project_id == project_id,
                 o.source_kind == "upload",
                 o.source_id == project_id,
-                o.external_id.in_(sorted(documents)),
+                o.external_id.in_(sorted({d for d, _ in anchors})),
             )
-        ).scalars(),
-        key=str,
-    )[: proposals.MAX_SOURCES]
+        ).mappings()
+    }
+    revisions = {
+        (x["object_id"], x["seq"]): x["id"]
+        for x in conn.execute(
+            select(r.id, r.object_id, r.seq).where(
+                r.object_id.in_([x["id"] for x in objects.values()] or [None])
+            )
+        ).mappings()
+    }
+    out = []
+    for document_id, seq in sorted(anchors):
+        obj = objects.get(document_id)
+        out.append(
+            {
+                "document_id": document_id,
+                "seq": seq,
+                "title": (obj or {}).get("title") or "document",
+                "object_id": obj["id"] if obj else None,
+                "revision_id": revisions.get((obj["id"], seq)) if obj else None,
+                "current_seq": (obj or {}).get("current_seq"),
+            }
+        )
+    return out
+
+
+def changed_sources(sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The cited revisions that are not their document's current one any more (INPROOM-329)."""
+    return [s for s in sources if s["revision_id"] is None or s["current_seq"] != s["seq"]]
 
 
 def submissions(conn: Connection, review: dict[str, Any]) -> list[dict[str, Any]]:
@@ -275,6 +308,23 @@ def submit_review(
             )
         body, summary, baselines = now["body"], now["summary"], now["baselines"]
         c = body["counts"]
+        sources = sources_of(conn, project_id, nodes, baselines)
+        if changed := changed_sources(sources):
+            names = ", ".join(
+                f"{s['title']} (cited revision {s['seq']}, now "
+                + (f"revision {s['current_seq']})" if s["current_seq"] else "gone)")
+                for s in changed
+            )
+            raise ApiError(
+                409,
+                "SOURCE_CHANGED",
+                "Conflict",
+                f"Documents the requirements cite changed after they were written: {names}"[:500]
+                + ". Update the requirements baseline from the new revision, then regenerate the breakdown",
+                sources=[
+                    {k: s[k] for k in ("document_id", "title", "seq", "current_seq")} for s in changed[:100]
+                ],
+            )
         actor = runtime.Actor(principal, access.member_roles, getattr(request.state, "trace_id", None))
         review = open_review(conn, tree["id"], lock=True)
         if review is None:
@@ -290,7 +340,8 @@ def submit_review(
             summary=summary,
             body=body,
             target=now["proposal_target"],
-            source_ids=sources_of(conn, project_id, nodes, baselines),
+            source_ids=[],
+            revisions=[(s["object_id"], s["revision_id"]) for s in sources][: proposals.MAX_SOURCES],
             expected_entry=instance["entry"],
         )
         r = breakdown_reviews.c

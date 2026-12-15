@@ -163,6 +163,7 @@ export const NEXT_STEP: Record<string, string> = {
   TREE_IN_REVIEW: "The breakdown is in review: wait for the decision, or ask the reviewer to request changes.",
   EMPTY_TREE: "Add at least one Epic first.",
   PLAN_BLOCKED: "Fix what the write plan lists, then submit again.",
+  SOURCE_CHANGED: "A document the requirements cite was replaced: update the requirements baseline, then regenerate the breakdown.",
   REVIEW_SETTLED: "This review was already decided: reload the page.",
   APPROVAL_STALE: "Review the current version, then decide on it.",
   REVIEW_OUTDATED: "The breakdown changed since it was submitted: ask the contributor to submit it again.",

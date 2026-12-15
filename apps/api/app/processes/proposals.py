@@ -29,7 +29,7 @@ from app import audit
 from app.api_errors import ApiError, conflict
 from app.authz import policy
 from app.content.visibility import visible
-from app.db_schema import process_proposals, source_objects
+from app.db_schema import process_proposals, source_objects, source_revisions
 from app.processes import runtime
 
 MAX_BODY_BYTES = 256 * 1024
@@ -160,6 +160,34 @@ def pin(conn: Connection, project_id: uuid.UUID, source_ids: list[uuid.UUID]) ->
     return [{"object_id": str(sid), "revision_id": str(found[sid])} for sid in wanted]
 
 
+def pin_at(
+    conn: Connection, project_id: uuid.UUID, pins: list[tuple[uuid.UUID, uuid.UUID]]
+) -> list[dict[str, str]]:
+    """Each (source object, revision) as given: the revision the content was written from, which may be older
+    than the current one, so the approval checks see it changed (INPROOM-329). The object must be visible to
+    the project now and the revision its own. Errors name their paths."""
+    if len(pins) > MAX_SOURCES:
+        raise _invalid([{"path": "sources", "message": f"at most {MAX_SOURCES} sources"}])
+    o, r = source_objects.c, source_revisions.c
+    wanted = list(dict.fromkeys(pins))
+    found = {
+        (row.object_id, row.revision_id)
+        for row in conn.execute(
+            select(o.id.label("object_id"), r.id.label("revision_id"))
+            .select_from(source_objects.join(source_revisions, r.object_id == o.id))
+            .where(r.id.in_([rid for _, rid in wanted]), visible(conn, project_id))
+        )
+    }
+    errors = [
+        {"path": f"sources[{i}]", "message": "unknown, another object's revision, or not visible here"}
+        for i, pair in enumerate(wanted)
+        if pair not in found
+    ]
+    if errors:
+        raise _invalid(errors)
+    return [{"object_id": str(oid), "revision_id": str(rid)} for oid, rid in wanted]
+
+
 def submit(
     conn: Connection,
     actor: runtime.Actor,
@@ -170,8 +198,10 @@ def submit(
     target: dict[str, Any] | None,
     source_ids: list[uuid.UUID],
     expected_entry: int,
+    revisions: list[tuple[uuid.UUID, uuid.UUID]] | None = None,
 ) -> tuple[dict[str, Any], bool]:
-    """The next version, or the latest one if its content is the same. Returns (proposal, created)."""
+    """The next version, or the latest one if its content is the same. Returns (proposal, created). Sources
+    are pinned at their current revision, or at exactly the (object, revision) pairs in `revisions`."""
     runtime._expect(row, expected_entry)
     s = runtime.definition_of(conn, row).stage(row["stage"])
     if s is None or s.kind != "approval":
@@ -195,7 +225,11 @@ def submit(
     body, target = as_stored(conn, body), as_stored(conn, target)
     if len(json.dumps(body, ensure_ascii=False).encode()) > MAX_BODY_BYTES:
         raise _invalid([{"path": "body", "message": f"at most {MAX_BODY_BYTES} bytes as JSON"}])
-    sources = pin(conn, row["project_id"], source_ids)
+    sources = (
+        pin(conn, row["project_id"], source_ids)
+        if revisions is None
+        else pin_at(conn, row["project_id"], revisions)
+    )
     sha = digest(summary, body, target, sources)
     last = latest(conn, row)
     if last is not None and last["sha256"] == sha:
