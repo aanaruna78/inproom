@@ -492,6 +492,23 @@ def last_approved(conn: Connection, review: dict[str, Any]) -> tuple[dict[str, A
     return dict(row), submissions(conn, dict(row))[row["submission"] - 1]
 
 
+def newer_review(conn: Connection, review: dict[str, Any]) -> dict[str, Any] | None:
+    """The tree's newest review when it is not this one (INPROOM-328). Once a newer review exists, whatever
+    its status, an older approval never counts again: only the newest review's own acceptance does."""
+    r = breakdown_reviews.c
+    row = (
+        conn.execute(
+            select(breakdown_reviews)
+            .where(r.tree_id == review["tree_id"])
+            .order_by(r.created_at.desc(), r.id.desc())
+            .limit(1)
+        )
+        .mappings()
+        .first()
+    )
+    return dict(row) if row is not None and row["id"] != review["id"] else None
+
+
 def requirement_diffs(
     conn: Connection, project_id: Any, seen: Seen, body: dict[str, Any], approved: dict[str, Any] | None
 ) -> list[dict[str, Any]]:
@@ -604,7 +621,10 @@ def read_review(
     versions = []
     for n, p in enumerate(all_, start=1):
         a = version_status(conn, instance, p, n, last)
-        if n == last and a["status"] == "approved" and (extra := outdated(conn, project, p)):
+        if n == last and a["status"] == "approved" and (newer := newer_review(conn, review)):
+            why = f"a newer review of the breakdown ({newer['status'].replace('_', ' ')}) replaces it"
+            a = a | {"status": "stale", "reasons": [f"approval stale: {why}"]}
+        elif n == last and a["status"] == "approved" and (extra := outdated(conn, project, p)):
             a = a | {"status": "stale", "reasons": [f"approval stale: {r}" for r in extra]}
         versions.append(
             {
@@ -697,15 +717,17 @@ def _denied(actor: runtime.Actor, review: dict[str, Any], reason: str) -> None:
 def approved(conn: Connection, actor: runtime.Actor, project: dict[str, Any]) -> dict[str, Any]:
     """The tree's approved review and the version it approved, only while every approval rule holds NOW
     (INPROOM-325): INPROOM-43's (latest version, hash, sources, expiry, the approvers' rights) and the
-    breakdown's (the tree, the plan and the payloads are still what was approved). Otherwise 409
-    APPROVAL_STALE with every reason, audited. Never cached: INPROOM-49 calls it before publishing."""
+    breakdown's (the tree, the plan and the payloads are still what was approved). Only the tree's newest
+    review counts (INPROOM-328): while a newer one is open, or after it was rejected, an older approval never
+    does. Otherwise 409 APPROVAL_STALE with every reason, audited. Never cached: INPROOM-49 calls it before
+    publishing."""
     tree = load_tree(conn, project["id"])
     r = breakdown_reviews.c
     review = (
         conn.execute(
             select(breakdown_reviews)
-            .where(r.tree_id == (tree["id"] if tree else None), r.status == "approved")
-            .order_by(r.updated_at.desc(), r.id)
+            .where(r.tree_id == tree["id"])
+            .order_by(r.created_at.desc(), r.id.desc())
             .limit(1)
         )
         .mappings()
@@ -713,6 +735,23 @@ def approved(conn: Connection, actor: runtime.Actor, project: dict[str, Any]) ->
         if tree
         else None
     )
+    if review is not None and review["status"] != "approved":
+        reason = (
+            f"the newest review of the breakdown is {review['status'].replace('_', ' ')}: "
+            "it needs its own acceptance"
+        )
+        if conn.execute(select(r.id).where(r.tree_id == tree["id"], r.status == "approved")).first():
+            _denied(actor, dict(review), f"approval.require: {reason}")
+            raise ApiError(
+                409,
+                "APPROVAL_STALE",
+                "Fresh approval needed",
+                f"An earlier approval no longer counts: {reason}",
+                approval_status="superseded",
+                reasons=[reason],
+                review_id=str(review["id"]),
+            )
+        review = None
     if review is None:
         raise ApiError(
             409,

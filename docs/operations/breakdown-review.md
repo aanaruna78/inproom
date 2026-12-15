@@ -68,6 +68,7 @@ flowchart LR
 
 - INPROOM-43's rules (`approvals.require`): the latest version, the hash, the pinned sources unchanged and visible, the approval not expired (7 days), and the approver still allowed to decide `requirement` approvals.
 - The breakdown's own rules: the tree, the plan and the payloads rebuild to exactly what was approved.
+- Only the tree's newest review counts. Submitting again after an approval opens a new review. From then on, the older approval never counts: not while the new review waits, and not after it is rejected. Only the new review's own acceptance counts (409 `APPROVAL_STALE`, `approval_status: superseded`, with the new review's id).
 
 Otherwise it raises 409 `APPROVAL_STALE` with every reason, audited. The review read shows the same: an approved submission becomes `stale` with "approval stale: …".
 

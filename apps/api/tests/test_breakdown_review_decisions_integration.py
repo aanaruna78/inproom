@@ -10,6 +10,7 @@ from datetime import timedelta
 import pytest
 from sqlalchemy import select
 
+from app.api_errors import ApiError
 from app.auth import Principal
 from app.db import tenant_session
 from app.db_schema import projects
@@ -209,6 +210,33 @@ def test_a_decision_on_an_earlier_submission_never_decides_an_unchanged_resubmis
     assert missing.status_code == 422
     ok = decide(e, second, "accept", po)
     assert (ok.status_code, ok.json()["status"]) == (200, "approved")
+
+
+def test_a_newer_review_replaces_an_older_approval_whatever_its_outcome(selected):
+    """INPROOM-328: once a newer review of the tree exists, the older approval never counts again, while the
+    newer one waits and after it is rejected. Only the newer review's own acceptance does."""
+    e = selected
+    _, _, dev, po, first = submitted(e)
+    assert decide(e, first, "accept", po).status_code == 200
+    assert approved(e)["review"]["id"] == uuid.UUID(first["id"])
+    second = rv.submit(e, dev)  # unchanged content, but the approved review is closed: a new review
+    assert second.status_code == 201 and second.json()["id"] != first["id"]
+    second = second.json()
+    before = denied(e)
+    with pytest.raises(ApiError) as caught:
+        approved(e)
+    assert caught.value.code == "APPROVAL_STALE"
+    assert caught.value.extra["approval_status"] == "superseded"
+    assert caught.value.extra["review_id"] == second["id"]
+    assert denied(e) == before + 1
+    old = e.client.get(f"{bt.base(e)}/reviews/{first['id']}", headers=e.h()).json()
+    assert old["versions"][-1]["status"] == "stale"
+    assert "a newer review of the breakdown (in review) replaces it" in old["versions"][-1]["reasons"][0]
+    assert decide(e, second, "reject", po, note="Not now").status_code == 200
+    assert "the newest review of the breakdown is rejected" in stale_reasons(e)[0]  # no fall back
+    third = rv.submit(e, dev).json()
+    assert decide(e, third, "accept", po).status_code == 200
+    assert approved(e)["review"]["id"] == uuid.UUID(third["id"])
 
 
 def test_expiry_and_a_lost_role_make_an_approval_stale(selected, monkeypatch):

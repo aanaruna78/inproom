@@ -40,7 +40,6 @@ def test_an_old_decision_cannot_accept_a_new_submission(selected):  # noqa: F811
     )
 
 
-@pytest.mark.xfail(strict=True, reason="INPROOM-328: an older approval survives a newer open review")
 def test_an_older_approval_cannot_survive_a_new_open_review(selected):  # noqa: F811
     e = selected
     _, _, dev, po, first = d.submitted(e)
