@@ -342,7 +342,12 @@ def test_migration_moves_mapped_stages_and_refuses_unmapped_ones():
 
 
 def test_the_builtins_are_valid_and_named_after_their_contents():
-    assert set(builtin.builtins()) == {("sdlc", 1), ("stlc", 1), ("breakdown-review", 1), ("breakdown-review", 2)}
+    assert set(builtin.builtins()) == {
+        ("sdlc", 1),
+        ("stlc", 1),
+        ("breakdown-review", 1),
+        ("breakdown-review", 2),
+    }
     assert set(builtin.offered()) == {("sdlc", 1), ("stlc", 1)}  # INPROOM-323: the review is reserved
     for (key, version), d in builtin.builtins().items():
         assert validate.check(d) == [] and builtin.source(key, version).startswith("#")
