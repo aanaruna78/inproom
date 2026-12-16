@@ -76,6 +76,10 @@ A write whose result is unknown holds the instance with `PROCESS_EFFECT_UNKNOWN`
 
 Settling a tool write moves no stage.
 
+### Items of a proposal (INPROOM-330, INPROOM-49)
+
+A write can apply one item of an approved proposal (`part`: the item's `ref`), with its own ledger key `write:{proposal id}:{tool}:{ref}`, evidence chain and receipt. A parent named by `ref` is resolved to the key its succeeded write returned. A later attempt of an item whose write failed for good is a new write (`…:{ref}~2`). Internally, a write can also be settled as succeeded with a checked result (`runtime.settle(…, "succeeded")`). Publishing the breakdown uses all of this: see [publishing to Jira](breakdown-publish.md).
+
 ### Evidence
 
 Every step of a write (proposal, approval, each send, each result, each settlement) is also appended to the write's hash-chained evidence chain, keyed by the same ledger key (INPROOM-45). How to read, export, verify and retain it is in [audit-evidence.md](audit-evidence.md).

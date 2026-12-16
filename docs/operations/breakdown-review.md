@@ -4,7 +4,7 @@ Before anything is published to Jira (INPROOM-49), a contributor submits the [br
 
 - Routes: `/v1/projects/{project}/breakdown/reviews…` ([breakdown_review.py](../../apps/api/app/modules/breakdown_review.py)).
 - The payload builder: [payload.py](../../apps/api/app/breakdown/payload.py). The diffs: [review_diff.py](../../apps/api/app/breakdown/review_diff.py).
-- The process: the reserved built-in `breakdown-review@1` ([processes/breakdown-review@1.yaml](../../apps/api/processes/breakdown-review@1.yaml)).
+- The process: the reserved built-in `breakdown-review@1` ([processes/breakdown-review@1.yaml](../../apps/api/processes/breakdown-review@1.yaml)). Reviews started since INPROOM-49 run on `breakdown-review@2`, whose accepted version goes on to the publish stage: see [publishing to Jira](breakdown-publish.md).
 - The page: Project → Breakdown → Submit for approval (`/projects/{project}/breakdown/review`), also linked from the project page.
 
 ## The flow

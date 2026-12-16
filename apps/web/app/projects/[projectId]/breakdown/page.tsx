@@ -217,6 +217,11 @@ function Nodes({
             </Link>{" "}
             <span className="chip" data-testid="origin">{ORIGIN_LABEL[n.origin]}</span>
             {n.jira_key && <span className="chip info"> {n.jira_key}</span>}
+            {n.published_key && n.published_key !== n.jira_key && (
+              <span className="chip info" data-testid="published-key">
+                In Jira: {n.published_key}
+              </span>
+            )}
             {n.validation.length > 0 && (
               <span className="chip warning" data-testid="validation-marker">
                 {n.validation.length} to fix before publishing
@@ -389,6 +394,14 @@ export default async function BreakdownPage({
       {(reviews.data?.length ?? 0) > 0 && !inReview && (
         <p className="hint" data-testid="review-link">
           <Link href={`${here}/review`}>Review and approval</Link>: {REVIEW_STATUS[reviews.data![0].status]?.toLowerCase()} (submission {reviews.data![0].submission}).
+          {reviews.data![0].status === "approved" && (
+            <>
+              {" "}
+              <Link href={`${here}/publish`} data-testid="publish-link">
+                Publish to Jira
+              </Link>
+            </>
+          )}
         </p>
       )}
 

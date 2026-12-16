@@ -161,6 +161,15 @@ def test_an_unknown_create_not_in_jira_holds_and_settling_not_sent_creates_it_on
     # found with a key that is not this item is refused
     wrong = settle(e, run_id, ref, outcome="found", jira_key=e.jira.created()[0]["key"])
     assert (wrong.status_code, wrong.json()["code"]) == (409, "SETTLE_KEY_MISMATCH"), wrong.text
+    # the same issue type, but another item's summary: the sibling Story
+    sibling = next(
+        i["key"]
+        for i in e.jira.projects["ABC"].issues
+        if i["fields"]["issuetype"]["id"] == "10001" and i["fields"]["summary"] != "Pay an invoice"
+    )
+    same_type = settle(e, run_id, ref, outcome="found", jira_key=sibling)
+    assert (same_type.status_code, same_type.json()["code"]) == (409, "SETTLE_KEY_MISMATCH"), same_type.text
+    assert "summary" in same_type.json()["detail"]
     missing = settle(e, run_id, ref, outcome="found", jira_key="ABC-999")
     assert (missing.status_code, missing.json()["code"]) == (409, "SETTLE_KEY_MISMATCH")
     key = str(uuid.uuid4())
@@ -368,3 +377,49 @@ def test_a_later_approval_never_creates_again_what_an_earlier_run_published(sele
     assert r.status_code == 409, r.text
     assert r.json()["code"] == "ITEM_ALREADY_PUBLISHED" and nodes[0]["ref"] in r.json()["detail"], r.text
     assert len(e.jira.created()) == 6
+
+
+def test_a_newer_review_stops_the_run_even_if_it_got_past_the_lock(selected):
+    """The route refuses a submission while publishing; the job checks again (a review written otherwise)."""
+    e = selected
+    e.jira.fault("POST", "/issue", "429", retry_after=60, after=1)
+    nodes, review, po, run_id = started(e)
+    bp.drain(e)
+    from sqlalchemy import insert, select
+
+    from app.auth import Principal
+    from app.db import tenant_session
+    from app.db_schema import breakdown_reviews, projects
+    from app.processes import runtime
+
+    with tenant_session(e.tenant) as conn:
+        old = (
+            conn.execute(select(breakdown_reviews).where(breakdown_reviews.c.id == review["id"]))
+            .mappings()
+            .one()
+        )
+        project = dict(
+            conn.execute(select(projects).where(projects.c.id == old["project_id"])).mappings().one()
+        )
+        actor = runtime.Actor(
+            Principal(user_id="owner", tenant_id=e.tenant, roles=frozenset({"tenant_admin"})),
+            frozenset({"product_owner"}),
+        )
+        row = runtime.start_reserved(conn, actor, project, "breakdown-review", "Written another way")
+        conn.execute(
+            insert(breakdown_reviews).values(
+                tenant_id=e.tenant,
+                project_id=old["project_id"],
+                tree_id=old["tree_id"],
+                instance_id=row["id"],
+                status="in_review",
+                proposal_entry=1,
+                proposal_version=1,
+                submitted_by="dave",
+            )
+        )
+    due_now(e)
+    bp.drain(e)
+    out = bp.run(e, run_id)
+    assert out["status"] == "stopped" and out["error"]["code"] == "APPROVAL_STALE", out
+    assert len(e.jira.created()) == 3

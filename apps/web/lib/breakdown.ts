@@ -11,6 +11,9 @@ export type ReviewSummary = components["schemas"]["ReviewSummary"];
 export type ReviewDetail = components["schemas"]["ReviewDetail"];
 export type ReviewItem = components["schemas"]["ReviewItem"];
 export type ItemDiff = components["schemas"]["ItemDiff"];
+export type PublishRun = components["schemas"]["PublishRun"];
+export type PublishItem = components["schemas"]["PublishItem"];
+export type PublishSummary = components["schemas"]["PublishSummary"];
 
 /** The breakdown review (INPROOM-48): statuses in plain words. */
 export const REVIEW_STATUS: Record<string, string> = {
@@ -171,6 +174,46 @@ export const NEXT_STEP: Record<string, string> = {
   COMMENT_REF_UNKNOWN: "Comment only on items of this version.",
   SELF_APPROVAL_FORBIDDEN: "You submitted this version: another project admin or product owner decides it.",
   REVIEW_NOT_FOUND: "The review does not exist in this project.",
+  // INPROOM-49: publishing
+  PUBLISH_PREFLIGHT_FAILED: "Fix what the checks list, then publish again. Nothing was written.",
+  PUBLISH_IN_PROGRESS: "The breakdown is being published: wait for the run to finish or stop.",
+  ITEM_ALREADY_PUBLISHED: "Those items are already in Jira: they cannot be skipped or created again.",
+  PUBLISH_NOTHING_TO_SETTLE: "Nothing waits to be settled: reload the page.",
+  SETTLE_KEY_MISMATCH: "That issue is not this item: check the key in Jira, or settle it as not sent.",
+  SETTLE_KEY_REQUIRED: "Enter the issue key you found in Jira.",
+  TOOL_PROVIDER_UNAVAILABLE: "Jira could not be reached: try again in a few minutes.",
+};
+
+/** Publish run and item states, and item codes, in plain words (INPROOM-49). */
+export const RUN_STATUS: Record<string, string> = {
+  running: "Publishing",
+  waiting: "Waiting for Jira",
+  held: "Held: a project admin settles it",
+  stopped: "Stopped",
+  finished: "Finished",
+  finished_with_failures: "Finished with failures",
+};
+export const ITEM_STATE: Record<string, string> = {
+  pending: "Not sent yet",
+  skipped: "Skipped",
+  blocked: "Blocked",
+  done: "Done",
+  waiting: "Waiting",
+  failed: "Failed",
+  held: "Held",
+};
+export const ITEM_CODE: Record<string, string> = {
+  JIRA_CONFLICT: "Changed in Jira since approval: edit and resubmit, or skip it.",
+  JIRA_FIELD_INVALID: "Jira refused a field: fix the breakdown or the Jira project, then publish again.",
+  JIRA_FORBIDDEN: "The connection's Jira account may not do this: ask a Jira admin, then publish again.",
+  ISSUE_MOVED: "The issue was moved to another project: edit the breakdown, or skip it.",
+  ISSUE_NOT_FOUND: "The issue is gone from Jira: edit the breakdown, or skip it.",
+  PARENT_FAILED: "Its parent did not reach Jira: fix the parent, then publish again.",
+  PARENT_NOT_PUBLISHED: "Its parent is not in Jira yet.",
+  JIRA_UNAVAILABLE: "Jira did not answer after several tries: publish again to resume.",
+  TOOL_PROVIDER_UNAVAILABLE: "Jira is busy or unreachable: it is sent again automatically.",
+  TOOL_WRITE_IN_PROGRESS: "A send is in progress: it is checked again shortly.",
+  PROCESS_EFFECT_UNKNOWN: "Jira may or may not have it: a project admin checks Jira and settles it.",
 };
 
 export const nextStep = (code?: string | null) =>

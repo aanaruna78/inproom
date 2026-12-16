@@ -241,6 +241,11 @@ export default async function ReviewPage({
         <Link href="/workspaces">Workspaces</Link> / <Link href={`/projects/${p.id}`}>{p.name}</Link> /{" "}
         <Link href={`/projects/${p.id}/breakdown`}>Breakdown</Link> / Review
       </p>
+      {reviews[0]?.status === "approved" && (
+        <p data-testid="publish-link">
+          <Link href={`/projects/${p.id}/breakdown/publish`}>Publish the approved breakdown to Jira</Link>
+        </p>
+      )}
       <p className="hint" data-testid="review-facts">
         Approvers see exactly what publishing would send to Jira. Nothing is written to Jira here.
       </p>

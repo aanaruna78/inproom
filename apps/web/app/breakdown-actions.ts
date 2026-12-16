@@ -205,3 +205,62 @@ export async function decideReview(_prev: FormState, form: FormData): Promise<Fo
   };
   return { status: "success", message: said[decision] };
 }
+
+const publishPage = (projectId: string) => `/projects/${projectId}/breakdown/publish`;
+
+/** Publish the approved review, or resume its run (INPROOM-333). Items not included are skipped, and so are
+ * their children; `candidates` are the items that may still be left out (not yet in Jira). */
+export async function publishBreakdown(_prev: FormState, form: FormData): Promise<FormState> {
+  const projectId = str(form, "project_id");
+  // The item boxes of the Publish form, or an explicit list (the conflict view's "Skip this item").
+  const included = new Set(form.getAll("include").map(String));
+  const listed = form.get("skip_list");
+  const skip =
+    listed !== null
+      ? String(listed).split(",").filter(Boolean)
+      : str(form, "candidates")
+          .split(",")
+          .filter((ref) => ref && !included.has(ref));
+  const api = await apiClient(publishPage(projectId));
+  const { data, error, response } = await api.POST("/v1/projects/{project_id}/breakdown/publish", {
+    params: { path: { project_id: projectId }, header: { "Idempotency-Key": str(form, "idempotency_key") } },
+    body: {
+      review_id: str(form, "review_id"),
+      submission: Number(str(form, "submission")),
+      proposal_sha256: str(form, "proposal_sha256"),
+      skip,
+    },
+  });
+  if (error || !data) {
+    const out = failed(error, response.status);
+    const checks = (error as { checks?: { check: string; ok: boolean; reason?: string | null }[] } | undefined)?.checks;
+    const failedChecks = (checks ?? []).filter((c) => !c.ok);
+    if (failedChecks.length) out.message = `${out.message} ${failedChecks.map((c) => `${c.check}: ${c.reason}`).join("; ")}`;
+    return out;
+  }
+  revalidatePath(publishPage(projectId));
+  revalidatePath(page(projectId));
+  const what = skip.length ? ` ${skip.length} left out, with their children.` : "";
+  return { status: "success", message: `Publishing ${data.counts.total - data.counts.skipped} items to Jira.${what}` };
+}
+
+/** A project admin settles a held item: found in Jira under a key, or not sent. */
+export async function settleItem(_prev: FormState, form: FormData): Promise<FormState> {
+  const projectId = str(form, "project_id");
+  const outcome = str(form, "outcome") as "found" | "not_sent";
+  const values = { jira_key: str(form, "jira_key"), reason: str(form, "reason") };
+  const api = await apiClient(publishPage(projectId));
+  const { data, error, response } = await api.POST(
+    "/v1/projects/{project_id}/breakdown/publish/{publish_run_id}/items/{item_ref}/settle",
+    {
+      params: {
+        path: { project_id: projectId, publish_run_id: str(form, "run_id"), item_ref: str(form, "ref") },
+        header: { "Idempotency-Key": str(form, "idempotency_key") },
+      },
+      body: { outcome, jira_key: outcome === "found" ? values.jira_key.trim().toUpperCase() || null : null, reason: values.reason },
+    },
+  );
+  if (error || !data) return failed(error, response.status, values);
+  revalidatePath(publishPage(projectId));
+  return { status: "success", message: outcome === "found" ? "Recorded as done. Publishing goes on." : "It will be sent once. Publishing goes on." };
+}
