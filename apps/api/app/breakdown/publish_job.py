@@ -16,6 +16,7 @@ A finished run whose every item is done (none skipped) ends the publish stage.
 """
 
 import logging
+import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -64,6 +65,21 @@ def publisher(conn: Connection, run: dict[str, Any]) -> Principal | None:
     if not policy.decide(principal.roles, mine, PUBLISH).allowed:
         return None
     return principal
+
+
+def _superseded(conn: Connection, run: dict[str, Any]) -> dict[str, Any] | None:
+    """A newer review of the tree replaces the run's approval (INPROOM-328). The broker checks the rest of
+    it for every item (version, hash, sources, expiry, the approvers' rights); the tree is locked."""
+    from app.db_schema import breakdown_reviews
+
+    r = breakdown_reviews.c
+    tree = select(r.tree_id).where(r.id == run["review_id"]).scalar_subquery()
+    newest = conn.execute(
+        select(r.id).where(r.tree_id == tree).order_by(r.created_at.desc(), r.id.desc()).limit(1)
+    ).scalar_one()
+    if newest == run["review_id"]:
+        return None
+    return {"code": "APPROVAL_STALE", "message": "A newer review of the breakdown replaces this approval"}
 
 
 def _lock(conn: Connection, run_id: Any) -> dict[str, Any] | None:
@@ -168,6 +184,13 @@ def _finish(conn: Connection, job: dict[str, Any], run: dict[str, Any], state: d
         return {"held": True}
     status = "finished_with_failures" if state["failed"] else "finished"
     _set_run(conn, run, status=status, error=None)
+    from app.modules.breakdown_publish import counts
+
+    log.info(
+        "breakdown.publish.finished",
+        extra={"run": str(run["id"]), "status": status}
+        | {f"n_{k}": v for k, v in counts(_items(conn, run)).items()},  # `created` is a LogRecord field
+    )
     if state["all_done"]:  # every approved item is in Jira: the publish stage is done
         row = runtime.load(conn, run["project_id"], run["instance_id"], lock=True)
         if row["stage"] == "publish" and row["status"] == "active":
@@ -298,6 +321,11 @@ def run_publish(ctx: JobContext) -> dict[str, Any]:
                 _event(conn, run, "breakdown.publish.stopped", trace, stop)
                 queue.finish(conn, job, stop)
                 return stop
+            if stop := _superseded(conn, run):
+                _set_run(conn, run, status="stopped", error=stop)
+                _event(conn, run, "breakdown.publish.stopped", trace, stop)
+                queue.finish(conn, job, stop)
+                return stop
             item, state = _next(conn, run)
             if item is None:
                 return _finish(conn, job, run, state, trace)
@@ -312,6 +340,7 @@ def run_publish(ctx: JobContext) -> dict[str, Any]:
             "version": run["proposal_version"],
             "sha256": run["proposal_sha256"],
         }
+        started = time.monotonic()
         try:
             out = broker.write(
                 broker.internal_request(trace),
@@ -335,11 +364,23 @@ def run_publish(ctx: JobContext) -> dict[str, Any]:
             assert run is not None
             item = next(i for i in _items(conn, run) if i["id"] == item["id"])
             stop = _apply(conn, run, item, outcome, trace)
+            state_now = next(i for i in _items(conn, run) if i["id"] == item["id"])["state"]
+            log.info(
+                "breakdown.publish.item",
+                extra={
+                    "run": str(run["id"]),
+                    "item": item["ref"],
+                    "action": item["action"],
+                    "outcome": state_now if stop is None else "stopped",
+                    "code": outcome["error"].code if "error" in outcome else None,
+                    "latency_ms": round((time.monotonic() - started) * 1000),
+                },
+            )
             if stop is not None:
                 _set_run(conn, run, status="stopped", error=stop)
                 _event(conn, run, "breakdown.publish.stopped", trace, stop)
                 queue.finish(conn, job, stop)
-                log.info("breakdown publish stopped", extra={"run": str(run["id"]), "code": stop["code"]})
+                log.info("breakdown.publish.stopped", extra={"run": str(run["id"]), "code": stop["code"]})
                 return stop
             queue.still_ours(conn, job)
     with tenant_session(ctx.tenant) as conn:  # more to do: the next job goes on

@@ -92,13 +92,20 @@ class FakeJira:
 
     # ---- writes (INPROOM-330)
     def fault(
-        self, method: str, path: str, mode: str, retry_after: int | None = None, times: int = 1
+        self,
+        method: str,
+        path: str,
+        mode: str,
+        retry_after: int | None = None,
+        times: int = 1,
+        after: int = 0,
     ) -> None:
-        """The next `times` requests matching `method` and the `path` regex (after /rest/api/N) fail:
-        mode "429" | "503" | "500" | "400" | "connect" (nothing sent) | "timeout" (before applying) |
-        "apply_then_timeout" (applied, then the answer is lost)."""
-        for _ in range(times):
-            self.faults.append({"method": method, "path": path, "mode": mode, "retry_after": retry_after})
+        """The next `times` requests matching `method` and the `path` regex (after /rest/api/N) fail, once
+        `after` matching requests have passed: mode "429" | "503" | "500" | "400" | "connect" (nothing sent)
+        | "timeout" (before applying) | "apply_then_timeout" (applied, then the answer is lost)."""
+        for n in range(times):
+            fault = {"method": method, "path": path, "mode": mode, "retry_after": retry_after}
+            self.faults.append(fault | {"after": after if n == 0 else 0})
 
     def _now(self) -> str:
         self._minute += 1
@@ -141,6 +148,9 @@ class FakeJira:
     def _take_fault(self, method: str, rest: str) -> dict[str, Any] | None:
         for i, f in enumerate(self.faults):
             if f["method"] == method and re.fullmatch(f["path"], rest):
+                if f.get("after"):
+                    f["after"] -= 1
+                    return None
                 return self.faults.pop(i)
         return None
 
@@ -697,7 +707,8 @@ def serve(port: int) -> None:
     """Run the standard fake as a local HTTP server for browser E2E. NEVER expose it: test-only.
 
     Control endpoints (test-only): POST /_fake/reset, POST /_fake/access {"token","project","grant"},
-    GET /_fake/health, GET /_fake/calls (every request so far: [{method, path}], INPROOM-316).
+    GET /_fake/health, GET /_fake/calls (every request so far: [{method, path}], INPROOM-316), POST /_fake/fault
+    and GET /_fake/writes (INPROOM-333).
     """
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -751,6 +762,20 @@ def serve(port: int) -> None:
                             if data.get("summary"):
                                 issue["fields"]["summary"] = data["summary"]
                 return self._send(204, b"", {})
+            if self.path == "/_fake/fault":  # INPROOM-333: {"method","path","mode","retry_after"?,"times"?,"after"?}
+                data = json.loads(body)
+                state["fake"].fault(
+                    data["method"],
+                    data["path"],
+                    data["mode"],
+                    retry_after=data.get("retry_after"),
+                    times=int(data.get("times", 1)),
+                    after=int(data.get("after", 0)),
+                )
+                return self._send(204, b"", {})
+            if self.path == "/_fake/writes":  # INPROOM-333: every applied create and update, in order
+                writes = [{"method": w["method"], "key": w["key"]} for w in state["fake"].writes]
+                return self._send(200, json.dumps(writes).encode(), {"content-type": "application/json"})
             if self.path == "/_fake/access":
                 data = json.loads(body)
                 user = state["fake"].users[data["token"]]

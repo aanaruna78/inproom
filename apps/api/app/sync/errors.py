@@ -376,6 +376,13 @@ CATALOG: dict[str, tuple[str, str, str]] = {
         "This item was not sent because its parent did not reach Jira.",
         "Fix why the parent failed, then publish again: the run resumes at the parent.",
     ),
+    "APPROVAL_STALE": (
+        "Approval no longer counts",
+        "The approval stopped counting while publishing (a newer review, a source change, expiry, or an "
+        "approver's lost rights), so nothing more was sent. Items already in Jira stay done.",
+        "Have the breakdown accepted again, then publish. An item already in Jira is never created again: "
+        "publishing refuses an approval that would create it.",
+    ),
     "ACCESS_REVOKED": (
         "Publisher lost access",
         "The person who started publishing may no longer publish in this project, so the run stopped.",

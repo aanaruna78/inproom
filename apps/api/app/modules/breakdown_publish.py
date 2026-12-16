@@ -17,7 +17,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Header, Request
+from fastapi import APIRouter, Header, Path, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import Connection, func, insert, select, update
 
@@ -48,6 +48,14 @@ class PublishIn(BaseModel):
     skip: list[Annotated[str, Field(min_length=1, max_length=100, pattern=REF)]] = Field(
         default=[], max_length=500, description="Item refs to leave out; their children are left out too"
     )
+
+
+class SettleIn(BaseModel):
+    outcome: Literal["found", "not_sent"] = Field(
+        description="found: it is in Jira as `jira_key` (checked); not_sent: it is not, publishing sends it"
+    )
+    jira_key: str | None = Field(default=None, pattern=r"^[A-Z][A-Z0-9_]*-[0-9]+$", max_length=40)
+    reason: str = Field(min_length=1, max_length=500)
 
 
 class Check(BaseModel):
@@ -444,7 +452,7 @@ def publish(
                 if x["state"] == "done":
                     continue
                 want = planned[x["ref"]]["state"]  # skipped now, or pending again (a resume)
-                if x["state"] != want or x["state"] in ("failed", "blocked", "waiting"):
+                if x["state"] != want or x["state"] in ("failed", "blocked", "waiting", "held"):
                     again = x["state"] == "failed"  # a final failure: a new write, the cause fixed or not
                     conn.execute(
                         update(breakdown_publish_items)
@@ -476,6 +484,22 @@ def publish(
             )
             action = "breakdown.publish.resumed"
         else:
+            # a node already in Jira (an earlier run) is never created again (INPROOM-332)
+            n = breakdown_nodes.c
+            creates = {
+                uuid.UUID(i["node_id"])
+                for i in p["body"].get("items") or []
+                if i["action"] == "create" and i.get("node_id") and i["ref"] not in skip
+            }
+            published = conn.execute(
+                select(n.ref, n.published_key).where(n.id.in_(creates), n.published_key.is_not(None))
+            ).all()
+            if published:
+                names = ", ".join(f"{r.ref} ({r.published_key})" for r in published[:10])
+                raise conflict(
+                    "ITEM_ALREADY_PUBLISHED",
+                    f"Already in Jira from an earlier run; this approval would create them again: {names}",
+                )
             run_id = conn.execute(
                 insert(breakdown_publish_runs)
                 .values(
@@ -565,3 +589,185 @@ def get_run(request: Request, principal: CurrentPrincipal, project_id: uuid.UUID
     with tenant_session(principal.tenant_id) as conn:
         access = authorize(conn, principal, request, "project.read", project_id)
         return run_body(conn, access.project, load_run(conn, project_id, publish_run_id))
+
+
+# --------------------------------------------------------------------------------------- settling
+def _found_in_jira(
+    request: Request,
+    principal: Any,
+    transports: dict[str, Any],
+    project_id: uuid.UUID,
+    target: dict[str, Any],
+    item: dict[str, Any],
+    key: str,
+) -> str:
+    """The issue's link, when `key` is the approved item in the target project (the same issue for an update
+    or reuse; the approved summary and type for a create). Else 409 SETTLE_KEY_MISMATCH, with why."""
+    from app.connectors.base import ProviderError
+    from app.tools import writes
+    from app.tools.jira_write import JiraWrite
+    from app.tools.reads import Call
+
+    def mismatch(why: str) -> ApiError:
+        return conflict("SETTLE_KEY_MISMATCH", f"{key} is not this item: {why}")
+
+    try:
+        provider, source = JiraWrite._open(Call(request, principal, project_id, transports), target)
+    except (writes.NotSent, writes.Refused) as exc:
+        raise ApiError(503, "TOOL_PROVIDER_UNAVAILABLE", "Jira cannot be checked", str(exc)) from None
+    try:
+        issue = provider.get_issue(key, ["summary", "issuetype", "project"])
+        link = JiraWrite._link(provider, key)
+    except ProviderError as exc:
+        raise ApiError(503, "TOOL_PROVIDER_UNAVAILABLE", "Jira cannot be checked", str(exc)) from None
+    finally:
+        provider.close()
+    if issue is None:
+        raise mismatch("Jira has no such issue, or the connection cannot see it")
+    fields = issue.get("fields") or {}
+    if issue.get("key") != key:
+        raise mismatch(f"it was moved to {issue.get('key')}")
+    if (fields.get("project") or {}).get("key") != source["jira_key"]:
+        raise mismatch(f"it is not in {source['jira_key']}")
+    approved = item.get("fields") or {}
+    if item["action"] != "create":
+        if key != item.get("key"):
+            raise mismatch(f"the approved item is {item.get('key')}")
+        return link
+    if (fields.get("issuetype") or {}).get("id") != (approved.get("issuetype") or {}).get("id"):
+        raise mismatch("its issue type is not the approved one")
+    if (fields.get("summary") or "").strip() != (approved.get("summary") or "").strip():
+        raise mismatch("its summary is not the approved one")
+    return link
+
+
+@router.post(
+    BASE + "/publish/{publish_run_id}/items/{item_ref}/settle",
+    response_model=PublishRun,
+    summary="Settle a held item, whose write Jira may or may not have done (project admins). found: it is in "
+    "Jira as jira_key (checked against the approved item), so it is done; not_sent: it is not, so publishing "
+    "sends it once. Either way the run goes on. A retry with the same Idempotency-Key answers the same",
+    responses={s: PROBLEM for s in (400, 403, 404, 409, 422, 503)},
+)
+def settle_item(
+    request: Request,
+    principal: CurrentPrincipal,
+    transports: Transports,
+    project_id: uuid.UUID,
+    publish_run_id: uuid.UUID,
+    item_ref: Annotated[str, Path(min_length=1, max_length=100, pattern=REF)],
+    body: SettleIn,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+):
+    from app.tools import broker
+
+    if body.outcome == "found" and not body.jira_key:
+        raise ApiError(422, "SETTLE_KEY_REQUIRED", "Invalid request", "found needs the issue's jira_key")
+
+    ref = item_ref
+
+    def handler(conn: Connection) -> tuple[int, dict[str, Any]]:
+        from app.db_schema import process_effects
+        from app.modules.breakdown_review import submissions
+        from app.sync import queue
+
+        access = authorize(conn, principal, request, "project.settings.update", project_id, lock="no_key")
+        _writable(access.project)
+        actor = runtime.Actor(principal, access.member_roles, getattr(request.state, "trace_id", None))
+        run = load_run(conn, project_id, publish_run_id, lock=True)
+        item = next((x for x in run_items(conn, run["id"]) if x["ref"] == ref), None)
+        if item is None:
+            raise ApiError(404, "PUBLISH_ITEM_NOT_FOUND", "Not found", "No such item in this run")
+        if item["state"] != "held":
+            raise conflict("PUBLISH_NOTHING_TO_SETTLE", f"The item is {item['state']}, not held")
+        row = runtime.load(conn, project_id, run["instance_id"], lock=True)
+        pe = process_effects.c
+        effect = (
+            conn.execute(
+                select(process_effects).where(
+                    pe.instance_id == row["id"], pe.entry == row["entry"], pe.status == "unknown"
+                )
+            )
+            .mappings()
+            .first()
+        )
+        key = (
+            broker.effect_key(effect["proposal_id"], "jira.write", ref, item["send_round"])
+            if effect
+            else None
+        )
+        if effect is None or effect["key"] != key:
+            raise conflict(
+                "PUBLISH_NOTHING_TO_SETTLE", "This item's write is not the one whose result is unknown"
+            )
+        review = dict(
+            conn.execute(select(breakdown_reviews).where(breakdown_reviews.c.id == run["review_id"]))
+            .mappings()
+            .one()
+        )
+        p = next(
+            x
+            for x in submissions(conn, review)
+            if (x["entry"], x["version"]) == (run["proposal_entry"], run["proposal_version"])
+        )
+        approved = next(i for i in p["body"]["items"] if i["ref"] == ref)
+        pi = breakdown_publish_items.c
+        if body.outcome == "found":
+            assert body.jira_key is not None
+            link = _found_in_jira(
+                request, principal, transports, project_id, p["target"] or {}, approved, body.jira_key
+            )
+            result = {"action": approved["action"], "key": body.jira_key, "link": link, "settled": True}
+            runtime.settle(conn, actor, row, "succeeded", body.reason, key=key, result=result)
+            conn.execute(
+                update(breakdown_publish_items)
+                .where(pi.id == item["id"])
+                .values(
+                    state="done",
+                    jira_key=body.jira_key,
+                    link=link,
+                    code=None,
+                    reason=None,
+                    updated_at=func.now(),
+                )
+            )
+            if item["node_id"] is not None:
+                n = breakdown_nodes.c
+                conn.execute(
+                    update(breakdown_nodes)
+                    .where(n.id == item["node_id"])
+                    .values(published_key=body.jira_key, published_at=func.now(), published_run_id=run["id"])
+                )
+        else:
+            runtime.settle(conn, actor, row, "send_again", body.reason, key=key)
+            conn.execute(
+                update(breakdown_publish_items)
+                .where(pi.id == item["id"])
+                .values(state="pending", code=None, reason=None, attempts=0, updated_at=func.now())
+            )
+        pr = breakdown_publish_runs.c
+        conn.execute(
+            update(breakdown_publish_runs)
+            .where(pr.id == run["id"])
+            .values(
+                status="running", error=None, finished_at=None, version=pr.version + 1, updated_at=func.now()
+            )
+        )
+        queue.enqueue(conn, principal.tenant_id, project_id, "breakdown_publish", run["id"], "manual")
+        _record(
+            conn,
+            principal,
+            request,
+            "breakdown.publish.settled",
+            project_id,
+            "breakdown_publish_run",
+            run["id"],
+            {"ref": ref, "outcome": body.outcome, "jira_key": body.jira_key},
+        )
+        return 200, run_body(conn, access.project, load_run(conn, project_id, run["id"]))
+
+    path = (BASE + "/publish/{run}/items/{ref}/settle").format(
+        project_id=project_id, run=publish_run_id, ref=ref
+    )
+    fingerprint = request_fingerprint("POST", path, body.model_dump(mode="json"))
+    return run_idempotent(principal.tenant_id, idempotency_key, fingerprint, handler)

@@ -631,10 +631,23 @@ def cancel(conn: Connection, actor: Actor, row: dict[str, Any], reason: str) -> 
     return out
 
 
-def settle(conn: Connection, actor: Actor, row: dict[str, Any], decision: str, reason: str) -> dict[str, Any]:
+def settle(
+    conn: Connection,
+    actor: Actor,
+    row: dict[str, Any],
+    decision: str,
+    reason: str,
+    *,
+    key: str | None = None,
+    result: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """A project admin settles an action whose result is unknown (INPROOM-280).
     - send_again: the worker sends it once more; the person accepts that it may then have been done twice;
-    - fail: the stage ends with `failed`, so the definition's retries or its failed transition apply."""
+    - fail: the stage ends with `failed`, so the definition's retries or its failed transition apply;
+    - succeeded (tool writes only, INPROOM-332): it was done, with `result`, as the caller checked. `key`
+      names the effect the caller settles; any other unknown effect is refused."""
+    if decision == "succeeded" and (result is None or key is None):
+        raise ValueError("a write settled as succeeded needs its key and result")
     if row["status"] != "held" or (row["hold"] or {}).get("code") != EFFECT_UNKNOWN:
         raise conflict("PROCESS_NOTHING_TO_SETTLE", "No action of this instance has an unknown result")
     f = process_effects.c
@@ -649,15 +662,24 @@ def settle(conn: Connection, actor: Actor, row: dict[str, Any], decision: str, r
     )
     if effect is None:  # the hold says unknown, so the ledger has the row; never guess
         raise conflict("PROCESS_NOTHING_TO_SETTLE", "No action of this instance has an unknown result")
+    if key is not None and effect["key"] != key:
+        raise conflict("PROCESS_NOTHING_TO_SETTLE", "That action's result is not the unknown one")
+    if decision == "succeeded" and effect["tool"] is None:
+        raise conflict("PROCESS_OUTCOME_INVALID", "Only a tool write can be settled as done")
     from app.evidence.redact import scrub_text
 
     reason = scrub_text(reason)  # scrubbed at write (INPROOM-299)
-    status = "settled" if decision == "send_again" else "failed"
-    error = None if decision == "send_again" else {"code": "SETTLED_AS_FAILED", "message": reason[:300]}
+    status = {"send_again": "settled", "succeeded": "succeeded"}.get(decision, "failed")
+    error = None if status != "failed" else {"code": "SETTLED_AS_FAILED", "message": reason[:300]}
     conn.execute(
         update(process_effects)
         .where(f.id == effect["id"])
-        .values(status=status, error=error, finished_at=None if status == "settled" else func.now())
+        .values(
+            status=status,
+            error=error,
+            finished_at=None if status == "settled" else func.now(),
+            **({"result": result} if status == "succeeded" else {}),
+        )
     )
     out = _update(conn, row, status="active", hold=None)
     detail = {"decision": decision, "effect": effect["key"], "reason": reason[:500]}

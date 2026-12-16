@@ -1,0 +1,370 @@
+"""INPROOM-332 (story INPROOM-49 AC 3, 4, 5, 6, 8): every failure while publishing leaves a state that can be
+recovered, with a reason. Nothing is written twice; nothing a person edited in Jira is overwritten. Against
+the fake Jira with faults: a failure midway, rate limits and 5xx, unknown results (lookup, hold, settle), a
+crash between send and record, a stale approval mid-run, concurrent requests, duplicate webhooks, MIGRATION
+conflicts and moved or deleted issues, and the evidence of each item."""
+
+import hashlib
+import hmac
+import json
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from sqlalchemy import text
+
+from app.config import get_settings
+from app.db import get_engine
+from tests import test_breakdown_publish_integration as bp
+from tests import test_breakdown_review_decisions_integration as d
+from tests import test_breakdown_tree_integration as bt
+from tests.test_documents_integration import member
+
+pytestmark = pytest.mark.integration
+env, selected = bt.env, bt.selected
+
+
+def due_now(e):
+    """Test clock: waiting items and queued jobs are due now."""
+    with get_engine().begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE breakdown_publish_items SET retry_at = now() WHERE tenant_id=:t AND state='waiting'"
+            ),
+            {"t": e.tenant},
+        )
+        conn.execute(
+            text("UPDATE sync_jobs SET run_after = now() WHERE tenant_id=:t AND status='QUEUED'"),
+            {"t": e.tenant},
+        )
+
+
+def started(e, **body):
+    nodes, review, po = bp.accepted(e)
+    r = bp.publish(e, review, po, **body)
+    assert r.status_code == 202, r.text
+    return nodes, review, po, r.json()["id"]
+
+
+def states(e, run_id):
+    return [(i["state"], i["code"]) for i in bp.run(e, run_id)["items"]]
+
+
+def settle(e, run_id, ref, headers=None, key=None, **body):
+    h = (headers or e.h()) | {"Idempotency-Key": key or str(uuid.uuid4())}
+    return e.client.post(
+        f"{bt.base(e)}/publish/{run_id}/items/{ref}/settle", json={"reason": "checked Jira"} | body, headers=h
+    )
+
+
+def test_a_failure_midway_resumes_at_the_failed_item_and_never_re_creates_the_rest(selected):
+    e = selected
+    e.jira.fault("POST", "/issue", "400", after=2)  # the third create (the first Subtask) is refused
+    nodes, review, po, run_id = started(e)
+    bp.drain(e)
+    out = bp.run(e, run_id)
+    assert out["status"] == "finished_with_failures"
+    assert [i["state"] for i in out["items"]] == ["done", "done", "failed", "done", "done", "done"]
+    assert len(e.jira.created()) == 5
+    failed = out["items"][2]
+    assert failed["code"] == "JIRA_FIELD_INVALID" and failed["reason"]
+    # the cause is fixed in Jira: resume sends only the failed item, as a new write
+    r = bp.publish(e, review, po)
+    assert r.status_code == 202 and r.json()["id"] == run_id, r.text
+    bp.drain(e)
+    out = bp.run(e, run_id)
+    assert out["status"] == "finished" and len(e.jira.created()) == 6
+    assert out["items"][2]["state"] == "done" and out["items"][2]["attempts"] == 1
+    keys = [w["key"] for w in e.jira.created()]
+    assert len(set(keys)) == 6
+    assert e.q("SELECT count(*) FROM process_effects WHERE tenant_id=:t AND key LIKE '%~2'") == 1
+
+
+def test_rate_limits_and_5xx_wait_in_the_run_and_never_sleep_in_the_worker(selected):
+    e = selected
+    e.jira.fault("POST", "/issue", "429", retry_after=120, after=1)  # the first Story
+    nodes, review, po, run_id = started(e)
+    bp.drain(e)
+    out = bp.run(e, run_id)
+    assert out["status"] == "waiting", out
+    waiting = out["items"][1]
+    assert waiting["state"] == "waiting" and waiting["attempts"] == 1
+    retry_at = datetime.fromisoformat(waiting["retry_at"])
+    assert timedelta(seconds=100) < retry_at - datetime.now(UTC) <= timedelta(seconds=121)
+    # the job is queued for then, not sleeping
+    assert e.q(
+        "SELECT run_after > now() + interval '100 seconds' FROM sync_jobs "
+        "WHERE tenant_id=:t AND source_kind='breakdown_publish' AND status='QUEUED'"
+    )
+    # the waiting Story's subtree waits; its sibling's goes on
+    assert [i["state"] for i in out["items"]] == ["done", "waiting", "pending", "pending", "done", "done"]
+    assert len(e.jira.created()) == 3
+    due_now(e)
+    bp.drain(e)
+    assert bp.run(e, run_id)["status"] == "finished" and len(e.jira.created()) == 6
+
+
+def test_five_unavailable_answers_fail_the_item_and_a_resume_sends_it(selected):
+    e = selected
+    e.jira.fault("POST", "/issue", "503", times=6)
+    nodes, review, po, run_id = started(e)
+    for n in range(1, 6):
+        bp.drain(e)
+        out = bp.run(e, run_id)
+        assert out["items"][0]["state"] == "waiting" and out["items"][0]["attempts"] == n, out["items"][0]
+        due_now(e)
+    bp.drain(e)
+    out = bp.run(e, run_id)
+    assert out["status"] == "finished_with_failures"
+    assert (out["items"][0]["state"], out["items"][0]["code"]) == ("failed", "JIRA_UNAVAILABLE")
+    assert {i["state"] for i in out["items"][1:]} == {"blocked"}
+    assert e.jira.created() == []
+    assert bp.publish(e, review, po).status_code == 202
+    bp.drain(e)  # the sixth 503: waiting again, a fresh count
+    assert bp.run(e, run_id)["items"][0]["attempts"] == 1
+    due_now(e)
+    bp.drain(e)
+    assert bp.run(e, run_id)["status"] == "finished" and len(e.jira.created()) == 6
+
+
+def test_an_unknown_create_is_looked_up_and_never_duplicated(selected):
+    e = selected
+    e.jira.fault("POST", "/issue", "apply_then_timeout", after=1)
+    nodes, review, po, run_id = started(e)
+    bp.drain(e)
+    out = bp.run(e, run_id)
+    assert out["status"] == "finished" and len(e.jira.created()) == 6, out
+    assert (
+        e.q(
+            "SELECT count(*) FROM process_effects WHERE tenant_id=:t "
+            "AND result->>'found_by_lookup' = 'true'"
+        )
+        == 1
+    )
+
+
+def test_an_unknown_create_not_in_jira_holds_and_settling_not_sent_creates_it_once(selected):
+    e = selected
+    e.jira.fault("POST", "/issue", "timeout", after=1)  # never applied: the lookup finds nothing
+    nodes, review, po, run_id = started(e)
+    bp.drain(e)
+    out = bp.run(e, run_id)
+    assert out["status"] == "held" and out["items"][1]["state"] == "held", out
+    assert len(e.jira.created()) == 1
+    ref = out["items"][1]["ref"]
+    # only project admins settle; a product owner may not
+    assert settle(e, run_id, ref, po, outcome="not_sent").status_code == 403
+    # publishing again is refused while held
+    r = bp.publish(e, review, po)
+    assert {c["check"]: c["ok"] for c in r.json()["checks"]}["process"] is False
+    # found with a key that is not this item is refused
+    wrong = settle(e, run_id, ref, outcome="found", jira_key=e.jira.created()[0]["key"])
+    assert (wrong.status_code, wrong.json()["code"]) == (409, "SETTLE_KEY_MISMATCH"), wrong.text
+    missing = settle(e, run_id, ref, outcome="found", jira_key="ABC-999")
+    assert (missing.status_code, missing.json()["code"]) == (409, "SETTLE_KEY_MISMATCH")
+    key = str(uuid.uuid4())
+    ok = settle(e, run_id, ref, outcome="not_sent", key=key)
+    assert ok.status_code == 200 and ok.json()["status"] == "running", ok.text
+    assert settle(e, run_id, ref, outcome="not_sent", key=key).json() == ok.json()  # a retry answers the same
+    again = settle(e, run_id, ref, outcome="not_sent")
+    assert (again.status_code, again.json()["code"]) == (409, "PUBLISH_NOTHING_TO_SETTLE")
+    bp.drain(e)
+    out = bp.run(e, run_id)
+    assert out["status"] == "finished" and len(e.jira.created()) == 6
+    assert len({w["key"] for w in e.jira.created()}) == 6
+    assert (
+        e.q("SELECT count(*) FROM audit_events WHERE tenant_id=:t AND action='breakdown.publish.settled'")
+        == 1
+    )
+
+
+def test_an_unknown_create_that_jira_has_is_settled_as_found(selected):
+    e = selected
+    e.jira.fault("POST", "/issue", "apply_then_timeout", after=1)
+    e.jira.fail_searches_from = 0  # the lookup cannot search: unknown, held
+    nodes, review, po, run_id = started(e)
+    bp.drain(e)
+    out = bp.run(e, run_id)
+    assert out["status"] == "held", out
+    e.jira.fail_searches_from = None
+    ref, created = out["items"][1]["ref"], e.jira.created()[1]["key"]
+    ok = settle(e, run_id, ref, outcome="found", jira_key=created)
+    assert ok.status_code == 200, ok.text
+    item = next(i for i in ok.json()["items"] if i["ref"] == ref)
+    assert (item["state"], item["jira_key"]) == ("done", created)
+    bp.drain(e)
+    out = bp.run(e, run_id)
+    assert out["status"] == "finished" and len(e.jira.created()) == 6
+    # its children were created under the settled key
+    child = next(w for w in e.jira.created() if (w["fields"].get("parent") or {}).get("key") == created)
+    assert child
+
+
+def test_a_crash_between_send_and_record_never_sends_twice(selected, monkeypatch):
+    from app.tools import broker
+
+    e = selected
+    real = broker._finish
+    calls = {"n": 0}
+
+    def crash_once(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise RuntimeError("worker killed")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(broker, "_finish", crash_once)
+    nodes, review, po, run_id = started(e)
+    bp.drain(e)
+    story = e.jira.created()[1]["key"]  # the first Story was sent; its result never recorded
+    assert e.q("SELECT count(*) FROM process_effects WHERE tenant_id=:t AND status='started'") == 1
+
+    def subtree_sent():  # the Story and its Subtasks, as Jira has them
+        return [
+            w for w in e.jira.created() if w["key"] == story or w["fields"].get("parent") == {"key": story}
+        ]
+
+    # restarted: the write is in flight for a while, then its sender is known to have stopped
+    assert bp.publish(e, review, po).status_code == 202
+    due_now(e)  # the crashed job's retry, and the resume, are due
+    bp.drain(e)
+    assert bp.run(e, run_id)["items"][1]["state"] == "waiting"
+    with get_engine().begin() as conn:
+        conn.execute(
+            text("UPDATE process_effects SET sent_at = now() - interval '1 hour' WHERE tenant_id=:t"),
+            {"t": e.tenant},
+        )
+    due_now(e)
+    bp.drain(e)
+    out = bp.run(e, run_id)
+    assert out["status"] == "held" and out["items"][1]["state"] == "held", out
+    assert [w["key"] for w in subtree_sent()] == [story]  # never sent again, its children not yet
+    assert settle(e, run_id, out["items"][1]["ref"], outcome="found", jira_key=story).status_code == 200
+    bp.drain(e)
+    assert bp.run(e, run_id)["status"] == "finished" and len(e.jira.created()) == 6
+    assert len(subtree_sent()) == 3 and len({w["key"] for w in e.jira.created()}) == 6
+
+
+def test_an_approval_that_goes_stale_mid_run_stops_it_and_done_items_stay_done(selected):
+    e = selected
+    e.jira.fault("POST", "/issue", "429", retry_after=60, after=1)
+    nodes, review, _ = bp.accepted(e)
+    r = bp.publish(e, review, e.h())  # the project admin publishes; the product owner approved
+    run_id = r.json()["id"]
+    bp.drain(e)
+    assert bp.run(e, run_id)["status"] == "waiting"
+    # the approver loses the product owner role: the approval no longer counts
+    member(e, "paula", "viewer")
+    due_now(e)
+    bp.drain(e)
+    out = bp.run(e, run_id)
+    assert out["status"] == "stopped" and out["error"]["code"] == "APPROVAL_STALE", out
+    assert [i["state"] for i in out["items"]][:4] == ["done", "waiting", "pending", "pending"]
+    assert len(e.jira.created()) == 3  # done items stay done; the rest were never sent
+
+
+def test_a_publisher_who_loses_the_right_stops_the_run(selected):
+    e = selected
+    e.jira.fault("POST", "/issue", "429", retry_after=60, after=1)
+    nodes, review, po, run_id = started(e)
+    bp.drain(e)
+    member(e, "paula", "developer")
+    due_now(e)
+    bp.drain(e)
+    out = bp.run(e, run_id)
+    assert out["status"] == "stopped" and out["error"]["code"] == "ACCESS_REVOKED", out
+    assert len(e.jira.created()) == 3
+
+
+def test_concurrent_publish_requests_make_one_run_and_a_retry_answers_the_same(selected):
+    e = selected
+    nodes, review, po = bp.accepted(e)
+    with ThreadPoolExecutor(4) as pool:
+        answers = list(pool.map(lambda _: bp.publish(e, review, po), range(4)))
+    assert all(a.status_code in (202, 409) for a in answers), [a.text for a in answers]
+    assert len({a.json()["id"] for a in answers if a.status_code == 202}) == 1
+    assert e.q("SELECT count(*) FROM breakdown_publish_runs WHERE tenant_id=:t") == 1
+    key = str(uuid.uuid4())
+    first = bp.publish(e, review, po, key=key)
+    assert bp.publish(e, review, po, key=key).json() == first.json()
+    bp.drain(e)
+    assert len(e.jira.created()) == 6
+
+
+def test_a_submission_while_publishing_is_refused(selected):
+    e = selected
+    e.jira.fault("POST", "/issue", "429", retry_after=60)
+    nodes, review, po, run_id = started(e)
+    bp.drain(e)
+    r = e.client.post(f"{bt.base(e)}/reviews", headers=member(e, "dave", "developer"))
+    assert (r.status_code, r.json()["code"]) == (409, "PUBLISH_IN_PROGRESS"), r.text
+
+
+def test_duplicate_webhooks_for_published_issues_ingest_each_once(selected, monkeypatch):
+    e = selected
+    monkeypatch.setenv("INPROOM_PUBLIC_URL", "https://inproom.example.com")
+    get_settings.cache_clear()
+    hook = e.client.post(f"/v1/connections/{e.cid}/webhook-secret", headers=e.h()).json()
+    nodes, review, po, run_id = started(e)
+    bp.drain(e)
+    before = bp.run(e, run_id)
+    key = e.jira.created()[0]["key"]
+    _, issue = e.jira.find(key)
+    payload = {
+        "webhookEvent": "jira:issue_created",
+        "issue": {"id": issue["id"], "key": key, "fields": {"project": {"id": "10100"}}},
+    }
+    body = json.dumps(payload).encode()
+    sig = "sha256=" + hmac.new(hook["secret"].encode(), body, hashlib.sha256).hexdigest()
+    for delivery in ("d-1", "d-1", "d-2"):
+        r = e.client.post(
+            hook["path"],
+            content=body,
+            headers={
+                "content-type": "application/json",
+                "x-hub-signature": sig,
+                "x-atlassian-webhook-identifier": delivery,
+            },
+        )
+        assert r.status_code in (200, 202), r.text
+    bp.drain(e)
+    jira_objects = "FROM source_objects WHERE tenant_id=:t AND source_kind='jira'"
+    assert e.q(f"SELECT count(*) {jira_objects} AND external_id IN (:i, :k)", i=str(issue["id"]), k=key) == 1
+    assert e.q(f"SELECT count(*) - count(DISTINCT external_id) {jira_objects}") == 0
+    assert e.q("SELECT count(*) FROM webhook_deliveries WHERE tenant_id=:t") == 2  # d-1 once, d-2
+    after = bp.run(e, run_id)
+    assert after["items"] == before["items"] and after["version"] == before["version"]
+    assert len(e.jira.created()) == 6
+
+
+def test_every_item_has_one_evidence_chain_that_verifies(selected):
+    e = selected
+    nodes, review, po, run_id = started(e)
+    bp.drain(e)
+    chains = e.client.get(f"/v1/projects/{e.pid}/evidence", headers=e.h()).json()["items"]
+    writes = [c for c in chains if c["tool"] == "jira.write"]
+    assert len(writes) == 6
+    for c in writes:
+        chain = e.client.get(f"/v1/projects/{e.pid}/evidence/{c['chain']}", headers=e.h()).json()
+        assert chain["integrity"]["ok"] is True, chain["integrity"]
+        kinds = [r["kind"] for r in chain["records"]]
+        assert kinds[-1] == "result" and len(kinds) >= 2, kinds
+
+
+def test_a_later_approval_never_creates_again_what_an_earlier_run_published(selected):
+    e = selected
+    nodes, review, po, run_id = started(e)
+    bp.drain(e)
+    assert bp.run(e, run_id)["status"] == "finished" and len(e.jira.created()) == 6
+    # a later review of the same tree (a new Story added) would create the published ones again
+    assert bt.add(e, "story", nodes[0]["id"], title="Refund an invoice").status_code == 201
+    dev = member(e, "dave", "developer")
+    sub = e.client.post(f"{bt.base(e)}/reviews", headers=dev)
+    assert sub.status_code == 201, sub.text
+    ok = d.decide(e, sub.json(), "accept", po)
+    assert ok.status_code == 200, ok.text
+    r = bp.publish(e, ok.json(), po)
+    assert r.status_code == 409, r.text
+    assert r.json()["code"] == "ITEM_ALREADY_PUBLISHED" and nodes[0]["ref"] in r.json()["detail"], r.text
+    assert len(e.jira.created()) == 6

@@ -12621,31 +12621,6 @@
         "title": "SettingsVersionDetail",
         "type": "object"
       },
-      "SettleIn": {
-        "additionalProperties": false,
-        "properties": {
-          "decision": {
-            "enum": [
-              "send_again",
-              "fail"
-            ],
-            "title": "Decision",
-            "type": "string"
-          },
-          "reason": {
-            "maxLength": 500,
-            "minLength": 1,
-            "title": "Reason",
-            "type": "string"
-          }
-        },
-        "required": [
-          "reason",
-          "decision"
-        ],
-        "title": "SettleIn",
-        "type": "object"
-      },
       "SnapshotDetail": {
         "properties": {
           "citations": {
@@ -15943,6 +15918,44 @@
         "title": "Node",
         "type": "object"
       },
+      "app__modules__breakdown_publish__SettleIn": {
+        "properties": {
+          "jira_key": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "pattern": "^[A-Z][A-Z0-9_]*-[0-9]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jira Key"
+          },
+          "outcome": {
+            "description": "found: it is in Jira as `jira_key` (checked); not_sent: it is not, publishing sends it",
+            "enum": [
+              "found",
+              "not_sent"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome",
+          "reason"
+        ],
+        "title": "SettleIn",
+        "type": "object"
+      },
       "app__modules__code__Citation": {
         "properties": {
           "blob_sha": {
@@ -16111,6 +16124,31 @@
           "label"
         ],
         "title": "Citation",
+        "type": "object"
+      },
+      "app__modules__process_instances__SettleIn": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "enum": [
+              "send_again",
+              "fail"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "decision"
+        ],
+        "title": "SettleIn",
         "type": "object"
       }
     },
@@ -19477,6 +19515,110 @@
           }
         ],
         "summary": "A publish run's receipt: every item with its state, Jira key and link, or why it failed (a conflict shows the live and approved values); and the counts. Hidden-source items are withheld (readers)",
+        "tags": [
+          "breakdown"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/breakdown/publish/{publish_run_id}/items/{item_ref}/settle": {
+      "post": {
+        "operationId": "settle_item_v1_projects__project_id__breakdown_publish__publish_run_id__items__item_ref__settle_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "publish_run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Publish Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "item_ref",
+            "required": true,
+            "schema": {
+              "maxLength": 100,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_.:-]+$",
+              "title": "Item Ref",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/app__modules__breakdown_publish__SettleIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "problem+json"
+          },
+          "403": {
+            "description": "problem+json"
+          },
+          "404": {
+            "description": "problem+json"
+          },
+          "409": {
+            "description": "problem+json"
+          },
+          "422": {
+            "description": "problem+json"
+          },
+          "503": {
+            "description": "problem+json"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Settle a held item, whose write Jira may or may not have done (project admins). found: it is in Jira as jira_key (checked against the approved item), so it is done; not_sent: it is not, so publishing sends it once. Either way the run goes on. A retry with the same Idempotency-Key answers the same",
         "tags": [
           "breakdown"
         ]
@@ -25450,7 +25592,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SettleIn"
+                "$ref": "#/components/schemas/app__modules__process_instances__SettleIn"
               }
             }
           },

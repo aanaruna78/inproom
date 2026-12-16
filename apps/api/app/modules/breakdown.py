@@ -442,7 +442,12 @@ def ensure_editable(conn: Connection, project_id: uuid.UUID) -> None:
             "decided (accepted, rejected, or changes requested)",
             review_id=str(review.id),
         )
-    from app.db_schema import breakdown_publish_runs  # INPROOM-331: nor while it is being published
+    ensure_not_publishing(conn, project_id)
+
+
+def ensure_not_publishing(conn: Connection, project_id: uuid.UUID) -> None:
+    """INPROOM-331: nothing changes the tree, or submits it again, while it is being published."""
+    from app.db_schema import breakdown_publish_runs
 
     pr = breakdown_publish_runs.c
     run = conn.execute(

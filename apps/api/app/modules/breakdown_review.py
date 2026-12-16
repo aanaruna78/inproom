@@ -36,7 +36,16 @@ from app.db_schema import (
     source_revisions,
 )
 from app.idempotency import request_fingerprint, run_idempotent
-from app.modules.breakdown import BASE, EDIT, PROBLEM, _record, _writable, load_tree, plan_now
+from app.modules.breakdown import (
+    BASE,
+    EDIT,
+    PROBLEM,
+    _record,
+    _writable,
+    ensure_not_publishing,
+    load_tree,
+    plan_now,
+)
 from app.processes import approvals, proposals, runtime
 
 router = APIRouter(tags=["breakdown"])
@@ -289,6 +298,7 @@ def submit_review(
     def handler(conn: Connection) -> tuple[int, dict[str, Any]]:
         access = authorize(conn, principal, request, EDIT, project_id, lock="no_key")
         _writable(access.project)
+        ensure_not_publishing(conn, project_id)
         now = current(conn, access.project)
         tree, plan, nodes = now["tree"], now["plan"], now["nodes"]
         if tree is None or not nodes:

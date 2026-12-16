@@ -757,6 +757,7 @@ def _call(client, method, path, world: World, headers):
         suggestion_id=world.run[1],
         review_id=world.review,
         publish_run_id=world.publish,
+        item_ref="E-matrix",
     )
     if path.endswith("/export"):  # INPROOM-300: an export needs a bounded range
         url += "?from=2026-01-01T00:00:00Z&to=2026-02-01T00:00:00Z"

@@ -29,6 +29,8 @@ DECISION = ("POST", "/v1/projects/{project_id}/breakdown/reviews/{review_id}/dec
 ROUTES[DECISION] = "project.requirements.approve"
 PUBLISH = ("POST", "/v1/projects/{project_id}/breakdown/publish")  # INPROOM-331
 ROUTES[PUBLISH] = "project.requirements.approve"
+SETTLE = ("POST", "/v1/projects/{project_id}/breakdown/publish/{publish_run_id}/items/{item_ref}/settle")
+ROUTES[SETTLE] = "project.settings.update"  # INPROOM-332: project admins
 ROUTES |= {
     ("GET", "/v1/projects/{project_id}/breakdown/publish"): "project.read",
     ("GET", "/v1/projects/{project_id}/breakdown/publish/{publish_run_id}"): "project.read",
@@ -36,8 +38,8 @@ ROUTES |= {
 # The shared worlds' projects are NEW projects: authorized callers get 409 NOT_A_MIGRATION_PROJECT. Their Jira
 # write mode is read-only, so a submission's plan is blocked (409 PLAN_BLOCKED) and the tree is never locked.
 # The world's review is closed, so an authorized decision is 409 REVIEW_SETTLED, and publishing is refused by
-# its preflight (409 PUBLISH_PREFLIGHT_FAILED: nothing approved).
-BUSINESS_RULE = {MATCH: "409", REVIEWS: "409", DECISION: "409", PUBLISH: "409"}
+# its preflight (409 PUBLISH_PREFLIGHT_FAILED: nothing approved). The world's publish run has no items: 404.
+BUSINESS_RULE = {MATCH: "409", REVIEWS: "409", DECISION: "409", PUBLISH: "409", SETTLE: "404"}
 ACCEPTED = {("POST", "/v1/projects/{project_id}/breakdown/runs")}
 
 
@@ -63,6 +65,8 @@ def breakdown_body(method: str, path: str, jira_source_id: str) -> dict | None:
         }
     if method == "POST" and path.endswith("/decision"):
         return {"json": {"action": "reject"}}
+    if method == "POST" and path.endswith("/settle"):
+        return {"json": {"outcome": "not_sent", "reason": "matrix"}}
     if method == "POST" and path.endswith("/publish"):
         review = "00000000-0000-0000-0000-000000000001"
         return {"json": {"review_id": review, "submission": 1, "proposal_sha256": "0" * 64}}

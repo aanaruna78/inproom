@@ -741,6 +741,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{project_id}/breakdown/publish/{publish_run_id}/items/{item_ref}/settle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Settle a held item, whose write Jira may or may not have done (project admins). found: it is in Jira as jira_key (checked against the approved item), so it is done; not_sent: it is not, so publishing sends it once. Either way the run goes on. A retry with the same Idempotency-Key answers the same */
+        post: operations["settle_item_v1_projects__project_id__breakdown_publish__publish_run_id__items__item_ref__settle_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects/{project_id}/breakdown/reviews": {
         parameters: {
             query?: never;
@@ -7477,16 +7494,6 @@ export interface components {
             /** Version */
             version: number;
         };
-        /** SettleIn */
-        SettleIn: {
-            /**
-             * Decision
-             * @enum {string}
-             */
-            decision: "send_again" | "fail";
-            /** Reason */
-            reason: string;
-        };
         /** SnapshotDetail */
         SnapshotDetail: {
             /** Citations */
@@ -8722,6 +8729,19 @@ export interface components {
             /** Withheld Reason */
             withheld_reason?: string | null;
         };
+        /** SettleIn */
+        app__modules__breakdown_publish__SettleIn: {
+            /** Jira Key */
+            jira_key?: string | null;
+            /**
+             * Outcome
+             * @description found: it is in Jira as `jira_key` (checked); not_sent: it is not, publishing sends it
+             * @enum {string}
+             */
+            outcome: "found" | "not_sent";
+            /** Reason */
+            reason: string;
+        };
         /** Citation */
         app__modules__code__Citation: {
             /** Blob Sha */
@@ -8791,6 +8811,16 @@ export interface components {
              * Format: uuid
              */
             source_id: string;
+        };
+        /** SettleIn */
+        app__modules__process_instances__SettleIn: {
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "send_again" | "fail";
+            /** Reason */
+            reason: string;
         };
     };
     responses: never;
@@ -11140,6 +11170,78 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    settle_item_v1_projects__project_id__breakdown_publish__publish_run_id__items__item_ref__settle_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                project_id: string;
+                publish_run_id: string;
+                item_ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["app__modules__breakdown_publish__SettleIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishRun"];
+                };
+            };
+            /** @description problem+json */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -14750,7 +14852,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SettleIn"];
+                "application/json": components["schemas"]["app__modules__process_instances__SettleIn"];
             };
         };
         responses: {
