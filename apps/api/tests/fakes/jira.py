@@ -707,7 +707,8 @@ def serve(port: int) -> None:
     """Run the standard fake as a local HTTP server for browser E2E. NEVER expose it: test-only.
 
     Control endpoints (test-only): POST /_fake/reset, POST /_fake/access {"token","project","grant"},
-    GET /_fake/health, GET /_fake/calls (every request so far: [{method, path}], INPROOM-316), POST /_fake/fault
+    GET /_fake/health, GET /_fake/calls (every request so far: [{method, path}], INPROOM-316),
+    POST /_fake/fault
     and GET /_fake/writes (INPROOM-333).
     """
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -752,8 +753,18 @@ def serve(port: int) -> None:
             if self.path == "/_fake/reset":
                 state["fake"] = seeded()
                 return self._send(204, b"", {})
-            if self.path == "/_fake/edit-issue":  # {"key", "status"?: "Done", "summary"?}
+            if self.path == "/_fake/edit-issue":  # {"key", "status"?: "Done", "summary"?, "description"?}
                 data = json.loads(body)
+                if data.get("description"):  # INPROOM-333: a person's edit (moves `updated`)
+                    text = data["description"]
+                    state["fake"].edit(
+                        data["key"],
+                        description={
+                            "type": "doc",
+                            "version": 1,
+                            "content": [{"type": "paragraph", "content": [{"type": "text", "text": text}]}],
+                        },
+                    )
                 for project in state["fake"].projects.values():
                     for issue in project.issues:
                         if issue["key"] == data["key"]:
@@ -762,7 +773,8 @@ def serve(port: int) -> None:
                             if data.get("summary"):
                                 issue["fields"]["summary"] = data["summary"]
                 return self._send(204, b"", {})
-            if self.path == "/_fake/fault":  # INPROOM-333: {"method","path","mode","retry_after"?,"times"?,"after"?}
+            # INPROOM-333: {"method", "path", "mode", "retry_after"?, "times"?, "after"?}
+            if self.path == "/_fake/fault":
                 data = json.loads(body)
                 state["fake"].fault(
                     data["method"],
