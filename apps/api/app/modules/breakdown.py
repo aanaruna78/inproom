@@ -101,6 +101,8 @@ class Node(BaseModel):
     updated_at: datetime
     withheld: bool = False  # INPROOM-314: written from a source the reader may no longer see
     withheld_reason: str | None = None
+    published_key: str | None = None  # INPROOM-331: the Jira issue it was published as
+    published_at: datetime | None = None
 
 
 class Suggestion(BaseModel):
@@ -439,6 +441,20 @@ def ensure_editable(conn: Connection, project_id: uuid.UUID) -> None:
             f"Submission {review.submission} of this breakdown is in review: it cannot change until it is "
             "decided (accepted, rejected, or changes requested)",
             review_id=str(review.id),
+        )
+    from app.db_schema import breakdown_publish_runs  # INPROOM-331: nor while it is being published
+
+    pr = breakdown_publish_runs.c
+    run = conn.execute(
+        select(pr.id).where(pr.project_id == project_id, pr.status.in_(("running", "waiting", "held")))
+    ).first()
+    if run is not None:
+        raise ApiError(
+            409,
+            "PUBLISH_IN_PROGRESS",
+            "Conflict",
+            "The breakdown is being published to Jira: it cannot change until the run finishes or stops",
+            run_id=str(run.id),
         )
 
 

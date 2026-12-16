@@ -12,6 +12,7 @@ from app.modules.audit_evidence import router as audit_evidence_router
 from app.modules.audit_retention import router as audit_retention_router
 from app.modules.breakdown import router as breakdown_router
 from app.modules.breakdown_match import router as breakdown_match_router
+from app.modules.breakdown_publish import router as breakdown_publish_router
 from app.modules.breakdown_review import router as breakdown_review_router
 from app.modules.breakdown_runs import router as breakdown_runs_router
 from app.modules.code import router as code_router
@@ -105,6 +106,7 @@ def create_app() -> FastAPI:
     app.include_router(breakdown_runs_router)
     app.include_router(breakdown_match_router)
     app.include_router(breakdown_review_router)
+    app.include_router(breakdown_publish_router)
     app.include_router(model_policy_router)
     app.include_router(webhooks_router)
     return app

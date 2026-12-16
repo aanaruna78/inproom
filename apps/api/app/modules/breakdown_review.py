@@ -940,7 +940,8 @@ def decide_review(
         instance = runtime.load(conn, project_id, review["instance_id"], lock=True)
         status = review["status"]
         if body.decision == "accept":
-            status = "approved" if instance["stage"] == "approved" else "in_review"
+            # @1 ends at `approved`; @2 goes on to `publish` (INPROOM-331)
+            status = "approved" if instance["stage"] in ("approved", "publish") else "in_review"
         elif body.decision == "request_changes":
             status = "changes_requested"  # the stage went back to prepare: the tree is editable
         else:

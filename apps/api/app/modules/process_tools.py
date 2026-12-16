@@ -109,6 +109,11 @@ def call_tool(
         part = payload.proposal.part if payload.proposal else None
 
         def handle_write(conn: Connection) -> tuple[int, dict[str, Any]]:
+            # A reserved built-in's writes are its feature's (INPROOM-331: publishing runs them item by item).
+            from app.modules.process_instances import reserved_refused
+
+            authorize(conn, principal, request, "project.read", project_id)
+            reserved_refused(runtime.load(conn, project_id, instance_id))
             # The write commits its own steps (recorded before sending, result after); this transaction only
             # stores the replayable response.
             out = broker.write(

@@ -706,6 +706,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{project_id}/breakdown/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The breakdown's publish runs, newest first (readers) */
+        get: operations["list_runs_v1_projects__project_id__breakdown_publish_get"];
+        put?: never;
+        /** Publish the approved breakdown to Jira, item by item, parents first (project admins and product owners). Every check runs before anything is written. Posting again resumes the review's run at its failed items; done items are never sent again */
+        post: operations["publish_v1_projects__project_id__breakdown_publish_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/breakdown/publish/{publish_run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A publish run's receipt: every item with its state, Jira key and link, or why it failed (a conflict shows the live and approved values); and the counts. Hidden-source items are withheld (readers) */
+        get: operations["get_run_v1_projects__project_id__breakdown_publish__publish_run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects/{project_id}/breakdown/reviews": {
         parameters: {
             query?: never;
@@ -3334,6 +3369,15 @@ export interface components {
             items: components["schemas"]["Change"][];
             /** Next */
             next: number | null;
+        };
+        /** Check */
+        Check: {
+            /** Check */
+            check: string;
+            /** Ok */
+            ok: boolean;
+            /** Reason */
+            reason?: string | null;
         };
         /** CitationError */
         CitationError: {
@@ -6195,6 +6239,171 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** PublishIn */
+        PublishIn: {
+            /** Proposal Sha256 */
+            proposal_sha256: string;
+            /**
+             * Review Id
+             * Format: uuid
+             */
+            review_id: string;
+            /**
+             * Skip
+             * @description Item refs to leave out; their children are left out too
+             * @default []
+             */
+            skip: string[];
+            /**
+             * Submission
+             * @description The approved submission, as the review shows it (INPROOM-327)
+             */
+            submission: number;
+        };
+        /** PublishItem */
+        PublishItem: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "create" | "update" | "reuse";
+            /** Attempts */
+            attempts: number;
+            /** Code */
+            code: string | null;
+            /** Details */
+            details: {
+                [key: string]: unknown;
+            } | null;
+            /** Jira Key */
+            jira_key: string | null;
+            /** Kind */
+            kind: string;
+            /** Link */
+            link: string | null;
+            /** Node Id */
+            node_id: string | null;
+            /** Parent Ref */
+            parent_ref: string | null;
+            /** Reason */
+            reason: string | null;
+            /** Ref */
+            ref: string;
+            /** Retry At */
+            retry_at: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "pending" | "skipped" | "blocked" | "done" | "waiting" | "failed" | "held";
+            /** Title */
+            title: string;
+            /**
+             * Withheld
+             * @default false
+             */
+            withheld: boolean;
+            /** Withheld Reason */
+            withheld_reason?: string | null;
+        };
+        /** PublishRun */
+        PublishRun: {
+            /** Checks */
+            checks: components["schemas"]["Check"][];
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By */
+            created_by: string;
+            /** Error */
+            error: {
+                [key: string]: unknown;
+            } | null;
+            /** Finished At */
+            finished_at: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Items */
+            items: components["schemas"]["PublishItem"][];
+            /** Proposal Entry */
+            proposal_entry: number;
+            /** Proposal Sha256 */
+            proposal_sha256: string;
+            /** Proposal Version */
+            proposal_version: number;
+            /**
+             * Review Id
+             * Format: uuid
+             */
+            review_id: string;
+            /** Skip */
+            skip: string[];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "waiting" | "held" | "stopped" | "finished" | "finished_with_failures";
+            /** Submission */
+            submission: number;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Version */
+            version: number;
+        };
+        /** PublishSummary */
+        PublishSummary: {
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By */
+            created_by: string;
+            /** Error */
+            error: {
+                [key: string]: unknown;
+            } | null;
+            /** Finished At */
+            finished_at: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Review Id
+             * Format: uuid
+             */
+            review_id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "waiting" | "held" | "stopped" | "finished" | "finished_with_failures";
+            /** Submission */
+            submission: number;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
         /** Readiness */
         Readiness: {
             /** Checks */
@@ -8480,6 +8689,10 @@ export interface components {
             parent_id: string | null;
             /** Position */
             position: number;
+            /** Published At */
+            published_at?: string | null;
+            /** Published Key */
+            published_key?: string | null;
             /** Ref */
             ref: string;
             /** Revision */
@@ -10756,6 +10969,153 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WritePlan"];
+                };
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_runs_v1_projects__project_id__breakdown_publish_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishSummary"][];
+                };
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    publish_v1_projects__project_id__breakdown_publish_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishRun"];
+                };
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_run_v1_projects__project_id__breakdown_publish__publish_run_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                publish_run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishRun"];
                 };
             };
             /** @description problem+json */

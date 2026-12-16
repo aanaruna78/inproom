@@ -27,10 +27,17 @@ REVIEW_READS = {  # INPROOM-324
 ROUTES |= REVIEW_READS
 DECISION = ("POST", "/v1/projects/{project_id}/breakdown/reviews/{review_id}/decision")  # INPROOM-325
 ROUTES[DECISION] = "project.requirements.approve"
+PUBLISH = ("POST", "/v1/projects/{project_id}/breakdown/publish")  # INPROOM-331
+ROUTES[PUBLISH] = "project.requirements.approve"
+ROUTES |= {
+    ("GET", "/v1/projects/{project_id}/breakdown/publish"): "project.read",
+    ("GET", "/v1/projects/{project_id}/breakdown/publish/{publish_run_id}"): "project.read",
+}
 # The shared worlds' projects are NEW projects: authorized callers get 409 NOT_A_MIGRATION_PROJECT. Their Jira
 # write mode is read-only, so a submission's plan is blocked (409 PLAN_BLOCKED) and the tree is never locked.
-# The world's review is closed, so an authorized decision is 409 REVIEW_SETTLED.
-BUSINESS_RULE = {MATCH: "409", REVIEWS: "409", DECISION: "409"}
+# The world's review is closed, so an authorized decision is 409 REVIEW_SETTLED, and publishing is refused by
+# its preflight (409 PUBLISH_PREFLIGHT_FAILED: nothing approved).
+BUSINESS_RULE = {MATCH: "409", REVIEWS: "409", DECISION: "409", PUBLISH: "409"}
 ACCEPTED = {("POST", "/v1/projects/{project_id}/breakdown/runs")}
 
 
@@ -56,6 +63,9 @@ def breakdown_body(method: str, path: str, jira_source_id: str) -> dict | None:
         }
     if method == "POST" and path.endswith("/decision"):
         return {"json": {"action": "reject"}}
+    if method == "POST" and path.endswith("/publish"):
+        review = "00000000-0000-0000-0000-000000000001"
+        return {"json": {"review_id": review, "submission": 1, "proposal_sha256": "0" * 64}}
     if method == "POST" and path.endswith("/match"):
         return {"json": {"decision": "create_anyway", "reason": "matrix"}}
     if method == "PUT":
@@ -178,5 +188,40 @@ def seed_review(tenant, project_id: str) -> str:
                     submitted_by="owner",
                 )
                 .returning(breakdown_reviews.c.id)
+            ).scalar_one()
+        )
+
+
+def seed_publish(tenant, project_id: str, review_id: str) -> str:
+    """A finished publish run of the world's (closed) review with no items, for the publish reads
+    (INPROOM-331). Returns its id."""
+    import uuid
+
+    from sqlalchemy import insert, select
+
+    from app.db import tenant_session
+    from app.db_schema import breakdown_publish_runs, breakdown_reviews
+
+    with tenant_session(tenant) as conn:
+        review = (
+            conn.execute(select(breakdown_reviews).where(breakdown_reviews.c.id == uuid.UUID(review_id)))
+            .mappings()
+            .one()
+        )
+        return str(
+            conn.execute(
+                insert(breakdown_publish_runs)
+                .values(
+                    tenant_id=tenant,
+                    project_id=uuid.UUID(project_id),
+                    review_id=review["id"],
+                    instance_id=review["instance_id"],
+                    proposal_entry=review["proposal_entry"],
+                    proposal_version=review["proposal_version"],
+                    proposal_sha256="0" * 64,
+                    status="finished",
+                    created_by="owner",
+                )
+                .returning(breakdown_publish_runs.c.id)
             ).scalar_one()
         )

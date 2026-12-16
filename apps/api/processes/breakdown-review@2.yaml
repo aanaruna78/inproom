@@ -1,0 +1,38 @@
+# The breakdown review with publishing (INPROOM-331 / story INPROOM-49, agreed 2026-12-16). Reserved: the
+# Breakdown review and publish routes start and drive it; projects cannot start it through the process routes.
+# @1 ended at `approved` with nothing written; @2 adds the publish stage, whose one tool is jira.write.
+schema: inproom.process/v1
+key: breakdown-review
+version: 2
+name: Breakdown review and publishing
+description: >-
+  A contributor submits the exact Jira changes of a breakdown; a product owner or project admin accepts it,
+  rejects it, or requests changes. An accepted version is published to Jira item by item through the tool
+  broker: each item once, exactly as approved, while the approval is still fresh.
+start: prepare
+end: [published]
+stages:
+  - id: prepare
+    name: Prepare the breakdown
+    kind: human
+    roles: [product_owner, tech_lead, developer]
+  - id: review
+    name: Review the Jira changes
+    kind: approval
+    approval: {scope: requirement, approvers: 1, expires_seconds: 604800}
+    timeout_seconds: 1209600
+  - id: publish
+    name: Publish to Jira
+    kind: human
+    roles: [product_owner]
+    tools: [jira.write]
+  - id: published
+    name: Published
+    kind: human
+    roles: [product_owner]
+transitions:
+  - {from: prepare, to: review, outcome: done}
+  - {from: review, to: publish, outcome: approved}
+  - {from: review, to: prepare, outcome: rejected}
+  - {from: review, to: prepare, outcome: timeout}
+  - {from: publish, to: published, outcome: done}

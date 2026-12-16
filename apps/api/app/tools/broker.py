@@ -131,11 +131,14 @@ def check(
     expected_entry: int,
     *,
     agent: bool = False,
+    permission: str | None = None,
 ) -> tuple[registry.Tool, Any]:
     """Every check before a call (steps 2 to 6 above). Returns the tool and its parsed input. Every refusal
-    is audited as `tool.call` (DENIED), with its code (INPROOM-298)."""
+    is audited as `tool.call` (DENIED), with its code (INPROOM-298). `permission` replaces the tool's own
+    for a feature that drives a reserved built-in (INPROOM-331: publishing needs project.requirements.approve,
+    which product owners hold); never from a request."""
     try:
-        return _check(conn, actor, row, name, raw_input, expected_entry, agent=agent)
+        return _check(conn, actor, row, name, raw_input, expected_entry, agent=agent, permission=permission)
     except ApiError as err:
         if not isinstance(err, Denied):
             _audit_denied(actor, row, name, f"{err.code}: {err.detail}")
@@ -151,6 +154,7 @@ def _check(
     expected_entry: int,
     *,
     agent: bool = False,
+    permission: str | None = None,
 ) -> tuple[registry.Tool, Any]:
     runtime._expect(row, expected_entry)
     if row["status"] != "active":
@@ -168,8 +172,9 @@ def _check(
     if not on_stage:
         why = f"{s.id} is not an agent stage" if agent else f"no role on stage {s.id}"
         raise _deny(actor, row, name, 403, "PROCESS_ACTOR_NOT_ALLOWED", why)
-    if t.permission not in policy.project_permissions(actor.principal.roles, actor.member_roles):
-        raise _deny(actor, row, name, 403, "FORBIDDEN", f"{name} needs {t.permission}")
+    needed = permission or t.permission
+    if needed not in policy.project_permissions(actor.principal.roles, actor.member_roles):
+        raise _deny(actor, row, name, 403, "FORBIDDEN", f"{name} needs {needed}")
     if t.kind == "write":  # a write applies its approved proposal: the gates are in writes_gate
         if raw_input:
             raise ApiError(
@@ -336,9 +341,11 @@ def for_agent(
 IN_FLIGHT_MARGIN_S = 60
 
 
-def effect_key(proposal_id: Any, tool: str, part: str | None = None) -> str:
-    """One write per proposal and tool, or per item of it (`part`, INPROOM-330)."""
-    return f"write:{proposal_id}:{tool}" + (f":{part}" if part is not None else "")
+def effect_key(proposal_id: Any, tool: str, part: str | None = None, attempt: int = 1) -> str:
+    """One write per proposal and tool, or per item of it (`part`, INPROOM-330). A later `attempt` of an item
+    whose write failed for good is a new write (INPROOM-331: publishing resumed after the cause was fixed)."""
+    key = f"write:{proposal_id}:{tool}" + (f":{part}" if part is not None else "")
+    return key + (f"~{attempt}" if part is not None and attempt > 1 else "")
 
 
 def proposal_item(p: dict[str, Any], part: str) -> dict[str, Any] | None:
@@ -357,9 +364,7 @@ def _part_body(
     parent = (item.get("fields") or {}).get("parent") if item.get("action") == "create" else None
     if not (isinstance(parent, dict) and "ref" in parent):
         return item
-    done = _effect(conn, effect_key(p["id"], name, parent["ref"]))
-    succeeded = done is not None and done["status"] == "succeeded"
-    issued = (done["result"] or {}).get("key") if succeeded else None
+    issued = _issued(conn, p["id"], name, parent["ref"])
     if not issued:
         raise _refuse_write(
             actor,
@@ -371,6 +376,27 @@ def _part_body(
             parent_ref=parent["ref"],
         )
     return item | {"fields": item["fields"] | {"parent": {"key": issued}}}
+
+
+def _issued(conn: Connection, proposal_id: Any, name: str, part: str) -> str | None:
+    """The key an item's succeeded write returned, whichever attempt it was (INPROOM-331)."""
+    from sqlalchemy import or_
+
+    from app.db_schema import process_effects
+
+    pe = process_effects.c
+    first = effect_key(proposal_id, name, part)
+    row = (
+        conn.execute(
+            select(pe.result)
+            .where(or_(pe.key == first, pe.key.startswith(first + "~", autoescape=True)))
+            .where(pe.status == "succeeded")
+            .limit(1)
+        )
+        .mappings()
+        .first()
+    )
+    return (row["result"] or {}).get("key") if row else None
 
 
 def _refuse_write(
@@ -543,6 +569,8 @@ def _prepare(
     agent: bool,
     before: dict[str, Any] | None,
     part: str | None = None,
+    permission: str | None = None,
+    attempt: int = 1,
 ) -> dict[str, Any]:
     """Phase 1, under the instance lock: every check and gate; then a reuse, an in-progress answer, a hold of
     a sender that stopped, or the write recorded as `started` with its evidence (proposal and approval as
@@ -561,10 +589,12 @@ def _prepare(
     access = authorize(conn, principal, request, "project.read", project_id)
     row = runtime.load(conn, project_id, instance_id, lock=True)
     actor = runtime.Actor(principal, access.member_roles, trace)
-    t, _ = check(conn, actor, row, name, raw_input, expected_entry, agent=agent)
+    t, _ = check(conn, actor, row, name, raw_input, expected_entry, agent=agent, permission=permission)
     meta = {"tool": name, "kind": t.kind, "scope": t.scope, "stage": row["stage"], "entry": row["entry"]}
     if part is not None:
         meta["part"] = part
+        if attempt > 1:
+            meta["attempt"] = attempt
     if t.kind != "write":
         raise _deny(actor, row, name, 422, "TOOL_INPUT_INVALID", f"{name} is not a write: send no proposal")
     if ref is None:
@@ -601,7 +631,7 @@ def _prepare(
         raise _deny(
             actor, row, name, 422, "TOOL_PART_UNKNOWN", f"the approved proposal has no item {part[:100]}"
         )
-    key = effect_key(found["id"], name, part)
+    key = effect_key(found["id"], name, part, attempt)
     e = _effect(conn, key, lock=True)
     if e is not None and e["status"] in ("succeeded", "failed"):
         return {
@@ -723,6 +753,8 @@ def write(
     *,
     agent: bool = False,
     part: str | None = None,
+    permission: str | None = None,
+    attempt: int = 1,
 ) -> dict[str, Any]:
     """Apply an approved proposal with a write tool, at most once on its own (or one item of it: `part`,
     INPROOM-330, with its own key, ledger row, evidence and receipt):
@@ -743,7 +775,11 @@ def write(
     call = Call(request, principal, project_id, transports)
     try:
         with tenant_session(principal.tenant_id) as conn:
-            raise _DryRun(_prepare(conn, *args, agent=agent, before=None, part=part))
+            raise _DryRun(
+                _prepare(
+                    conn, *args, agent=agent, before=None, part=part, permission=permission, attempt=attempt
+                )
+            )
     except _DryRun as dry:
         rehearsal = dry.plan
     except ledger.EvidenceWriteFailed as exc:
@@ -757,7 +793,9 @@ def write(
         before = redact.scrub(_before(adapter, call, name, rehearsal["target"]))
     try:
         with tenant_session(principal.tenant_id) as conn:
-            plan = _prepare(conn, *args, agent=agent, before=before, part=part)
+            plan = _prepare(
+                conn, *args, agent=agent, before=before, part=part, permission=permission, attempt=attempt
+            )
     except ledger.EvidenceWriteFailed as exc:
         raise _evidence_failed(name, exc) from None
     if "done" in plan:

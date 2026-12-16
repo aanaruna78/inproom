@@ -370,6 +370,17 @@ CATALOG: dict[str, tuple[str, str, str]] = {
         "A field override points at a Jira field that no longer exists.",
         "Update the mapping on the Jira source page.",
     ),
+    # ---- publishing a breakdown (INPROOM-331)
+    "PARENT_FAILED": (
+        "Parent not published",
+        "This item was not sent because its parent did not reach Jira.",
+        "Fix why the parent failed, then publish again: the run resumes at the parent.",
+    ),
+    "ACCESS_REVOKED": (
+        "Publisher lost access",
+        "The person who started publishing may no longer publish in this project, so the run stopped.",
+        "A project admin or product owner publishes again: items already in Jira are not sent twice.",
+    ),
 }
 
 

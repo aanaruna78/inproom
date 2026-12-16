@@ -591,7 +591,7 @@ sync_jobs = Table(
     Column("finished_at", DateTime(timezone=True)),
     CheckConstraint(
         "source_kind IN ('git','jira','confluence','connection','migration','derive','purge','sweep','code',"
-        "'embed', 'graph', 'process', 'audit_purge', 'requirements', 'breakdown')",
+        "'embed', 'graph', 'process', 'audit_purge', 'requirements', 'breakdown', 'breakdown_publish')",
         name="ck_sync_jobs_kind",
     ),
     CheckConstraint("reason IN ('webhook','schedule','manual','recovery')", name="ck_sync_jobs_reason"),
@@ -619,7 +619,7 @@ source_sync_state = Table(
     PrimaryKeyConstraint("source_kind", "source_id", name="pk_source_sync_state"),
     CheckConstraint(
         "source_kind IN ('git','jira','confluence','connection','migration','derive','purge','sweep','code',"
-        "'embed', 'graph', 'process', 'audit_purge', 'requirements', 'breakdown')",
+        "'embed', 'graph', 'process', 'audit_purge', 'requirements', 'breakdown', 'breakdown_publish')",
         name="ck_source_sync_state_kind",
     ),
 )
@@ -1888,6 +1888,10 @@ breakdown_nodes = Table(  # Epics, Stories and Subtasks of a draft tree
     Column("model", JSONB),  # {task, prompt_version, model, call_id} of the accepted AI content
     Column("match", JSONB),  # MIGRATION: {classification, jira_key, issue_updated_at, reasons, decision, ...}
     Column("jira_key", Text),  # an existing Jira issue this node reuses or updates
+    # INPROOM-331: the issue it was published as (never jira_key: that would change the approved payload)
+    Column("published_key", Text),
+    Column("published_at", DateTime(timezone=True)),
+    Column("published_run_id", UUID(as_uuid=True)),
     _jsonb("validation", "[]"),  # [{code, detail}] against the target schema
     Column("revision", Integer, nullable=False, server_default=text("1")),
     Column("version", Integer, nullable=False, server_default=text("1")),  # If-Match
@@ -2058,4 +2062,78 @@ Index(
     "ix_breakdown_review_comments_review",
     breakdown_review_comments.c.tenant_id,
     breakdown_review_comments.c.review_id,
+)
+
+
+# INPROOM-331 / story INPROOM-49: publishing an approved breakdown to Jira (migration 0051)
+breakdown_publish_runs = Table(
+    "breakdown_publish_runs",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")),
+    Column("tenant_id", UUID(as_uuid=True), ForeignKey("tenants.id"), nullable=False),
+    Column("project_id", UUID(as_uuid=True), ForeignKey("projects.id"), nullable=False),
+    Column("review_id", UUID(as_uuid=True), ForeignKey("breakdown_reviews.id"), nullable=False),
+    Column("instance_id", UUID(as_uuid=True), ForeignKey("process_instances.id"), nullable=False),
+    Column("proposal_entry", Integer, nullable=False),
+    Column("proposal_version", Integer, nullable=False),
+    Column("proposal_sha256", Text, nullable=False),
+    Column("status", Text, nullable=False, server_default=text("'running'")),
+    _jsonb("skip", "[]"),  # refs the publisher left out (and, through them, their children)
+    Column("error", JSONB),  # why it stopped: {code, message}
+    Column("created_by", Text, nullable=False),
+    _jsonb("creator_roles", "[]"),  # their tenant roles at the start; project roles are checked per item
+    Column("version", Integer, nullable=False, server_default=text("1")),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("finished_at", DateTime(timezone=True)),
+    CheckConstraint(
+        "status IN ('running','waiting','held','stopped','finished','finished_with_failures')",
+        name="ck_breakdown_publish_runs_status",
+    ),
+)
+Index(
+    "uq_breakdown_publish_runs_open",
+    breakdown_publish_runs.c.review_id,
+    unique=True,
+    postgresql_where=text("status IN ('running','waiting','held')"),
+)
+Index(
+    "ix_breakdown_publish_runs_project",
+    breakdown_publish_runs.c.tenant_id,
+    breakdown_publish_runs.c.project_id,
+    breakdown_publish_runs.c.created_at,
+)
+
+breakdown_publish_items = Table(
+    "breakdown_publish_items",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")),
+    Column("tenant_id", UUID(as_uuid=True), ForeignKey("tenants.id"), nullable=False),
+    Column("run_id", UUID(as_uuid=True), ForeignKey("breakdown_publish_runs.id"), nullable=False),
+    Column("ref", Text, nullable=False),
+    Column("parent_ref", Text),
+    Column("node_id", UUID(as_uuid=True)),
+    Column("action", Text, nullable=False),
+    Column("position", Integer, nullable=False),
+    Column("state", Text, nullable=False, server_default=text("'pending'")),
+    Column("jira_key", Text),
+    Column("link", Text),
+    Column("retry_at", DateTime(timezone=True)),
+    Column("code", Text),
+    Column("reason", Text),
+    Column("details", JSONB),  # a conflict's live and approved values
+    Column("attempts", Integer, nullable=False, server_default=text("0")),
+    Column("send_round", Integer, nullable=False, server_default=text("1")),  # a resume after a final failure
+    Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    UniqueConstraint("run_id", "ref", name="uq_breakdown_publish_items_ref"),
+    CheckConstraint(
+        "state IN ('pending','skipped','blocked','done','waiting','failed','held')",
+        name="ck_breakdown_publish_items_state",
+    ),
+    CheckConstraint("action IN ('create','update','reuse')", name="ck_breakdown_publish_items_action"),
+)
+Index(
+    "ix_breakdown_publish_items_run",
+    breakdown_publish_items.c.tenant_id,
+    breakdown_publish_items.c.run_id,
 )
