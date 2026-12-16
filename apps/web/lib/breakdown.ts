@@ -208,6 +208,7 @@ export const ITEM_CODE: Record<string, string> = {
   JIRA_FORBIDDEN: "The connection's Jira account may not do this: ask a Jira admin, then publish again.",
   ISSUE_MOVED: "The issue was moved to another project: edit the breakdown, or skip it.",
   ISSUE_NOT_FOUND: "The issue is gone from Jira: edit the breakdown, or skip it.",
+  ISSUE_TYPE_CHANGED: "The issue's type changed in Jira: match it again, or skip it.",
   PARENT_FAILED: "Its parent did not reach Jira: fix the parent, then publish again.",
   PARENT_NOT_PUBLISHED: "Its parent is not in Jira yet.",
   JIRA_UNAVAILABLE: "Jira did not answer after several tries: publish again to resume.",

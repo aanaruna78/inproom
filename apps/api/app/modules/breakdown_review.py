@@ -218,12 +218,14 @@ def _review(review: dict[str, Any], p: dict[str, Any], seen: Seen) -> dict[str, 
     ).model_dump(mode="json")
 
 
-def current(conn: Connection, project: dict[str, Any]) -> dict[str, Any]:
+def current(
+    conn: Connection, project: dict[str, Any], exclude: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """What a submission would be now: {tree, plan, nodes, running, body, summary, baselines,
     proposal_target}. `body` is None when the tree is empty, a run is working or the plan is blocked.
     Submitting and freshness at use (INPROOM-325) build it the same way, so an unchanged tree rebuilds the
     same body."""
-    now = plan_now(conn, project)
+    now = plan_now(conn, project, exclude)
     tree, plan, nodes = now["tree"], now["plan"], now["nodes"]
     out = now | {"running": False, "body": None, "summary": None, "baselines": [], "proposal_target": None}
     if tree is None or not nodes:
@@ -261,8 +263,9 @@ def current(conn: Connection, project: dict[str, Any]) -> dict[str, Any]:
 
 def outdated(conn: Connection, project: dict[str, Any], p: dict[str, Any]) -> list[str]:
     """The breakdown's own reasons a submitted version no longer stands (INPROOM-325), beyond INPROOM-43's:
-    the tree, the plan or the Jira payloads are not what was submitted any more."""
-    now = current(conn, project)
+    the tree, the plan or the Jira payloads are not what was submitted any more. What this proposal's own
+    runs published does not count, so publishing it never makes it stale (INPROOM-334)."""
+    now = current(conn, project, exclude=p)
     if now["tree"] is None or not now["nodes"]:
         return ["the tree is empty now"]
     if now["running"]:

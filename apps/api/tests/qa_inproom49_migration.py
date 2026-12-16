@@ -14,7 +14,6 @@ from tests.test_breakdown_publish_migration_integration import (  # noqa: F401
 pytestmark = pytest.mark.integration
 
 
-@pytest.mark.xfail(strict=True, reason="INPROOM-337: reuse does not check the live issue type")
 def test_a_reused_epic_that_became_a_story_is_refused(migrated):  # noqa: F811
     e = migrated
     review, po, epic_key, _ = pm.migration_accepted(e)

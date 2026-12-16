@@ -61,7 +61,20 @@ def node_action(node: dict[str, Any]) -> str:
     decision = (node.get("match") or {}).get("decision")
     if node.get("jira_key") and decision in ("reuse", "update"):
         return decision
+    if node.get("published"):  # INPROOM-334: already in Jira from an earlier approval
+        return node["published"]["action"]
     return "create"
+
+
+def issue_key(node: dict[str, Any]) -> str | None:
+    """The existing Jira issue a node reuses or updates: the matched one, or the one it was published as."""
+    if node_action(node) == "create":
+        return None
+    return node["published"]["key"] if node.get("published") and not matched(node) else node.get("jira_key")
+
+
+def matched(node: dict[str, Any]) -> bool:
+    return bool(node.get("jira_key")) and (node.get("match") or {}).get("decision") in ("reuse", "update")
 
 
 def build(
@@ -95,8 +108,8 @@ def build(
                 "action": action,
                 "issue_type": itype["name"] if itype else None,
                 "parent_ref": parent["ref"] if parent else None,
-                "parent_jira_key": parent.get("jira_key") if parent else None,
-                "jira_key": n.get("jira_key"),
+                "parent_jira_key": (issue_key(parent) or parent.get("jira_key")) if parent else None,
+                "jira_key": issue_key(n) or n.get("jira_key"),
                 "blockers": mine,
             }
         )

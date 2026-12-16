@@ -802,15 +802,23 @@ def get_plan(request: Request, principal: CurrentPrincipal, project_id: uuid.UUI
         return plan_now(conn, access.project)["plan"]
 
 
-def plan_now(conn: Connection, project: dict[str, Any]) -> dict[str, Any]:
+def plan_now(
+    conn: Connection, project: dict[str, Any], exclude: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """The write plan as the reader may see it now, with what it was built from: {plan, tree, target, nodes}.
     The nodes are as shown (titles withheld where a hidden source wrote them). Shared by the plan preview and
-    the breakdown review (INPROOM-323), so a review always submits exactly what the preview shows."""
+    the breakdown review (INPROOM-323), so a review always submits exactly what the preview shows.
+    A node an earlier approval published carries `published` (INPROOM-334): it is reused or updated, never
+    created again. `exclude` is a proposal whose own publishing does not count (its freshness check)."""
+    from app.breakdown import payload as payloads
+    from app.breakdown import published
+
     tree = load_tree(conn, project["id"])
     source_id = tree["jira_source_id"] if tree else default_source(conn, project)
     target = target_of(conn, project, source_id)
     nodes = load_nodes(conn, tree["id"] if tree else None)
     seen = Seen(conn, project)
+    earlier = published.load(conn, nodes, exclude)
     for n in nodes:
         n["validation"] = validate(n["kind"], n["fields"] or {}, target)
         shown = seen.node(n, n["field_origins"] or {})
@@ -821,6 +829,8 @@ def plan_now(conn: Connection, project: dict[str, Any]) -> dict[str, Any]:
             if shown["withheld"]
             else []
         )
+        if n["id"] in earlier:
+            n["published"] = payloads.reconcile(n, earlier[n["id"]])
     extra: list[dict[str, str]] = []
     if project["mode"] == "MIGRATION":  # INPROOM-315: matched against the existing Jira scope
         from app.breakdown import match as mt

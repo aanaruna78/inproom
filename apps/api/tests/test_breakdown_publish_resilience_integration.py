@@ -97,9 +97,9 @@ def test_rate_limits_and_5xx_wait_in_the_run_and_never_sleep_in_the_worker(selec
         "SELECT run_after > now() + interval '100 seconds' FROM sync_jobs "
         "WHERE tenant_id=:t AND source_kind='breakdown_publish' AND status='QUEUED'"
     )
-    # the waiting Story's subtree waits; its sibling's goes on
-    assert [i["state"] for i in out["items"]] == ["done", "waiting", "pending", "pending", "done", "done"]
-    assert len(e.jira.created()) == 3
+    # INPROOM-336: one Jira project, one rate limit: the whole run waits, its sibling subtree too
+    assert [i["state"] for i in out["items"]] == ["done", "waiting"] + ["pending"] * 4
+    assert len(e.jira.created()) == 1
     due_now(e)
     bp.drain(e)
     assert bp.run(e, run_id)["status"] == "finished" and len(e.jira.created()) == 6
@@ -269,8 +269,8 @@ def test_an_approval_that_goes_stale_mid_run_stops_it_and_done_items_stay_done(s
     bp.drain(e)
     out = bp.run(e, run_id)
     assert out["status"] == "stopped" and out["error"]["code"] == "APPROVAL_STALE", out
-    assert [i["state"] for i in out["items"]][:4] == ["done", "waiting", "pending", "pending"]
-    assert len(e.jira.created()) == 3  # done items stay done; the rest were never sent
+    assert [i["state"] for i in out["items"]] == ["done", "waiting"] + ["pending"] * 4
+    assert len(e.jira.created()) == 1  # done items stay done; the rest were never sent (the run waited)
 
 
 def test_a_publisher_who_loses_the_right_stops_the_run(selected):
@@ -283,7 +283,7 @@ def test_a_publisher_who_loses_the_right_stops_the_run(selected):
     bp.drain(e)
     out = bp.run(e, run_id)
     assert out["status"] == "stopped" and out["error"]["code"] == "ACCESS_REVOKED", out
-    assert len(e.jira.created()) == 3
+    assert len(e.jira.created()) == 1
 
 
 def test_concurrent_publish_requests_make_one_run_and_a_retry_answers_the_same(selected):
@@ -362,21 +362,65 @@ def test_every_item_has_one_evidence_chain_that_verifies(selected):
 
 
 def test_a_later_approval_never_creates_again_what_an_earlier_run_published(selected):
+    """INPROOM-334: a later review reuses the published issues, updates an edited one with only its changed
+    fields, and creates only what is new, under the real parent keys."""
     e = selected
     nodes, review, po, run_id = started(e)
     bp.drain(e)
-    assert bp.run(e, run_id)["status"] == "finished" and len(e.jira.created()) == 6
-    # a later review of the same tree (a new Story added) would create the published ones again
-    assert bt.add(e, "story", nodes[0]["id"], title="Refund an invoice").status_code == 201
+    first = bp.run(e, run_id)
+    assert first["status"] == "finished" and len(e.jira.created()) == 6
+    keys = {i["ref"]: i["jira_key"] for i in first["items"]}
+    epic = nodes[0]
+    assert bt.add(e, "story", epic["id"], title="Refund an invoice").status_code == 201
+    story = next(n for n in bt.tree(e)["nodes"] if n["ref"] == first["items"][1]["ref"])
+    assert bt.edit(e, story["id"], story["version"], title=story["title"] + " (v2)").status_code == 200
     dev = member(e, "dave", "developer")
     sub = e.client.post(f"{bt.base(e)}/reviews", headers=dev)
     assert sub.status_code == 201, sub.text
+    actions = {i["ref"]: i["action"] for i in sub.json()["items"]}
+    assert actions[story["ref"]] == "update" and actions[epic["ref"]] == "reuse"
+    assert sorted(actions.values()).count("create") == 1 and sorted(actions.values()).count("reuse") == 5
+    update = next(i for i in sub.json()["items"] if i["action"] == "update")
+    assert update["key"] == keys[story["ref"]] and set(update["fields"]) == {"summary"}
+    assert update["fields"]["summary"]["current"] == story["title"]  # the published value
+    new = next(i for i in sub.json()["items"] if i["action"] == "create")
+    assert new["fields"]["parent"] == {"key": keys[epic["ref"]]}
     ok = d.decide(e, sub.json(), "accept", po)
     assert ok.status_code == 200, ok.text
     r = bp.publish(e, ok.json(), po)
-    assert r.status_code == 409, r.text
-    assert r.json()["code"] == "ITEM_ALREADY_PUBLISHED" and nodes[0]["ref"] in r.json()["detail"], r.text
-    assert len(e.jira.created()) == 6
+    assert r.status_code == 202, r.text
+    bp.drain(e)
+    out = bp.run(e, r.json()["id"])
+    assert out["status"] == "finished", out
+    created = e.jira.created()
+    assert len(created) == 7 and created[-1]["fields"]["parent"] == {"key": keys[epic["ref"]]}
+    puts = [w for w in e.jira.writes if w["method"] == "PUT"]
+    assert len(puts) == 1 and puts[0]["key"] == keys[story["ref"]]
+    assert puts[0]["fields"] == {"summary": story["title"] + " (v2)"}
+    # the first approval was not made stale by its own publishing, only by the newer review
+    assert bp.run(e, run_id)["status"] == "finished"
+
+
+def test_a_published_issue_edited_in_jira_is_not_overwritten_by_a_later_review(selected):
+    """INPROOM-334 with INPROOM-330: the published value is the current one, so a human edit conflicts."""
+    e = selected
+    nodes, review, po, run_id = started(e)
+    bp.drain(e)
+    first = bp.run(e, run_id)
+    story_ref, story_key = first["items"][1]["ref"], first["items"][1]["jira_key"]
+    e.jira.edit(story_key, summary="Renamed by a person in Jira")
+    story = next(n for n in bt.tree(e)["nodes"] if n["ref"] == story_ref)
+    assert bt.edit(e, story["id"], story["version"], title=story["title"] + " (v2)").status_code == 200
+    sub = e.client.post(f"{bt.base(e)}/reviews", headers=member(e, "dave", "developer"))
+    assert sub.status_code == 201, sub.text
+    ok = d.decide(e, sub.json(), "accept", po)
+    r = bp.publish(e, ok.json(), po)
+    assert r.status_code == 202, r.text
+    bp.drain(e)
+    item = next(i for i in bp.run(e, r.json()["id"])["items"] if i["ref"] == story_ref)
+    assert item["state"] == "failed" and item["code"] == "JIRA_CONFLICT", item
+    assert not [w for w in e.jira.writes if w["method"] == "PUT"]
+    assert e.jira.find(story_key)[1]["fields"]["summary"] == "Renamed by a person in Jira"
 
 
 def test_a_newer_review_stops_the_run_even_if_it_got_past_the_lock(selected):
@@ -422,4 +466,4 @@ def test_a_newer_review_stops_the_run_even_if_it_got_past_the_lock(selected):
     bp.drain(e)
     out = bp.run(e, run_id)
     assert out["status"] == "stopped" and out["error"]["code"] == "APPROVAL_STALE", out
-    assert len(e.jira.created()) == 3
+    assert len(e.jira.created()) == 1

@@ -7,7 +7,8 @@ with its parent resolved to a real Jira key:
 - `update`: the live issue first. If a field the approval saw differs now, or the issue changed after the
   inventory time the approval saw, it is refused as JIRA_CONFLICT with the live and approved values: a human
   edit is never overwritten. Otherwise PUT /issue/{key} with only the approved new values;
-- `reuse`: nothing is written; the issue must still be in the target project with its issue type.
+- `reuse`: nothing is written; the issue must still be in the target project, and (reuse and update) one of
+  the issue types the approved kind maps to, or it is refused as ISSUE_TYPE_CHANGED.
 
 A write is sent once and never retried here. 429, 503 and an unreachable Jira are not sent (NotSent, with
 Retry-After); any other failure after sending (a read timeout, a dropped connection, 500/502/504) is unknown,
@@ -17,7 +18,7 @@ reads each one's `inproom.operation`: only an exact key match counts.
 Jira Cloud only: the descriptions are Atlassian Document Format (REST v3).
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any
 
 import httpx
@@ -98,7 +99,7 @@ def conflicts(item: dict[str, Any], live: dict[str, Any]) -> dict[str, Any]:
         if seen is not None and text_of(fields.get(name)) != text_of(seen):
             out[name] = {"approved_current": seen, "live": fields.get(name), "new": change.get("new")}
     seen_at, live_at = _when(item.get("seen_updated")), _when(fields.get("updated"))
-    if seen_at and live_at and live_at > seen_at + timedelta(seconds=1):
+    if seen_at and live_at and live_at > seen_at:  # INPROOM-335: any later instant, milliseconds too
         out["updated"] = {"approved_current": item["seen_updated"], "live": fields.get("updated")}
     return out
 
@@ -180,6 +181,17 @@ class JiraWrite:
         if live.get("key") != item["key"] or (project and project != source["jira_key"]):
             raise writes.Refused(
                 "ISSUE_MOVED", f"{item['key']} moved to {live.get('key')} (project {project}): match it again"
+            )
+        # INPROOM-337: an Epic that became a Story is not the parent that was approved
+        itype = (live.get("fields") or {}).get("issuetype") or {}
+        allowed = item.get("issue_type_ids")
+        if allowed and str(itype.get("id")) not in allowed:
+            approved = item.get("issue_type") or item.get("kind")
+            raise writes.Refused(
+                "ISSUE_TYPE_CHANGED",
+                f"{item['key']} is a {itype.get('name') or 'different type'} in Jira now, not the approved "
+                f"{approved}: match it again, or skip it",
+                details={"approved": approved, "live": itype.get("name"), "live_id": itype.get("id")},
             )
         return live
 

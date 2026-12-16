@@ -14,7 +14,6 @@ from tests.test_documents_integration import member
 pytestmark = pytest.mark.integration
 
 
-@pytest.mark.xfail(strict=True, reason="INPROOM-334: a later review lists published nodes as creates")
 def test_edit_and_resubmit_recovers_a_partly_published_tree(selected):  # noqa: F811
     e = selected
     _, first, po = bp.accepted(e)
@@ -39,7 +38,6 @@ def test_edit_and_resubmit_recovers_a_partly_published_tree(selected):  # noqa: 
     assert len(e.jira.created()) == 6
 
 
-@pytest.mark.xfail(strict=True, reason="INPROOM-336: Retry-After pauses only one subtree")
 def test_project_rate_limit_pauses_all_later_items(selected):  # noqa: F811
     e = selected
     _, review, po = bp.accepted(e)

@@ -12,6 +12,17 @@ PUBLISHER_FILLS = frozenset({"summary", "issuetype", "project", "description", "
 PREFERRED_NAME = {"epic": "epic", "story": "story", "subtask": "sub-task"}
 
 
+def issue_type_ids(kind: str, target: dict[str, Any]) -> list[str]:
+    """Every issue type of the project mapped to the kind: an existing issue reused or updated as this kind
+    must still be one of them (INPROOM-337)."""
+    mapping = target.get("mapping") or {}
+    return sorted(
+        t["id"]
+        for t in target["schema"].get("issue_types", [])
+        if mapping.get(t["id"], t.get("canonical")) == kind
+    )
+
+
 def issue_type_for(kind: str, target: dict[str, Any]) -> dict[str, Any] | None:
     """The Jira issue type a node of this kind would be created as: one mapped to the kind, preferring the
     conventional name, then the lowest id (stable)."""

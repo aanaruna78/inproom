@@ -67,14 +67,14 @@ The tree is locked while a run is `running`, `waiting` or `held`: every write to
 `breakdown_publish` runs at most 50 items per job and enqueues itself for the rest. Each step, under the run lock:
 
 1. It stops the run (`ACCESS_REVOKED`) if the publisher may no longer publish (their project roles are checked again every step), and with `APPROVAL_STALE` if a newer review of the tree exists.
-2. It carries skips and blocks down to children, then picks the next item whose parent is done. While an item is held, nothing else is sent.
+2. It carries skips and blocks down to children, then picks the next item whose parent is done. While an item is held, or waits for its `retry_at`, nothing else is sent.
 3. It sends the item through the broker as the publisher (`part` = the item's ref). The broker checks every gate again (write mode, the INPROOM-43 approval with its sources, expiry and approvers' rights, the stage and its tool), writes the ledger row and evidence, sends, and records the result. A child names its parent by `ref`; the broker resolves it to the key the parent's succeeded write returned.
 
 Outcomes:
 
 - **Done:** the key and link are stored, and the node's `published_key` is set. This key is not approved content, so it never makes the approval stale.
 - **Refused** (`TOOL_WRITE_FAILED` with the adapter's code): the item fails and its children are blocked. The rest go on.
-- **Not sent** (429, 503, or Jira unreachable before sending): the item waits. `retry_at` is Jira's Retry-After, or else a backoff of 30, 60, 120, 240 and 480 seconds. The job is queued for then; the worker never sleeps. After 5 waits the item fails as `JIRA_UNAVAILABLE`.
+- **Not sent** (429, 503, or Jira unreachable before sending): the item waits. `retry_at` is Jira's Retry-After, or else a backoff of 30, 60, 120, 240 and 480 seconds. **The whole run waits with it**, because every item goes to one Jira project with one rate limit: nothing else is sent before `retry_at` (INPROOM-336). The job is queued for then; the worker never sleeps. After 5 waits the item fails as `JIRA_UNAVAILABLE`.
 - **In progress** (another send of the same write is under way): the item waits too.
 - **Unknown** (a read timeout, a dropped connection, or 500, 502 or 504 after sending): the broker looks the item up by its write key (the `inproom.operation` issue property). If found, it is done (`found_by_lookup`). If not, the item and the run are held, and the instance is held (`PROCESS_EFFECT_UNKNOWN`).
 - **Gate** (a stale approval, writes disabled, lost rights, a held instance, …): the run stops with the reason. The item stays pending, so a resume after fixing it sends it.
@@ -94,10 +94,19 @@ Telemetry: a `breakdown.publish.item` log line per item (run, item, action, outc
 
 Either way the instance hold is released and the job is enqueued. Audited as `breakdown.publish.settled`, with a `settled` record on the item's evidence chain. Settling anything but a held item answers 409 `PUBLISH_NOTHING_TO_SETTLE`.
 
+## Publishing again after edits
+
+A review submitted after some of the tree is in Jira knows which nodes are there (INPROOM-334). A node an earlier approval created or updated is:
+
+- a **reuse** of its issue when it is as it was published (nothing is sent; the issue is checked);
+- an **update** of its issue when it was edited since, with only the changed fields. Each field's current value is the one that was published, so a person's edit in Jira since then is a `JIRA_CONFLICT`, never overwritten.
+
+New nodes are created under their parents' real keys. So after a partial publish, correct the failed nodes, submit, approve and publish: the done items are reused and only the rest is sent. The approval being used is checked against the tree without its own run's publishing, so publishing never makes it stale midway.
+
 ## Conflicts and MIGRATION
 
-- **Reuse** checks that the issue is still there, in the project: a deleted issue gives `ISSUE_NOT_FOUND`, and a moved one gives `ISSUE_MOVED` (a moved key is never followed). Its children are blocked.
-- **Update** sends only the approved fields, with their new values. If any of them changed in Jira after approval (the live value is neither the value the approval saw nor the new one), nothing is sent. The item fails with `JIRA_CONFLICT`, and `details.conflicts` holds `{field: {approved_current, live, new}}`. Its children are blocked; the rest go on. Edit the breakdown and submit it again, or resume with the item skipped.
+- **Reuse** checks that the issue is still there, in the project, as one of the issue types its kind maps to: a deleted issue gives `ISSUE_NOT_FOUND`, a moved one gives `ISSUE_MOVED` (a moved key is never followed), and one whose type changed (an Epic that became a Story) gives `ISSUE_TYPE_CHANGED` (INPROOM-337). Its children are blocked. An update makes the same checks first.
+- **Update** sends only the approved fields, with their new values. If any of them changed in Jira after approval (the live value differs from the value the approval saw), or the issue's `updated` time is later than the one the approval saw at all, to the millisecond (INPROOM-335), nothing is sent. The item fails with `JIRA_CONFLICT`, and `details.conflicts` holds `{field: {approved_current, live, new}}`. Its children are blocked; the rest go on. Edit the breakdown and submit it again, or resume with the item skipped.
 
 ## Audit and evidence
 
@@ -109,7 +118,7 @@ Either way the instance hold is released and the job is enqueued. Audited as `br
 | Code | Status | Meaning |
 |---|---|---|
 | `PUBLISH_PREFLIGHT_FAILED` | 409 | A check failed; nothing was written (`checks`) |
-| `ITEM_ALREADY_PUBLISHED` | 409 | A skip of a done item, or a new approval that would create a published item again |
+| `ITEM_ALREADY_PUBLISHED` | 409 | A skip of a done item, or an approval from before INPROOM-334 that would create a published item again |
 | `PUBLISH_IN_PROGRESS` | 409 | The tree is being published: no edits or submissions |
 | `PUBLISH_RUN_NOT_FOUND`, `PUBLISH_ITEM_NOT_FOUND` | 404 | No such run or item in this project |
 | `PUBLISH_NOTHING_TO_SETTLE` | 409 | The item is not held, or its write is not the unknown one |
@@ -118,10 +127,9 @@ Either way the instance hold is released and the job is enqueued. Audited as `br
 | `TOOL_PROVIDER_UNAVAILABLE` | 503 | Jira could not be reached to check a settle |
 | `PROCESS_RESERVED` | 409 | The generic tool route never writes for the breakdown's process |
 
-Item codes: `JIRA_CONFLICT`, `JIRA_FIELD_INVALID`, `JIRA_FORBIDDEN`, `ISSUE_MOVED`, `ISSUE_NOT_FOUND`, `PARENT_FAILED`, `JIRA_UNAVAILABLE`, `TOOL_PROVIDER_UNAVAILABLE`, `TOOL_WRITE_IN_PROGRESS` and `PROCESS_EFFECT_UNKNOWN`. Run stops: `APPROVAL_STALE`, `ACCESS_REVOKED` and the broker's gate codes.
+Item codes: `JIRA_CONFLICT`, `JIRA_FIELD_INVALID`, `JIRA_FORBIDDEN`, `ISSUE_MOVED`, `ISSUE_NOT_FOUND`, `ISSUE_TYPE_CHANGED`, `PARENT_FAILED`, `JIRA_UNAVAILABLE`, `TOOL_PROVIDER_UNAVAILABLE`, `TOOL_WRITE_IN_PROGRESS` and `PROCESS_EFFECT_UNKNOWN`. Run stops: `APPROVAL_STALE`, `ACCESS_REVOKED` and the broker's gate codes.
 
 ## Limits
 
 - Jira Cloud only: descriptions are Atlassian Document Format (`JIRA_SERVER_UNSUPPORTED` otherwise).
 - At most 500 skips per request. Each job runs at most 50 items, then enqueues itself again.
-- A partly published tree's next review does not yet know which nodes are in Jira. Publishing refuses to create them again (`ITEM_ALREADY_PUBLISHED`); match them in a MIGRATION project, or remove them from the breakdown, then submit again.

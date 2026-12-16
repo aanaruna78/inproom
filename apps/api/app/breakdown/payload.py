@@ -7,13 +7,16 @@
 - `update` (a MIGRATION decision to update an existing issue): only the fields that change, each with the
   inventory's current value next to the new one (`null` when the inventory does not hold it);
 - `reuse`: the existing issue's key, and nothing to send.
+A node an earlier approval published (INPROOM-334) is a reuse of that issue, or, when edited since, an update
+of the fields that changed, each with the published value as its current one.
+A reuse or an update also names the issue types the kind maps to: the issue must still be one (INPROOM-337).
 The output is deterministic, so the same tree always hashes the same (INPROOM-43 proposals).
 """
 
 from typing import Any
 
-from app.breakdown.plan import node_action
-from app.breakdown.validate import issue_type_for
+from app.breakdown.plan import issue_key, matched, node_action
+from app.breakdown.validate import issue_type_for, issue_type_ids
 
 TEXT_SECTIONS = (("user_problem", "User problem"), ("goal", "Goal"))
 LIST_SECTIONS = (
@@ -88,9 +91,24 @@ def description(fields: dict[str, Any]) -> dict[str, Any]:
 def _parent(parent: dict[str, Any] | None) -> dict[str, Any] | None:
     if parent is None:
         return None
-    if parent.get("jira_key") and node_action(parent) in ("reuse", "update"):
-        return {"key": parent["jira_key"]}
+    if key := issue_key(parent):
+        return {"key": key}
     return {"ref": parent["ref"]}
+
+
+def _extra(fields: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in sorted((fields.get("jira_fields") or {}).items()) if str(v).strip()}
+
+
+def reconcile(node: dict[str, Any], published: dict[str, Any]) -> dict[str, Any]:
+    """INPROOM-334: a node published by an earlier approval, against what that publishing left in Jira
+    (`published.content`). Unchanged: reuse its issue. Changed: update only the changed fields, each with the
+    published value as its current one. Returns `published` with `action` and `changed`."""
+    fields = node.get("fields") or {}
+    now = {"summary": node["title"], "description": description(fields)} | _extra(fields)
+    was = published["content"]
+    changed = {k: {"current": was.get(k), "new": v} for k, v in now.items() if was.get(k) != v}
+    return published | {"action": "update" if changed else "reuse", "changed": changed}
 
 
 def _cited(node: dict[str, Any]) -> list[tuple[str, int]]:
@@ -118,10 +136,23 @@ def build(nodes: list[dict[str, Any]], target: dict[str, Any]) -> dict[str, Any]
             "source_refs": [{"baseline_id": b, "requirement_n": k} for b, k in _cited(n)],
         }
         counts[action] += 1
+        itype = issue_type_for(n["kind"], target)
+        if action != "create":
+            # the existing issue must still be one of the kind's issue types when it is used (INPROOM-337)
+            base |= {
+                "issue_type": itype["name"] if itype else None,
+                "issue_type_ids": issue_type_ids(n["kind"], target),
+            }
         if action == "reuse":
-            items.append(base | {"key": n["jira_key"]})
+            items.append(base | {"key": issue_key(n)})
             continue
-        extra = {k: v for k, v in sorted((fields.get("jira_fields") or {}).items()) if str(v).strip()}
+        extra = _extra(fields)
+        if action == "update" and not matched(n):  # published by an earlier approval (INPROOM-334)
+            changed = n["published"]["changed"]
+            counts["fields_changed"] += len(changed)
+            # every changed field's current value is known (what was published): a human edit conflicts
+            items.append(base | {"key": issue_key(n), "fields": changed, "changes": [], "seen_updated": None})
+            continue
         if action == "update":
             issue = (n.get("match") or {}).get("issue") or {}
             changed: dict[str, Any] = {}
@@ -142,7 +173,6 @@ def build(nodes: list[dict[str, Any]], target: dict[str, Any]) -> dict[str, Any]
                 }
             )
             continue
-        itype = issue_type_for(n["kind"], target)
         body: dict[str, Any] = {
             "project": {"key": project_key},
             "issuetype": {"id": itype["id"]} if itype else None,

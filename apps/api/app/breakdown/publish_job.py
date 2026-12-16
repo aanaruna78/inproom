@@ -147,7 +147,10 @@ def _next(conn: Connection, run: dict[str, Any]) -> tuple[dict[str, Any] | None,
             _set_item(conn, i, state="blocked", code="PARENT_FAILED", reason=reason)
     t = now()
     held = any(i["state"] == "held" for i in items)
-    for i in items if not held else []:  # a held item holds the instance: nothing else can be sent
+    # INPROOM-336: the run shares one Jira project's rate limit, so an item waiting for its Retry-After (or
+    # for Jira to come back) pauses every other item too, until it is due
+    cooling = any(i["state"] == "waiting" and i["retry_at"] and i["retry_at"] > t for i in items)
+    for i in items if not held and not cooling else []:  # a held item holds the instance: nothing is sent
         parent = by_ref.get(i["parent_ref"]) if i["parent_ref"] else None
         ready = parent is None or parent["state"] == "done"
         due = i["state"] == "pending" or (i["state"] == "waiting" and i["retry_at"] and i["retry_at"] <= t)

@@ -10,7 +10,6 @@ from tests.test_jira_write_integration import env, selected  # noqa: F401
 pytestmark = pytest.mark.integration
 
 
-@pytest.mark.xfail(strict=True, reason="INPROOM-335: one-second updated tolerance")
 def test_a_same_second_human_description_edit_is_not_overwritten(selected):  # noqa: F811
     e = selected
     live = e.jira.find("ABC-1")[1]
