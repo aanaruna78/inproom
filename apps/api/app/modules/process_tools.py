@@ -29,6 +29,14 @@ class ProposalRef(BaseModel):
     entry: int = Field(ge=1, description="The approval stage entry of the proposal")
     version: int = Field(ge=1)
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$", description="Its SHA-256, as approved")
+    part: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=100,
+        pattern=r"^[A-Za-z0-9_.:-]+$",
+        description="One item of the proposal to apply, by its `ref` (INPROOM-330): its own write, ledger "
+        "row and receipt. A parent named by `ref` is resolved to the key its own write returned",
+    )
 
 
 class ToolCallIn(BaseModel):
@@ -52,6 +60,7 @@ class ToolCallOut(BaseModel):
     ledger: Literal["sent", "reused"] | None = Field(
         default=None, description="Writes: sent now, or the earlier result of the same write reused"
     )
+    part: str | None = Field(default=None, description="Writes: the proposal item applied (INPROOM-330)")
 
 
 class StageTool(BaseModel):
@@ -96,7 +105,8 @@ def call_tool(
 
     t = registry.get(tool)
     if t is not None and t.kind == "write":
-        ref = payload.proposal.model_dump() if payload.proposal else None
+        ref = payload.proposal.model_dump(exclude={"part"}) if payload.proposal else None
+        part = payload.proposal.part if payload.proposal else None
 
         def handle_write(conn: Connection) -> tuple[int, dict[str, Any]]:
             # The write commits its own steps (recorded before sending, result after); this transaction only
@@ -111,6 +121,7 @@ def call_tool(
                 payload.input,
                 payload.expected_entry,
                 transports,
+                part=part,
             )
             return 200, ToolCallOut(**out).model_dump(mode="json")
 

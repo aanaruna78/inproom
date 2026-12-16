@@ -9335,6 +9335,21 @@
             "title": "Entry",
             "type": "integer"
           },
+          "part": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_.:-]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "One item of the proposal to apply, by its `ref` (INPROOM-330): its own write, ledger row and receipt. A parent named by `ref` is resolved to the key its own write returned",
+            "title": "Part"
+          },
           "sha256": {
             "description": "Its SHA-256, as approved",
             "pattern": "^[0-9a-f]{64}$",
@@ -14231,6 +14246,18 @@
             ],
             "description": "Writes: sent now, or the earlier result of the same write reused",
             "title": "Ledger"
+          },
+          "part": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Writes: the proposal item applied (INPROOM-330)",
+            "title": "Part"
           },
           "proposal": {
             "anyOf": [

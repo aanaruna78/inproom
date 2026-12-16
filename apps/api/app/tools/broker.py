@@ -336,8 +336,41 @@ def for_agent(
 IN_FLIGHT_MARGIN_S = 60
 
 
-def effect_key(proposal_id: Any, tool: str) -> str:
-    return f"write:{proposal_id}:{tool}"
+def effect_key(proposal_id: Any, tool: str, part: str | None = None) -> str:
+    """One write per proposal and tool, or per item of it (`part`, INPROOM-330)."""
+    return f"write:{proposal_id}:{tool}" + (f":{part}" if part is not None else "")
+
+
+def proposal_item(p: dict[str, Any], part: str) -> dict[str, Any] | None:
+    """The approved proposal's item with that ref (a breakdown item, INPROOM-48), if it has one."""
+    items = p["body"].get("items") if isinstance(p["body"], dict) else None
+    return next((i for i in items or [] if isinstance(i, dict) and i.get("ref") == part), None)
+
+
+def _part_body(
+    conn: Connection, actor: runtime.Actor, row: dict[str, Any], name: str, p: dict[str, Any], part: str
+) -> dict[str, Any]:
+    """The item to send: exactly the approved one, with a parent named by `ref` resolved to the key its own
+    write returned. Nothing else is ever added (INPROOM-330)."""
+    item = proposal_item(p, part)
+    assert item is not None  # checked before
+    parent = (item.get("fields") or {}).get("parent") if item.get("action") == "create" else None
+    if not (isinstance(parent, dict) and "ref" in parent):
+        return item
+    done = _effect(conn, effect_key(p["id"], name, parent["ref"]))
+    succeeded = done is not None and done["status"] == "succeeded"
+    issued = (done["result"] or {}).get("key") if succeeded else None
+    if not issued:
+        raise _refuse_write(
+            actor,
+            row,
+            name,
+            409,
+            "PARENT_NOT_PUBLISHED",
+            f"{part}'s parent {parent['ref']} is not in Jira yet: publish it first",
+            parent_ref=parent["ref"],
+        )
+    return item | {"fields": item["fields"] | {"parent": {"key": issued}}}
 
 
 def _refuse_write(
@@ -487,6 +520,7 @@ def _reused(name: str, e: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any
         retryable=False,
         provider_code=err.get("code"),
         ledger="reused",
+        **({"details": err["details"]} if err.get("details") else {}),
     )
 
 
@@ -508,6 +542,7 @@ def _prepare(
     *,
     agent: bool,
     before: dict[str, Any] | None,
+    part: str | None = None,
 ) -> dict[str, Any]:
     """Phase 1, under the instance lock: every check and gate; then a reuse, an in-progress answer, a hold of
     a sender that stopped, or the write recorded as `started` with its evidence (proposal and approval as
@@ -528,6 +563,8 @@ def _prepare(
     actor = runtime.Actor(principal, access.member_roles, trace)
     t, _ = check(conn, actor, row, name, raw_input, expected_entry, agent=agent)
     meta = {"tool": name, "kind": t.kind, "scope": t.scope, "stage": row["stage"], "entry": row["entry"]}
+    if part is not None:
+        meta["part"] = part
     if t.kind != "write":
         raise _deny(actor, row, name, 422, "TOOL_INPUT_INVALID", f"{name} is not a write: send no proposal")
     if ref is None:
@@ -560,7 +597,11 @@ def _prepare(
             "the proposal's hash is not the one named",
             current_sha256=found["sha256"],
         )
-    key = effect_key(found["id"], name)
+    if part is not None and proposal_item(found, part) is None:
+        raise _deny(
+            actor, row, name, 422, "TOOL_PART_UNKNOWN", f"the approved proposal has no item {part[:100]}"
+        )
+    key = effect_key(found["id"], name, part)
     e = _effect(conn, key, lock=True)
     if e is not None and e["status"] in ("succeeded", "failed"):
         return {
@@ -595,8 +636,9 @@ def _prepare(
         runtime.hold(conn, actor, row, runtime.EFFECT_UNKNOWN, why)
         return {"held": True}
     p, target = writes_gate(conn, actor, row, access.project, t, ref)
+    body = p["body"] if part is None else _part_body(conn, actor, row, name, p, part)
     if before is None:  # a rehearsal, or an adapter without `before`: nothing is recorded yet
-        return {"send": True, "p": p, "target": target, "key": key, "meta": meta}
+        return {"send": True, "p": p, "target": target, "key": key, "meta": meta, "body": body}
     values = {"status": "started", "sent_at": func.now(), "finished_at": None, "error": None}
     if e is None:
         conn.execute(
@@ -639,10 +681,11 @@ def _prepare(
             "adapter": type(adapter).__name__ if adapter else None,
             "stage": row["stage"],
             "entry": row["entry"],
+            "part": part,
         }
         | before,
     )
-    return {"send": True, "p": p, "target": target, "key": key, "meta": meta, "who": who}
+    return {"send": True, "p": p, "target": target, "key": key, "meta": meta, "who": who, "body": body}
 
 
 def _before(adapter: Any, call: Call, name: str, target: dict[str, Any]) -> dict[str, Any]:
@@ -679,8 +722,10 @@ def write(
     transports: dict[str, Any],
     *,
     agent: bool = False,
+    part: str | None = None,
 ) -> dict[str, Any]:
-    """Apply an approved proposal with a write tool, at most once on its own:
+    """Apply an approved proposal with a write tool, at most once on its own (or one item of it: `part`,
+    INPROOM-330, with its own key, ledger row, evidence and receipt):
     0. a rehearsal of phase 1 (rolled back), then, once every check and gate passes, the before receipt;
     1. under the instance lock: every check and gate again, then the write recorded as `started`, with its
        evidence (INPROOM-299); committed;
@@ -698,7 +743,7 @@ def write(
     call = Call(request, principal, project_id, transports)
     try:
         with tenant_session(principal.tenant_id) as conn:
-            raise _DryRun(_prepare(conn, *args, agent=agent, before=None))
+            raise _DryRun(_prepare(conn, *args, agent=agent, before=None, part=part))
     except _DryRun as dry:
         rehearsal = dry.plan
     except ledger.EvidenceWriteFailed as exc:
@@ -712,7 +757,7 @@ def write(
         before = redact.scrub(_before(adapter, call, name, rehearsal["target"]))
     try:
         with tenant_session(principal.tenant_id) as conn:
-            plan = _prepare(conn, *args, agent=agent, before=before)
+            plan = _prepare(conn, *args, agent=agent, before=before, part=part)
     except ledger.EvidenceWriteFailed as exc:
         raise _evidence_failed(name, exc) from None
     if "done" in plan:
@@ -730,18 +775,25 @@ def write(
     adapter = writes.adapter(name)
     assert adapter is not None
     outcome: dict[str, Any]
+    body = plan["body"]
     try:
-        result = adapter.send(call, name, target, p["body"], key)
+        result = adapter.send(call, name, target, body, key)
         outcome = {"status": "succeeded", "result": redact.scrub(result)}
     except writes.Refused as exc:
-        outcome = {"status": "failed", "error": {"code": exc.code, "message": exc.message[:300]}}
+        error = {"code": exc.code, "message": exc.message[:300]}
+        outcome = {"status": "failed", "error": error | ({"details": exc.details} if exc.details else {})}
     except writes.NotSent as exc:
-        outcome = {"status": "not_sent", "error": {"code": "NOT_SENT", "message": str(exc)[:300]}}
+        error = {"code": "NOT_SENT", "message": str(exc)[:300]}
+        retry = {"retry_after": exc.retry_after} if exc.retry_after else {}
+        outcome = {"status": "not_sent", "error": error | retry}
     except Exception as exc:  # noqa: BLE001 - a timeout or anything unexpected after sending: unknown
         log.warning(
             "tool write result unknown", extra={"tool": name, "key": key, "error": type(exc).__name__}
         )
         outcome = {"status": "unknown", "error": {"code": type(exc).__name__, "message": str(exc)[:300]}}
+        found = _looked_up(adapter, call, name, target, body, key)
+        if found is not None:
+            outcome = {"status": "succeeded", "result": redact.scrub(found | {"found_by_lookup": True})}
     if outcome.get("error"):
         outcome["error"] = redact.scrub(outcome["error"])
 
@@ -760,6 +812,23 @@ def write(
         ) from None
     log.info("tool write", extra={"tool": name, "key": key, "outcome": outcome["status"]})
     return _answer(name, outcome, meta, p)
+
+
+def _looked_up(
+    adapter: Any, call: Call, name: str, target: dict[str, Any], body: Any, key: str
+) -> dict[str, Any] | None:
+    """After an unknown result: the provider's result if the adapter finds the write there (INPROOM-330).
+    A lookup that fails, or an adapter without one, finds nothing: the instance is held as before."""
+    if not hasattr(adapter, "lookup"):
+        return None
+    try:
+        found = adapter.lookup(call, name, target, body, key)
+    except Exception as exc:  # noqa: BLE001 - a lookup is a chance to avoid a hold, never a new fault
+        log.warning("tool write lookup failed", extra={"tool": name, "key": key, "error": type(exc).__name__})
+        return None
+    if found is not None:
+        log.info("tool write found by lookup", extra={"tool": name, "key": key})
+    return found if isinstance(found, dict) else None
 
 
 def _finish(
@@ -832,6 +901,7 @@ def _answer(name: str, outcome: dict[str, Any], meta: dict[str, Any], p: dict[st
             retryable=False,
             provider_code=outcome["error"]["code"],
             ledger="sent",
+            **({"details": outcome["error"]["details"]} if outcome["error"].get("details") else {}),
         )
     if outcome["status"] == "not_sent":
         raise ApiError(
@@ -841,6 +911,7 @@ def _answer(name: str, outcome: dict[str, Any], meta: dict[str, Any], p: dict[st
             outcome["error"]["message"],
             tool=name,
             retryable=True,
+            **({"retry_after": r} if (r := outcome["error"].get("retry_after")) else {}),
         )
     raise ApiError(
         409,

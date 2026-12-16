@@ -308,3 +308,28 @@ class JiraProvider:
                 return
             token = page.next_page_token
         raise ProviderError(f"Jira search exceeded {limit} pages; narrow the query")
+
+    # ------------------------------------------------------------ writes (INPROOM-330 / story INPROOM-49)
+    def write(self, method: str, path: str, body: dict[str, Any] | None = None) -> httpx.Response:
+        """ONE attempt, never retried and never classified here: whether a failed write reached Jira is the
+        caller's question (app.tools.jira_write). Raises httpx errors as they are."""
+        return self._http._client.request(method, f"{self.api}{path}", json=body)
+
+    def get_issue(self, key: str, fields: list[str]) -> dict[str, Any] | None:
+        """The issue with those fields, or None when it does not exist or cannot be seen."""
+        from app.connectors.base import NotFoundOrNoAccess
+
+        try:
+            return self._get(f"{self.api}/issue/{quote(key, safe='')}", fields=",".join(fields))
+        except NotFoundOrNoAccess:
+            return None
+
+    def issue_property(self, key: str, name: str) -> Any:
+        """An entity property's value, or None when the issue or the property does not exist."""
+        from app.connectors.base import NotFoundOrNoAccess
+
+        try:
+            path = f"{self.api}/issue/{quote(key, safe='')}/properties/{quote(name, safe='')}"
+            return self._get(path).get("value")
+        except NotFoundOrNoAccess:
+            return None

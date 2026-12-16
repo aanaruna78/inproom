@@ -137,6 +137,8 @@ def build(nodes: list[dict[str, Any]], target: dict[str, Any]) -> dict[str, Any]
                     "key": n["jira_key"],
                     "fields": changed,
                     "changes": list((n.get("match") or {}).get("changes") or []),
+                    # the inventory time the approval saw: a later edit in Jira is a conflict (INPROOM-330)
+                    "seen_updated": (n.get("match") or {}).get("issue_updated_at"),
                 }
             )
             continue

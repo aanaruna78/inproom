@@ -31,6 +31,7 @@ def test_every_catalogue_tool_is_declared_with_kind_permission_and_scope():
         "jira.read",
         "confluence.read",
         "git.read",
+        "jira.write",  # the real Jira write adapter (INPROOM-330); the other writes have none yet
     }
 
 

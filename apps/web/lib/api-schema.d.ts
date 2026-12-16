@@ -6183,6 +6183,11 @@ export interface components {
              */
             entry: number;
             /**
+             * Part
+             * @description One item of the proposal to apply, by its `ref` (INPROOM-330): its own write, ledger row and receipt. A parent named by `ref` is resolved to the key its own write returned
+             */
+            part?: string | null;
+            /**
              * Sha256
              * @description Its SHA-256, as approved
              */
@@ -8053,6 +8058,11 @@ export interface components {
              * @description Writes: sent now, or the earlier result of the same write reused
              */
             ledger?: ("sent" | "reused") | null;
+            /**
+             * Part
+             * @description Writes: the proposal item applied (INPROOM-330)
+             */
+            part?: string | null;
             /**
              * Proposal
              * @description Writes: the proposal applied

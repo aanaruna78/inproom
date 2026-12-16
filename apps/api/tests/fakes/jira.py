@@ -83,6 +83,191 @@ class FakeJira:
         self.fail_searches_from: int | None = None  # search call number from which searches answer 503
         self.calls: list[tuple[str, str]] = []
         self.createmeta_down = False  # INPROOM-313: create metadata answers 503 while set
+        # INPROOM-330: writes. Every applied create/update, in order, and faults for the next matching writes.
+        self.writes: list[dict[str, Any]] = []
+        self.faults: list[dict[str, Any]] = []
+        self.moved: dict[str, str] = {}  # old key -> new key (Jira answers a moved issue under its new key)
+        self._next_id = 30000
+        self._minute = 0
+
+    # ---- writes (INPROOM-330)
+    def fault(
+        self, method: str, path: str, mode: str, retry_after: int | None = None, times: int = 1
+    ) -> None:
+        """The next `times` requests matching `method` and the `path` regex (after /rest/api/N) fail:
+        mode "429" | "503" | "500" | "400" | "connect" (nothing sent) | "timeout" (before applying) |
+        "apply_then_timeout" (applied, then the answer is lost)."""
+        for _ in range(times):
+            self.faults.append({"method": method, "path": path, "mode": mode, "retry_after": retry_after})
+
+    def _now(self) -> str:
+        self._minute += 1
+        return f"2026-12-16T{9 + self._minute // 60:02d}:{self._minute % 60:02d}:00.000+0000"
+
+    def find(self, key: str) -> tuple[FakeProject, dict[str, Any]] | None:
+        key = self.moved.get(key, key)
+        for project in self.projects.values():
+            for issue in project.issues:
+                if issue["key"] == key:
+                    return project, issue
+        return None
+
+    def edit(self, key: str, **fields: Any) -> None:
+        """A human edits the issue in Jira: its fields change and `updated` moves on."""
+        _, issue = self.find(key) or (None, None)
+        assert issue is not None, key
+        issue["fields"].update(fields)
+        issue["fields"]["updated"] = self._now()
+
+    def move(self, key: str, to_project: str) -> str:
+        project, issue = self.find(key) or (None, None)
+        assert project is not None and issue is not None, key
+        target = self.projects[to_project]
+        project.issues.remove(issue)
+        new_key = f"{target.key}-{len(target.issues) + 900}"
+        issue["key"] = new_key
+        target.issues.append(issue)
+        self.moved[key] = new_key
+        return new_key
+
+    def delete(self, key: str) -> None:
+        project, issue = self.find(key) or (None, None)
+        assert project is not None and issue is not None, key
+        project.issues.remove(issue)
+
+    def created(self) -> list[dict[str, Any]]:
+        return [w for w in self.writes if w["method"] == "POST"]
+
+    def _take_fault(self, method: str, rest: str) -> dict[str, Any] | None:
+        for i, f in enumerate(self.faults):
+            if f["method"] == method and re.fullmatch(f["path"], rest):
+                return self.faults.pop(i)
+        return None
+
+    def _write(self, request: httpx.Request, rest: str, user: FakeUser) -> httpx.Response | None:
+        method = request.method
+        m = re.fullmatch(r"/issue/([^/]+)(/properties/([^/]+))?", rest)
+        if not ((method == "POST" and rest == "/issue") or (m and method in ("GET", "PUT"))):
+            return None
+        fault = self._take_fault(method, rest)
+        mode = fault["mode"] if fault else None
+        if mode == "connect":
+            raise httpx.ConnectError("fake connection refused", request=request)
+        if mode == "timeout":
+            raise httpx.ReadTimeout("fake timeout before applying", request=request)
+        if mode in ("429", "503", "500", "400"):
+            headers = {"retry-after": str(fault["retry_after"])} if fault.get("retry_after") else {}
+            return self._json(int(mode), {"errorMessages": [f"fake {mode}"]}, headers)
+        if method == "POST":
+            response = self._create(json.loads(request.content or b"{}"), user)
+        elif m and m.group(2):
+            response = self._property(m.group(1), m.group(3), user)
+        elif method == "GET":
+            response = self._get_issue(m.group(1), request.url.params, user)
+        else:
+            response = self._update(m.group(1), json.loads(request.content or b"{}"), user)
+        if mode == "apply_then_timeout":
+            raise httpx.ReadTimeout("fake timeout after applying", request=request)
+        return response
+
+    def _can(self, user: FakeUser, project: FakeProject, perm: str) -> bool:
+        granted = user.access.get(project.key, set())
+        return "BROWSE_PROJECTS" in granted and perm in granted
+
+    def _create(self, body: dict[str, Any], user: FakeUser) -> httpx.Response:
+        fields = dict(body.get("fields") or {})
+        key = (fields.get("project") or {}).get("key")
+        project = self.projects.get(key or "")
+        if project is None or "BROWSE_PROJECTS" not in user.access.get(project.key, set()):
+            return self._json(400, {"errors": {"project": "valid project is required"}})
+        if not self._can(user, project, "CREATE_ISSUES"):
+            return self._json(403, {"errorMessages": ["You do not have permission to create issues"]})
+        itype = next(
+            (t for t in project.issue_types if t["id"] == (fields.get("issuetype") or {}).get("id")), None
+        )
+        errors: dict[str, str] = {}
+        if itype is None:
+            errors["issuetype"] = "valid issue type is required"
+        if not str(fields.get("summary") or "").strip():
+            errors["summary"] = "You must specify a summary of the issue."
+        parent = fields.get("parent")
+        if parent is not None:
+            found = self.find(parent.get("key", ""))
+            if found is None or found[0] is not project:
+                errors["parent"] = "Could not find the parent issue"
+        elif itype is not None and itype.get("subtask"):
+            errors["parent"] = "Sub-tasks must be created with a parent"
+        for required in project.required_fields.get((itype or {}).get("id", ""), []):
+            if fields.get(required["fieldId"]) in (None, "", []):
+                errors[required["fieldId"]] = f"{required['name']} is required."
+        if errors:
+            return self._json(400, {"errorMessages": [], "errors": errors})
+        self._next_id += 1
+        issue_key = f"{project.key}-{len(project.issues) + 1}"
+        while self.find(issue_key):
+            issue_key = f"{project.key}-{int(issue_key.rsplit('-', 1)[1]) + 1}"
+        now = self._now()
+        stored = fields | {
+            "project": {"id": project.id, "key": project.key},
+            "issuetype": {"id": itype["id"], "name": itype["name"]},
+            "status": TODO,
+            "created": now,
+            "updated": now,
+            "labels": fields.get("labels") or [],
+            "issuelinks": [],
+        }
+        if parent is not None:
+            stored["parent"] = {"key": self.find(parent["key"])[1]["key"]}
+        issue = {"id": str(self._next_id), "key": issue_key, "fields": stored}
+        issue["properties"] = {p["key"]: p["value"] for p in body.get("properties") or []}
+        project.issues.append(issue)
+        self.writes.append({"method": "POST", "key": issue_key, "fields": copy.deepcopy(fields)})
+        return self._json(
+            201, {"id": issue["id"], "key": issue_key, "self": f"/rest/api/3/issue/{issue['id']}"}
+        )
+
+    def _visible(self, key: str, user: FakeUser) -> tuple[FakeProject, dict[str, Any]] | None:
+        found = self.find(key)
+        if found is None or "BROWSE_PROJECTS" not in user.access.get(found[0].key, set()):
+            return None
+        return found
+
+    def _get_issue(self, key: str, params: httpx.QueryParams, user: FakeUser) -> httpx.Response:
+        found = self._visible(key, user)
+        if found is None:
+            return self._json(
+                404, {"errorMessages": ["Issue does not exist or you do not have permission to see it."]}
+            )
+        project, issue = found
+        wanted = [w for w in params.get("fields", "*all").split(",") if w]
+        fields = issue["fields"] | {"project": {"id": project.id, "key": project.key}}
+        if "*all" not in wanted:
+            fields = {k: v for k, v in fields.items() if k in wanted}
+        return self._json(200, {"id": issue["id"], "key": issue["key"], "fields": fields})
+
+    def _property(self, key: str, name: str, user: FakeUser) -> httpx.Response:
+        found = self._visible(key, user)
+        props = (found[1].get("properties") or {}) if found else {}
+        if found is None or name not in props:
+            return self._json(404, {"errorMessages": ["The property was not found"]})
+        return self._json(200, {"key": name, "value": props[name]})
+
+    def _update(self, key: str, body: dict[str, Any], user: FakeUser) -> httpx.Response:
+        found = self._visible(key, user)
+        if found is None:
+            return self._json(
+                404, {"errorMessages": ["Issue does not exist or you do not have permission to see it."]}
+            )
+        project, issue = found
+        if not self._can(user, project, "EDIT_ISSUES"):
+            return self._json(403, {"errorMessages": ["You do not have permission to edit issues"]})
+        fields = body.get("fields") or {}
+        if "summary" in fields and not str(fields["summary"] or "").strip():
+            return self._json(400, {"errors": {"summary": "You must specify a summary of the issue."}})
+        issue["fields"].update(fields)
+        issue["fields"]["updated"] = self._now()
+        self.writes.append({"method": "PUT", "key": issue["key"], "fields": copy.deepcopy(fields)})
+        return httpx.Response(204)
 
     # ---- setup helpers
     def add_user(self, token: str, email: str, access: dict[str, set[str]]) -> FakeUser:
@@ -175,6 +360,9 @@ class FakeJira:
         browsable: dict[str, FakeProject],
         params: httpx.QueryParams,
     ) -> httpx.Response:
+        written = self._write(request, rest, user)
+        if written is not None:
+            return written
         if rest == "/myself":
             return self._json(
                 200, {"accountId": user.account_id, "emailAddress": user.email, "displayName": "Bot"}
@@ -288,6 +476,14 @@ class FakeJira:
         since = re.search(r'updated\s*>=\s*"([^"]+)"', jql)
         if since:
             issues = [i for i in issues if i["fields"]["updated"] >= since.group(1)]
+        text = re.search(r'summary\s*~\s*"((?:[^"\\]|\\.)*)"', jql)  # INPROOM-330: a text search
+        if text:
+            words = re.sub(r"\\(.)", r"\1", text.group(1)).lower().split()
+            issues = [
+                i for i in issues if all(w in str(i["fields"].get("summary", "")).lower() for w in words)
+            ]
+        if "ORDER BY created DESC" in jql:
+            issues = sorted(issues, key=lambda i: i["fields"].get("created", ""), reverse=True)
         wanted = body.get("fields") or ["*all"]
         size = int(body.get("maxResults", 50))
         if rest == "/search/jql":
