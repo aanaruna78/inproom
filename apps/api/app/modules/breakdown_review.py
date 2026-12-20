@@ -267,6 +267,8 @@ def outdated(conn: Connection, project: dict[str, Any], p: dict[str, Any]) -> li
     runs published does not count, so publishing it never makes it stale (INPROOM-334).
     A decision about a Jira change does, even where the payload is the same: the part its own runs published
     is not compared, so a kept value or an unlinked issue would not show there (INPROOM-340)."""
+    if published.removed_since(conn, project["id"], p["at"]):  # INPROOM-344
+        return ["an item was removed after this version was submitted: submit it again"]
     if published.decided_since(conn, project["id"], p["at"]):
         return [
             "someone decided about a change made in Jira after this version was submitted: submit it again"

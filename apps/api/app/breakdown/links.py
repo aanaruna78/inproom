@@ -167,7 +167,9 @@ def _refresh(conn: Connection, job: dict[str, Any]) -> tuple[list[dict[str, Any]
     nodes = [
         dict(r)
         for r in conn.execute(
-            select(n.id, n.published_key).where(n.tree_id == job["source_id"], n.published_key.is_not(None))
+            select(n.id, n.published_key).where(
+                n.tree_id == job["source_id"], n.published_key.is_not(None), n.removed_at.is_(None)
+            )
         ).mappings()
     ]
     known = {k: v for k, v in published.issued(conn, nodes).items() if v["source_id"]}

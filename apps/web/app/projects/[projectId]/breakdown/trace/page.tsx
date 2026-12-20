@@ -180,6 +180,11 @@ function Change({ node, projectId, editable }: { node: TraceNode; projectId: str
           <Field name="reason" label="Reason (optional)" maxLength={2000} />
         </Form>
       )}
+      {editable && !link.withheld && (link.state === "missing" || link.state === "moved") && (
+        <p data-testid="remove-link">
+          Not needed any more? <Link href={`/projects/${projectId}/breakdown?node=${node.id}#remove`}>Remove the item</Link> instead.
+        </p>
+      )}
     </section>
   );
 }

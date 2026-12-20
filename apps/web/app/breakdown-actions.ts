@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 
 import { apiClient, asProblem } from "@/lib/api";
 import { nextStep } from "@/lib/breakdown";
@@ -21,7 +22,8 @@ function failed(error: unknown, status: number, values?: Record<string, string>)
         ? "This changed elsewhere while you were editing. Reload the page to see the latest version, then try again."
         : (p.detail ?? p.title);
   const step = p.code === "FORBIDDEN" || p.code === "PRECONDITION_FAILED" ? "" : ` ${nextStep(p.code)}`;
-  return { status: "error", message: `${said}${step}`, code: p.code, values, traceId: p.trace_id };
+  const stop = step && !/[.!?]$/.test(said) ? "." : "";
+  return { status: "error", message: `${said}${stop}${step}`, code: p.code, values, traceId: p.trace_id };
 }
 
 export async function startRun(_prev: FormState, form: FormData): Promise<FormState> {
@@ -301,6 +303,23 @@ export async function unlinkIssue(_prev: FormState, form: FormData): Promise<For
   revalidatePath(tracePage(projectId));
   revalidatePath(page(projectId));
   return { status: "success", message: "Unlinked. The next approved review creates a new issue." };
+}
+
+/** Remove an item with everything below it, exactly as listed on the page (INPROOM-344). */
+export async function removeNode(_prev: FormState, form: FormData): Promise<FormState> {
+  const projectId = str(form, "project_id");
+  const values = { reason: str(form, "reason") };
+  const api = await apiClient(page(projectId));
+  const { data, error, response } = await api.POST("/v1/projects/{project_id}/breakdown/nodes/{node_id}/remove", {
+    params: {
+      path: { project_id: projectId, node_id: str(form, "node_id") },
+      header: { "If-Match": `"${str(form, "version")}"`, "Idempotency-Key": str(form, "idempotency_key") },
+    },
+    body: { below: str(form, "below").split(" ").filter(Boolean), reason: values.reason.trim() || null },
+  });
+  if (error || !data) return failed(error, response.status, values);
+  revalidatePath(tracePage(projectId));
+  redirect(`${page(projectId)}?removed=${data.removed.length}`);
 }
 
 /** Compare every published item with Jira now. */

@@ -52,6 +52,17 @@ flowchart LR
 - **Nested entries are grounded** (INPROOM-321). A proposed Subtask's done criteria are checked like the node's own fields: an id that is not in the evidence fails the answer, and an uncited entry is stored as an assumption.
 - **Coverage** of the latest run's baseline counts the requirements a Story or Subtask cites. Epics only group them.
 
+## Removing an item
+
+`POST …/breakdown/nodes/{node}/remove` with `{below, reason}`, If-Match and an Idempotency-Key ([breakdown_remove.py](../../apps/api/app/modules/breakdown_remove.py), INPROOM-344). On the Breakdown page, choose the item and use "Remove it".
+
+- **Everything below it goes too.** `below` names those items, as the person saw them. If the list is different by then, nothing is removed (409 `SUBTREE_CHANGED`, with the current list).
+- **Never while a Jira issue would be left behind.** Each published item's issue is read live. It must be missing or moved. If one is still there, nothing is removed (409 `ISSUE_STILL_LINKED`, naming it). If Jira cannot answer, nothing is removed (503). Items never published, or already unlinked, need no check.
+- **What stays:** the row, its revisions (the last one has the cause `removed`), decisions, publish history and audit events. `GET …/nodes/{node}/revisions` still answers for a removed item.
+- **What changes:** the item leaves the tree, the plan, the next review, the trace, link checks, matching and model context. Its pending suggestions are closed. Any approval from before is stale, and the next review lists the item as removed. A requirement nothing else covers is a gap again.
+- **There is no undo.** Generating or adding it again makes a new item with its own new Jira issue.
+- **An Epic deleted in Jira whose Stories are still there** cannot be removed. Unlink it, and the next approved review creates it again and moves the Stories under it.
+
 ## Matching (MIGRATION projects)
 
 - **Candidates** are present inventory issues of a compatible type: epics for an Epic, standard issues for a Story. Issues under the parent's matched Jira issue come first. Within each group, hybrid knowledge-search hits over the synced Jira issues come first (keyword, plus semantic when the model policy and the embedder allow it), then title overlap. One candidate per key, at most 10.
@@ -106,6 +117,8 @@ Runs act as the person who asked. A person who loses edit rights mid-run fails t
 | `PRECONDITION_REQUIRED`, `PRECONDITION_FAILED` | 428, 412 | Send `If-Match`. On 412, reload and redo |
 | `PROJECT_ARCHIVED` | 409 | Restore the project; the tree stays readable |
 | `NOTHING_TO_BREAK_DOWN`, `NODE_REQUIRED`, `CANNOT_EXPAND`, `RUN_IN_PROGRESS`, `RUN_NOT_FINISHED` | 409, 422 | See Runs and suggestions |
+| `SUBTREE_CHANGED`, `ISSUE_STILL_LINKED`, `LINK_WITHHELD`, `TOOL_PROVIDER_UNAVAILABLE` | 409, 503 | See Removing an item. Nothing was removed |
+| `PUBLISH_UNSETTLED` | 409 | The item may be in Jira: its last write has no known result. Publish again, or settle it on the Publish page, then remove it |
 | `PARENT_NOT_ACCEPTED`, `SUGGESTION_SETTLED`, `SUGGESTION_STALE`, `SOURCE_HIDDEN`, `UNKNOWN_FIELD`, `NOTHING_TO_CHANGE` | 409, 422 | Accept the parent first, reload, regenerate, or generate again with the current sources |
 | `NOT_A_MIGRATION_PROJECT`, `NOTHING_TO_MATCH`, `CANNOT_MATCH`, `JIRA_KEY_REQUIRED`, `UNKNOWN_JIRA_ISSUE`, `REASON_REQUIRED` | 409, 422 | See Matching |
 | Run `error.code`: `ACCESS_REVOKED`, `PROJECT_ARCHIVED`, `NOTHING_TO_BREAK_DOWN`, `MODEL_*` | on the run | Restore access, restore the project, or follow the [model gateway](model-gateway.md)'s action. Then start the run again: completed steps' suggestions stay |
@@ -113,7 +126,7 @@ Runs act as the person who asked. A person who loses edit rights mid-run fails t
 ## Telemetry
 
 - **Audit events.**
-  - `breakdown_node` targets: `breakdown.node.created`, `breakdown.node.updated` and `breakdown.match.decided`. `breakdown.target.updated` is recorded on the tree.
+  - `breakdown_node` targets: `breakdown.node.created`, `breakdown.node.updated`, `breakdown.node.removed` (one per item, naming the item it went with) and `breakdown.match.decided`. `breakdown.target.updated` is recorded on the tree.
   - `breakdown_run` targets: `breakdown.run.queued`, then, recorded by the system as the job, `breakdown.run.succeeded` or `breakdown.run.failed` (outcome FAILED, with the code).
   - `breakdown.suggestion.decided` for each accept or reject.
 - **Job lines.** `sync.job` with `source_kind: breakdown` and the run id as `source_id`. The result is `{step, added}`, `{succeeded}`, `{failed}` or `{skipped}`.
@@ -122,6 +135,7 @@ Runs act as the person who asked. A person who loses edit rights mid-run fails t
 ## Deploy and rollback
 
 - **Migration 0048** adds the five `breakdown_*` tables with forced RLS, and the `breakdown` job kind. **Migration 0049** adds `migration_issues.security_level` and the `match` run action. Upgrade with `make migrate`, then rescan migration projects: an inventory scanned before 0049 counts as stale for matching.
+- **Migration 0054** adds `removed_at`, `removed_by` and `removed_reason` to `breakdown_nodes`. Downgrading it puts removed items back in the tree.
 - **Rollback** with `alembic downgrade 0048` (keeps past match runs as history, refuses new ones) or `0047` (drops the tree and everything in it: export first).
 - **Without a model,** runs fail with `MODEL_NOT_CONFIGURED`. The tree, manual nodes, edits, decisions and the plan still work.
 - **Prompts** are locked in `evals/prompts.lock.json`. A prompt change needs a passing `make eval-models` report.
@@ -132,6 +146,7 @@ Runs act as the person who asked. A person who loses edit rights mid-run fails t
 |---|---|
 | `tests/test_breakdown_unit.py`, `tests/test_breakdown_match_unit.py` | Refs, validation, plan building, candidate ranking, the title pre-check, the answer checks |
 | `tests/test_breakdown_tree_integration.py` | Nodes, revisions, parents, schema checks, plan blockers |
+| `tests/test_breakdown_remove_integration.py` | Removing an item and what is below it: live Jira checks, the confirmed list, stale approvals, coverage, suggestions, retries |
 | `tests/test_breakdown_generation_integration.py` | Generate, expand, regenerate with human edits, failures, retries, hidden sources, roles |
 | `tests/test_breakdown_migration_integration.py` | Matching, decisions, stale inventory, remote changes, paused source, permission, secured issues |
 | `tests/test_breakdown_resilience_integration.py` | Outages, timeouts, malformed answers, a worker stopped mid-run, a step finished by another execution, a source hidden mid-run, concurrent edits, duplicate requests, suggest-missing told what is already proposed |

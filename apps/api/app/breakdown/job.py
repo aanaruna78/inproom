@@ -159,7 +159,9 @@ def _tree_titles(conn: Connection, run: dict[str, Any], seen: Seen) -> list[str]
     nodes = [
         shown["title"]
         for r in conn.execute(
-            select(breakdown_nodes).where(breakdown_nodes.c.tree_id == run["tree_id"])
+            select(breakdown_nodes).where(
+                breakdown_nodes.c.tree_id == run["tree_id"], breakdown_nodes.c.removed_at.is_(None)
+            )
         ).mappings()
         if not (shown := seen.node(dict(r), r["field_origins"] or {}))["withheld"] or r["origin"] == "user"
     ]
@@ -180,7 +182,9 @@ def _covered(conn: Connection, run: dict[str, Any]) -> set[int]:
     out: set[int] = set()
     for refs in conn.execute(
         select(breakdown_nodes.c.source_refs).where(
-            breakdown_nodes.c.tree_id == run["tree_id"], breakdown_nodes.c.kind != "epic"
+            breakdown_nodes.c.tree_id == run["tree_id"],
+            breakdown_nodes.c.kind != "epic",
+            breakdown_nodes.c.removed_at.is_(None),
         )
     ).scalars():
         out.update(
@@ -239,6 +243,7 @@ def prepare(
                     if node["parent_id"]
                     else breakdown_nodes.c.parent_id.is_(None),
                     breakdown_nodes.c.id != node["id"],
+                    breakdown_nodes.c.removed_at.is_(None),
                 )
             ).mappings()
             if (shown := _visible_node(seen, dict(r))) is not None
@@ -456,7 +461,10 @@ def store(
         {
             mt.norm(r["title"]): dict(r)
             for r in conn.execute(
-                select(breakdown_nodes).where(breakdown_nodes.c.parent_id == parent_cols["node_id"])
+                select(breakdown_nodes).where(
+                    breakdown_nodes.c.parent_id == parent_cols["node_id"],
+                    breakdown_nodes.c.removed_at.is_(None),
+                )
             ).mappings()
         }
         if "node_id" in parent_cols
@@ -512,7 +520,9 @@ def _match_targets(conn: Connection, run: dict[str, Any]) -> list[dict[str, Any]
     decision (or the one node asked for); otherwise the Epics and Stories this run proposed."""
     if run["action"] == "match":
         n = breakdown_nodes.c
-        stmt = select(breakdown_nodes).where(n.tree_id == run["tree_id"], n.kind.in_(("epic", "story")))
+        stmt = select(breakdown_nodes).where(
+            n.tree_id == run["tree_id"], n.kind.in_(("epic", "story")), n.removed_at.is_(None)
+        )
         if run["node_id"]:
             stmt = stmt.where(n.id == run["node_id"])
         rows = [dict(r) for r in conn.execute(stmt.order_by(n.created_at, n.id)).mappings()]

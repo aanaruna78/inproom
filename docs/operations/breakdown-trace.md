@@ -19,6 +19,7 @@ flowchart LR
   X -->|"take"| T["the item gets Jira's value"]
   X -->|"keep"| K["the next review proposes ours"]
   X -->|"unlink"| U["the next approved review creates a new issue"]
+  X -->|"remove"| R["a missing or moved item leaves the breakdown"]
 ```
 
 ## Routes
@@ -53,6 +54,8 @@ Each decision names the Jira value that was seen by its hash (`seen_sha256`), so
   - **Parent:** the item moves under the item published as that issue. If that issue is outside the breakdown, Jira's parent stands and the item stays where it is.
 - **Keep ours:** the item is unchanged. The next review shows the Jira value being replaced, and it is sent after approval. If Jira changes again first, that item fails with `JIRA_CONFLICT`.
 - **Unlink:** the next approved review creates exactly one new issue. Its published children are moved under the new issue in the same run.
+
+- **Remove the item** instead of unlinking it, when it is no longer wanted: see [Removing an item](breakdown.md#removing-an-item).
 
 An item matched to an existing issue in a MIGRATION project is decided by scanning Jira and matching it again (`MATCH_DECIDES`).
 

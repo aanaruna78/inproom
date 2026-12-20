@@ -1,13 +1,14 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
-import { addNode, decideMatch, decideSuggestion, editNode, startRun } from "@/app/breakdown-actions";
+import { addNode, decideMatch, decideSuggestion, editNode, removeNode, startRun } from "@/app/breakdown-actions";
 import { ProblemAlert } from "@/components/knowledge/ProblemAlert";
 import { Choice, Field, Form, Poll } from "@/components/requirements/Forms";
 import { apiClient } from "@/lib/api";
 import {
   ACTION_LABEL,
   ACTIVE_RUN,
+  belowOf,
   fieldLabel,
   BLOCKER_LABEL,
   CHILD_OF,
@@ -259,6 +260,45 @@ function Nodes({
   );
 }
 
+/** What goes with the item, and the confirmation (INPROOM-344). Jira is asked about each published issue. */
+function RemoveItem({ node, below, ids, disabled }: { node: BreakdownNode; below: BreakdownNode[]; ids: Record<string, string>; disabled: boolean }) {
+  const published = [node, ...below].filter((n) => n.published_key);
+  return (
+    <section aria-labelledby="remove" data-testid="remove">
+      <h3 id="remove">Remove it</h3>
+      {below.length > 0 && (
+        <>
+          <p>{below.length === 1 ? "This item below it goes too:" : `These ${below.length} items below it go too:`}</p>
+          <ul data-testid="remove-below">
+            {below.map((n) => (
+              <li key={n.id}>
+                <span className="chip">{KIND_LABEL[n.kind]}</span> {n.title}
+                {n.published_key && ` (${n.published_key})`}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {published.length > 0 && (
+        <p className="hint" data-testid="remove-published">
+          Published as {published.map((n) => n.published_key).join(", ")}. Jira is asked first: if any of these issues is still there, nothing is removed. Delete them in Jira first.
+        </p>
+      )}
+      <p className="hint">This cannot be undone. The history is kept.</p>
+      <Form
+        action={removeNode}
+        testId="remove-node"
+        submitLabel={below.length ? `Remove ${below.length + 1} items` : `Remove this ${KIND_LABEL[node.kind]}`}
+        hidden={{ ...ids, node_id: node.id, version: node.version, below: below.map((n) => n.id).join(" ") }}
+        disabled={disabled}
+        danger
+      >
+        <Field name="reason" label="Reason (optional)" maxLength={2000} />
+      </Form>
+    </section>
+  );
+}
+
 function Plan({ plan }: { plan: WritePlan }) {
   return (
     <section className="card" aria-labelledby="plan" data-testid="plan">
@@ -320,10 +360,10 @@ export default async function BreakdownPage({
   searchParams,
 }: {
   params: Promise<{ projectId: string }>;
-  searchParams: Promise<{ node?: string; baseline?: string }>;
+  searchParams: Promise<{ node?: string; baseline?: string; removed?: string }>;
 }) {
   const { projectId } = await params;
-  const { node: selected, baseline: wanted } = await searchParams;
+  const { node: selected, baseline: wanted, removed } = await searchParams;
   const here = `/projects/${projectId}/breakdown`;
   const api = await apiClient(here);
   const path = { params: { path: { project_id: projectId } } };
@@ -391,6 +431,12 @@ export default async function BreakdownPage({
         {t.target ? `Target: ${t.target.name} (${t.target.jira_key}).` : "No Jira project is chosen yet."} AI only suggests:
         nothing changes until you accept it, and nothing is written to Jira here.
       </p>
+
+      {Number(removed) > 0 && (
+        <p className="alert success" role="status" data-testid="removed">
+          {Number(removed) === 1 ? "The item was removed." : `${Number(removed)} items were removed.`} Nothing changed in Jira. An approval from before needs a new review.
+        </p>
+      )}
 
       {inReview && (
         <p className="alert warning" role="status" data-testid="locked-banner">
@@ -545,7 +591,7 @@ export default async function BreakdownPage({
               {node.source_refs.length > 0 && (
                 <section data-testid="node-sources">
                   <h3>Sources</h3>
-                  <ul>
+                  <ul className="links">
                     {node.source_refs.map((r, i) => {
                       const draft = draftOf.get(String(r.baseline_id));
                       return (
@@ -685,6 +731,7 @@ export default async function BreakdownPage({
                       <Field name="description" label="What it is about (optional)" rows={2} maxLength={20000} />
                     </Form>
                   )}
+                  <RemoveItem node={node} below={belowOf(t.nodes, node.id)} ids={ids} disabled={active} />
                 </>
               )}
             </section>

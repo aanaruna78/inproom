@@ -10441,6 +10441,59 @@
         "title": "ReindexResult",
         "type": "object"
       },
+      "Remove": {
+        "additionalProperties": false,
+        "properties": {
+          "below": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 5000,
+            "title": "Below",
+            "type": "array"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "below"
+        ],
+        "title": "Remove",
+        "type": "object"
+      },
+      "Removed": {
+        "properties": {
+          "removed": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Removed",
+            "type": "array"
+          },
+          "suggestions_closed": {
+            "title": "Suggestions Closed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "removed",
+          "suggestions_closed"
+        ],
+        "title": "Removed",
+        "type": "object"
+      },
       "RepositoryOption": {
         "properties": {
           "default_branch": {
@@ -20163,6 +20216,120 @@
         ]
       }
     },
+    "/v1/projects/{project_id}/breakdown/nodes/{node_id}/remove": {
+      "post": {
+        "operationId": "remove_node_v1_projects__project_id__breakdown_nodes__node_id__remove_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "node_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Node Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Remove"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Removed"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "problem+json"
+          },
+          "403": {
+            "description": "problem+json"
+          },
+          "404": {
+            "description": "problem+json"
+          },
+          "409": {
+            "description": "problem+json"
+          },
+          "412": {
+            "description": "problem+json"
+          },
+          "422": {
+            "description": "problem+json"
+          },
+          "428": {
+            "description": "problem+json"
+          },
+          "503": {
+            "description": "problem+json"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Remove an item and everything below it, named in `below`. Refused while any of their Jira issues still exists: Jira is asked now. History is kept. Never writes to Jira. Contributors",
+        "tags": [
+          "breakdown"
+        ]
+      }
+    },
     "/v1/projects/{project_id}/breakdown/nodes/{node_id}/revisions": {
       "get": {
         "operationId": "node_revisions_v1_projects__project_id__breakdown_nodes__node_id__revisions_get",
@@ -20225,7 +20392,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Every revision of a node, oldest first",
+        "summary": "Every revision of a node, oldest first; a removed node's too",
         "tags": [
           "breakdown"
         ]

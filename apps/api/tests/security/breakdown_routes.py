@@ -39,6 +39,8 @@ LINK_DECISIONS = ("POST", "/v1/projects/{project_id}/breakdown/nodes/{node_id}/l
 UNLINK = ("POST", "/v1/projects/{project_id}/breakdown/nodes/{node_id}/link/unlink")
 ROUTES[LINK_DECISIONS] = ROUTES[UNLINK] = "project.requirements.edit"
 ROUTES[("GET", "/v1/projects/{project_id}/breakdown/trace")] = "project.read"  # INPROOM-341
+REMOVE = ("POST", "/v1/projects/{project_id}/breakdown/nodes/{node_id}/remove")  # INPROOM-344
+ROUTES[REMOVE] = "project.requirements.edit"
 TRACE_CHECK = ("POST", "/v1/projects/{project_id}/breakdown/trace/check")
 ROUTES[TRACE_CHECK] = "project.requirements.edit"
 # The shared worlds' projects are NEW projects: authorized callers get 409 NOT_A_MIGRATION_PROJECT. Their Jira
@@ -47,6 +49,7 @@ ROUTES[TRACE_CHECK] = "project.requirements.edit"
 # its preflight (409 PUBLISH_PREFLIGHT_FAILED: nothing approved). The world's publish run has no items: 404.
 BUSINESS_RULE = {MATCH: "409", REVIEWS: "409", DECISION: "409", PUBLISH: "409", SETTLE: "404"}
 BUSINESS_RULE |= {LINK_DECISIONS: "404", UNLINK: "404"}  # the world's nodes are not in Jira
+BUSINESS_RULE[REMOVE] = "409"  # the world's Epic has a Story below it, which the body does not name
 ACCEPTED = {("POST", "/v1/projects/{project_id}/breakdown/runs"), TRACE_CHECK}
 
 
@@ -55,6 +58,8 @@ def breakdown_body(method: str, path: str, jira_source_id: str) -> dict | None:
         return None
     if path.endswith("/link/decisions"):
         return {"json": {"choice": "keep", "fields": {"summary": "0" * 64}}}
+    if path.endswith("/remove"):
+        return {"json": {"below": [], "reason": "matrix"}}
     if path.endswith("/link/unlink"):
         return {"json": {"reason": "matrix"}}
     if method == "POST" and path.endswith("/nodes"):

@@ -14,6 +14,7 @@ from app.modules.breakdown import router as breakdown_router
 from app.modules.breakdown_links import router as breakdown_links_router
 from app.modules.breakdown_match import router as breakdown_match_router
 from app.modules.breakdown_publish import router as breakdown_publish_router
+from app.modules.breakdown_remove import router as breakdown_remove_router
 from app.modules.breakdown_review import router as breakdown_review_router
 from app.modules.breakdown_runs import router as breakdown_runs_router
 from app.modules.breakdown_trace import router as breakdown_trace_router
@@ -110,6 +111,7 @@ def create_app() -> FastAPI:
     app.include_router(breakdown_review_router)
     app.include_router(breakdown_publish_router)
     app.include_router(breakdown_links_router)
+    app.include_router(breakdown_remove_router)
     app.include_router(breakdown_trace_router)
     app.include_router(model_policy_router)
     app.include_router(webhooks_router)

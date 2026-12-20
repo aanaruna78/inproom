@@ -18,6 +18,7 @@ from sqlalchemy import Connection, and_, not_, select
 
 from app.db_schema import (
     breakdown_link_decisions,
+    breakdown_nodes,
     breakdown_publish_items,
     breakdown_publish_runs,
     process_proposals,
@@ -152,6 +153,13 @@ def decided_since(conn: Connection, project_id: Any, at: Any) -> bool:
     """Whether someone decided about a Jira change in this project after `at`."""
     d = breakdown_link_decisions.c
     stmt = select(d.id).where(d.project_id == project_id, d.created_at > at).limit(1)
+    return conn.execute(stmt).first() is not None
+
+
+def removed_since(conn: Connection, project_id: Any, at: Any) -> bool:
+    """Whether an item of this project's breakdown was removed after `at` (INPROOM-344)."""
+    n = breakdown_nodes.c
+    stmt = select(n.id).where(n.project_id == project_id, n.removed_at > at).limit(1)
     return conn.execute(stmt).first() is not None
 
 

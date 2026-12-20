@@ -124,7 +124,9 @@ def create_run(
                     "NOT_A_MIGRATION_PROJECT", "Only MIGRATION projects match against existing Jira issues"
                 )
             n = breakdown_nodes.c
-            stmt = select(n.id, n.kind, n.match).where(n.tree_id == tree["id"], n.kind.in_(("epic", "story")))
+            stmt = select(n.id, n.kind, n.match).where(
+                n.tree_id == tree["id"], n.kind.in_(("epic", "story")), n.removed_at.is_(None)
+            )
             if p.node_id is not None:
                 node = load_node(conn, project_id, p.node_id)
                 if node["kind"] == "subtask":
@@ -266,6 +268,7 @@ def _children(conn: Connection, row: dict[str, Any]) -> list[dict[str, Any]]:
 
 def _unique_ref(conn: Connection, tree_id: uuid.UUID, parent_ref: str | None, kind: str, basis: str) -> str:
     ref, k = write_plan.make_ref(parent_ref, kind, basis), 1
+    # a removed node keeps its ref: what replaces it is another item, with its own Jira issue (INPROOM-344)
     while conn.execute(
         select(breakdown_nodes.c.id).where(breakdown_nodes.c.tree_id == tree_id, breakdown_nodes.c.ref == ref)
     ).first():

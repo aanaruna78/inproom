@@ -706,6 +706,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{project_id}/breakdown/nodes/{node_id}/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove an item and everything below it, named in `below`. Refused while any of their Jira issues still exists: Jira is asked now. History is kept. Never writes to Jira. Contributors */
+        post: operations["remove_node_v1_projects__project_id__breakdown_nodes__node_id__remove_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects/{project_id}/breakdown/nodes/{node_id}/revisions": {
         parameters: {
             query?: never;
@@ -713,7 +730,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Every revision of a node, oldest first */
+        /** Every revision of a node, oldest first; a removed node's too */
         get: operations["node_revisions_v1_projects__project_id__breakdown_nodes__node_id__revisions_get"];
         put?: never;
         post?: never;
@@ -6715,6 +6732,20 @@ export interface components {
             /** Scope */
             scope: string;
         };
+        /** Remove */
+        Remove: {
+            /** Below */
+            below: string[];
+            /** Reason */
+            reason?: string | null;
+        };
+        /** Removed */
+        Removed: {
+            /** Removed */
+            removed: string[];
+            /** Suggestions Closed */
+            suggestions_closed: number;
+        };
         /** RepositoryOption */
         RepositoryOption: {
             /** Default Branch */
@@ -11400,6 +11431,92 @@ export interface operations {
             };
             /** @description problem+json */
             428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    remove_node_v1_projects__project_id__breakdown_nodes__node_id__remove_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: string | null;
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                project_id: string;
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Remove"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Removed"];
+                };
+            };
+            /** @description problem+json */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

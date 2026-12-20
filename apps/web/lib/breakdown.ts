@@ -221,7 +221,9 @@ export const NEXT_STEP: Record<string, string> = {
   REMOTE_CHANGED_AGAIN: "Reload the page to see Jira's newer value, then decide.",
   VALUE_NOT_SUPPORTED: "Keep ours, or change the value in Jira.",
   FIX_IN_JIRA: "Change the issue type back in Jira, then check again.",
-  ISSUE_STILL_LINKED: "Check again: the issue is in Jira.",
+  ISSUE_STILL_LINKED: "If the issue is no longer wanted, delete it in Jira first.",
+  SUBTREE_CHANGED: "Reload the page to see what is below it now, then confirm again.",
+  PUBLISH_UNSETTLED: "Publish again, or ask a project admin to settle that item on the Publish page.",
 };
 
 /** Publish run and item states, and item codes, in plain words (INPROOM-49). */
@@ -283,6 +285,16 @@ export type Item = { text: string; cites?: number[]; assumption?: boolean };
 
 export function items(value: unknown): Item[] {
   return Array.isArray(value) ? (value as Item[]).filter((i) => i && typeof i.text === "string") : [];
+}
+
+/** Everything below an item, in tree order (INPROOM-344). `rows` are in tree order: parents come first. */
+export function belowOf(rows: BreakdownNode[], id: string): BreakdownNode[] {
+  const ids = new Set([id]);
+  return rows.filter((r) => {
+    if (!r.parent_id || !ids.has(r.parent_id)) return false;
+    ids.add(r.id);
+    return true;
+  });
 }
 
 /** Children of each parent (null: the roots), in the API's tree order. */

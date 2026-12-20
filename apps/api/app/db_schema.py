@@ -1901,8 +1901,13 @@ breakdown_nodes = Table(  # Epics, Stories and Subtasks of a draft tree
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     Column("updated_by", Text, nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    # INPROOM-344: out of the tree, and of everything computed from it; its history stays
+    Column("removed_at", DateTime(timezone=True)),
+    Column("removed_by", Text),
+    Column("removed_reason", Text),
     UniqueConstraint("tree_id", "ref", name="uq_breakdown_nodes_ref"),
     CheckConstraint("kind IN ('epic','story','subtask')", name="ck_breakdown_nodes_kind"),
+    CheckConstraint("(removed_at IS NULL) = (removed_by IS NULL)", name="ck_breakdown_nodes_removed"),
     CheckConstraint("origin IN ('user','ai','imported')", name="ck_breakdown_nodes_origin"),
     CheckConstraint("char_length(title) BETWEEN 1 AND 300", name="ck_breakdown_nodes_title"),
     CheckConstraint("char_length(original_description) <= 20000", name="ck_breakdown_nodes_description"),
@@ -1931,7 +1936,7 @@ breakdown_node_revisions = Table(  # insert-only: every change of a node
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     UniqueConstraint("node_id", "n", name="uq_breakdown_node_revisions_n"),
     CheckConstraint(
-        "cause IN ('user_create','user_edit','ai_accept','match_decision','jira_taken')",
+        "cause IN ('user_create','user_edit','ai_accept','match_decision','jira_taken','removed')",
         name="ck_breakdown_node_revisions_cause",
     ),
 )

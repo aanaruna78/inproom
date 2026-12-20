@@ -18,6 +18,8 @@ approval from before it is stale. A node matched to an existing issue (MIGRATION
 import hashlib
 import json
 import uuid
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
@@ -381,7 +383,9 @@ def unlink(
 
     def handler(conn: Connection) -> tuple[int, dict[str, Any]]:
         _, node, link, _ = _load(conn, request, principal, project_id, node_id, expected)
-        now = _read(request, principal, transports, project_id, link, published.issued(conn, [node])[node_id])
+        known = published.issued(conn, [node])[node_id]
+        with jira_reader(request, principal, transports, project_id, link["source_id"]) as read:
+            now = read(link, known)
         if now["state"] not in ("missing", "moved"):
             raise conflict(
                 "ISSUE_STILL_LINKED",
@@ -433,15 +437,16 @@ def unlink(
     return run_idempotent(principal.tenant_id, idempotency_key, fingerprint, handler)
 
 
-def _read(
+@contextmanager
+def jira_reader(
     request: Request,
     principal: Principal,
     transports: dict[str, Any],
     project_id: uuid.UUID,
-    link: dict[str, Any],
-    known: dict[str, Any],
-) -> dict[str, Any]:
-    """The link as Jira answers now. Any doubt is 503: nothing is unlinked on a guess."""
+    source_id: uuid.UUID,
+) -> Iterator[Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]]]:
+    """Gives `read(link, known)`: the link as Jira answers now. Any doubt is 503: nothing is unlinked or
+    removed on a guess."""
     from app.connectors.base import ProviderError
     from app.tools import writes
     from app.tools.jira_write import JiraWrite
@@ -450,14 +455,18 @@ def _read(
     down = ("TOOL_PROVIDER_UNAVAILABLE", "Jira cannot be checked")
     try:
         call = Call(request, principal, project_id, transports)
-        provider, source = JiraWrite._open(call, {"source_id": link["source_id"]})
+        provider, source = JiraWrite._open(call, {"source_id": source_id})
     except (writes.NotSent, writes.Refused) as exc:
         raise ApiError(503, *down, str(exc)) from None
+
+    def read(link: dict[str, Any], known: dict[str, Any]) -> dict[str, Any]:
+        issue = provider.get_issue(link["jira_key"], sorted({*rules.ALWAYS, *known["content"]}))
+        return rules.judge(link, known, source, issue)
+
     try:
         provider.get_project(source["jira_key"])  # an account that lost the project sees nothing: no proof
-        issue = provider.get_issue(link["jira_key"], sorted({*rules.ALWAYS, *known["content"]}))
+        yield read
     except ProviderError as exc:
         raise ApiError(503, *down, str(exc)) from None
     finally:
         provider.close()
-    return rules.judge(link, known, source, issue)

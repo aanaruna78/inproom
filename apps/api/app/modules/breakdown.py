@@ -287,7 +287,9 @@ def ordered(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def load_nodes(conn: Connection, tree_id: uuid.UUID | None) -> list[dict[str, Any]]:
     if tree_id is None:
         return []
-    rows = conn.execute(select(breakdown_nodes).where(breakdown_nodes.c.tree_id == tree_id)).mappings()
+    n = breakdown_nodes.c
+    stmt = select(breakdown_nodes).where(n.tree_id == tree_id, n.removed_at.is_(None))
+    rows = conn.execute(stmt).mappings()
     return ordered([dict(r) for r in rows])
 
 
@@ -408,9 +410,14 @@ def tree_body(conn: Connection, project: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def load_node(conn: Connection, project_id: uuid.UUID, node_id: uuid.UUID, *, lock: bool = False) -> dict:
+def load_node(
+    conn: Connection, project_id: uuid.UUID, node_id: uuid.UUID, *, lock: bool = False, removed: bool = False
+) -> dict:
+    """A node of the tree; `removed` finds one that was removed too, for its history (INPROOM-344)."""
     n = breakdown_nodes.c
     stmt = select(breakdown_nodes).where(n.project_id == project_id, n.id == node_id)
+    if not removed:
+        stmt = stmt.where(n.removed_at.is_(None))
     row = conn.execute(stmt.with_for_update() if lock else stmt).mappings().first()
     if row is None:
         raise ApiError(404, "BREAKDOWN_NODE_NOT_FOUND", "Not found", "No such breakdown node here")
@@ -773,13 +780,13 @@ def update_node(
 @router.get(
     BASE + "/nodes/{node_id}/revisions",
     response_model=list[NodeRevision],
-    summary="Every revision of a node, oldest first",
+    summary="Every revision of a node, oldest first; a removed node's too",
     responses={403: PROBLEM, 404: PROBLEM},
 )
 def node_revisions(request: Request, principal: CurrentPrincipal, project_id: uuid.UUID, node_id: uuid.UUID):
     with tenant_session(principal.tenant_id) as conn:
         access = authorize(conn, principal, request, "project.read", project_id)
-        node = load_node(conn, project_id, node_id)
+        node = load_node(conn, project_id, node_id, removed=True)
         seen = Seen(conn, access.project)
         r = breakdown_node_revisions.c
         rows = conn.execute(

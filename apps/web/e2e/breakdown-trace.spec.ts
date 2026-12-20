@@ -11,6 +11,8 @@ import { expect, test, type APIRequestContext, type Browser, type Page } from "@
  *    "Take Jira's value" changes the breakdown; "Keep ours" goes out with the next approved review.
  * 3) A person deletes an issue in Jira: it shows as missing, "Unlink" drops it and it reads as not in Jira.
  * 4) A viewer reads the same trace with no controls.
+ * 5) INPROOM-344: the Epic is not removed while its issues are in Jira. Once Jira no longer has one Story, that
+ *    Story is removed from the Breakdown page, and its requirement is a gap again.
  * Axe at each state; screenshots.
  */
 
@@ -271,4 +273,33 @@ test("trace a requirement to Jira and back; take, keep and publish; a deleted is
   await expect(dave.getByTestId("gap-not_published")).toContainText("requirement");
   await accessible(dave, "unlinked");
   await shot(dave, "trace-6-unlinked");
+
+  // 5) Removing: refused for the whole Epic, then the Story whose issue is deleted goes.
+  const sentBefore = (await inJira(request)).length;
+  await dave.goto(`/projects/${p.id}/breakdown`);
+  await dave.locator('[data-testid="node"][data-kind="epic"] > [data-testid="node-link"]').click();
+  await expect(dave.getByTestId("remove-below").getByRole("listitem")).toHaveCount(2);
+  await dave.getByTestId("remove-node").getByRole("button", { name: "Remove 3 items" }).click();
+  await expect(dave.getByTestId("remove-node-error")).toContainText("Nothing was removed. If the issue is no longer wanted, delete it in Jira first.");
+  await expect(dave.getByTestId("node")).toHaveCount(3);
+  await accessible(dave, "removal refused");
+  await shot(dave, "remove-1-refused");
+  expect((await request.post(`${FAKE_JIRA}/_fake/delete-issue`, { data: { key: first.published_key } })).status()).toBe(204);
+  await dave.goto(`/projects/${p.id}/breakdown/trace`);
+  await checkNow(dave);
+  await expect(dave.getByTestId("link-change")).toHaveAttribute("data-state", "missing");
+  await shot(dave, "remove-2-offered");
+  await dave.getByTestId("remove-link").getByRole("link", { name: "Remove the item" }).click();
+  await expect(dave.getByTestId("remove-published")).toContainText(first.published_key);
+  await dave.getByTestId("remove-node").getByLabel("Reason (optional)").fill("Dropped from the release");
+  await accessible(dave, "removal form");
+  await shot(dave, "remove-3-form");
+  await dave.getByTestId("remove-node").getByRole("button", { name: "Remove this Story" }).click();
+  await expect(dave.getByTestId("removed")).toContainText("The item was removed.");
+  await expect(dave.getByTestId("node")).toHaveCount(2);
+  await accessible(dave, "removed");
+  await shot(dave, "remove-4-removed");
+  expect(await inJira(request), "removing writes nothing").toHaveLength(sentBefore);
+  await dave.goto(`/projects/${p.id}/breakdown/trace`);
+  await expect(dave.getByTestId("gap-no_node")).toContainText("requirement 1");
 });
