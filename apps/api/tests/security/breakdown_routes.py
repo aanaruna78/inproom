@@ -38,13 +38,16 @@ ROUTES |= {
 LINK_DECISIONS = ("POST", "/v1/projects/{project_id}/breakdown/nodes/{node_id}/link/decisions")  # INPROOM-340
 UNLINK = ("POST", "/v1/projects/{project_id}/breakdown/nodes/{node_id}/link/unlink")
 ROUTES[LINK_DECISIONS] = ROUTES[UNLINK] = "project.requirements.edit"
+ROUTES[("GET", "/v1/projects/{project_id}/breakdown/trace")] = "project.read"  # INPROOM-341
+TRACE_CHECK = ("POST", "/v1/projects/{project_id}/breakdown/trace/check")
+ROUTES[TRACE_CHECK] = "project.requirements.edit"
 # The shared worlds' projects are NEW projects: authorized callers get 409 NOT_A_MIGRATION_PROJECT. Their Jira
 # write mode is read-only, so a submission's plan is blocked (409 PLAN_BLOCKED) and the tree is never locked.
 # The world's review is closed, so an authorized decision is 409 REVIEW_SETTLED, and publishing is refused by
 # its preflight (409 PUBLISH_PREFLIGHT_FAILED: nothing approved). The world's publish run has no items: 404.
 BUSINESS_RULE = {MATCH: "409", REVIEWS: "409", DECISION: "409", PUBLISH: "409", SETTLE: "404"}
 BUSINESS_RULE |= {LINK_DECISIONS: "404", UNLINK: "404"}  # the world's nodes are not in Jira
-ACCEPTED = {("POST", "/v1/projects/{project_id}/breakdown/runs")}
+ACCEPTED = {("POST", "/v1/projects/{project_id}/breakdown/runs"), TRACE_CHECK}
 
 
 def breakdown_body(method: str, path: str, jira_source_id: str) -> dict | None:

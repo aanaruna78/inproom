@@ -912,6 +912,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{project_id}/breakdown/trace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Trace each requirement from its source passage to its nodes and Jira issues, or back from a Jira key, with coverage gaps and what changed in Jira. Shows only what the reader may see now */
+        get: operations["get_trace_v1_projects__project_id__breakdown_trace_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/breakdown/trace/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask for every published node to be compared with its Jira issue now. Joins a check already queued. Never writes to Jira. Contributors */
+        post: operations["check_trace_v1_projects__project_id__breakdown_trace_check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects/{project_id}/code/files": {
         parameters: {
             query?: never;
@@ -3017,6 +3051,21 @@ export interface components {
              */
             self_approval: false;
         };
+        /** ApprovedBy */
+        ApprovedBy: {
+            /**
+             * Publish Run Id
+             * Format: uuid
+             */
+            publish_run_id: string;
+            /**
+             * Review Id
+             * Format: uuid
+             */
+            review_id: string;
+            /** Submission */
+            submission: number;
+        };
         /** AttemptOut */
         AttemptOut: {
             /** Attempt */
@@ -3213,6 +3262,28 @@ export interface components {
             status: string | null;
             /** Truncated */
             truncated: boolean;
+        };
+        /** BreakdownTrace */
+        BreakdownTrace: {
+            /** Baselines */
+            baselines: components["schemas"]["TraceBaseline"][];
+            /** Checked At */
+            checked_at: string | null;
+            /** Checking */
+            checking: boolean;
+            coverage: components["schemas"]["TraceCoverage"];
+            /** Next Cursor */
+            next_cursor: string | null;
+            /** Nodes */
+            nodes: components["schemas"]["TraceNode"][];
+            /** Requirements */
+            requirements: components["schemas"]["TraceRequirement"][];
+            /** States */
+            states: {
+                [key: string]: number;
+            };
+            /** Without Requirement */
+            without_requirement: components["schemas"]["TraceNode"][];
         };
         /** CallInfo */
         CallInfo: {
@@ -3429,6 +3500,11 @@ export interface components {
             ok: boolean;
             /** Reason */
             reason?: string | null;
+        };
+        /** CheckQueued */
+        CheckQueued: {
+            /** Queued */
+            queued: boolean;
         };
         /** CitationError */
         CitationError: {
@@ -6783,6 +6859,16 @@ export interface components {
             /** Withheld */
             withheld: boolean;
         };
+        /** RequirementRef */
+        RequirementRef: {
+            /**
+             * Baseline Id
+             * Format: uuid
+             */
+            baseline_id: string;
+            /** Requirement N */
+            requirement_n: number;
+        };
         /** ResolveRequest */
         ResolveRequest: {
             /** Citations */
@@ -8401,6 +8487,105 @@ export interface components {
             /** Truncated */
             truncated: boolean;
         };
+        /** TraceBaseline */
+        TraceBaseline: {
+            /**
+             * Approved At
+             * Format: date-time
+             */
+            approved_at: string;
+            /**
+             * Draft Id
+             * Format: uuid
+             */
+            draft_id: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Newest */
+            newest: boolean;
+            /** Revision */
+            revision: number;
+        };
+        /**
+         * TraceCitation
+         * @description The passage a requirement was written from, and where to open it in its draft's source view.
+         */
+        TraceCitation: {
+            /** Anchor */
+            anchor: string | null;
+            /** Changed */
+            changed: boolean;
+            /** Cited Revision */
+            cited_revision: number;
+            /** Current Revision */
+            current_revision: number | null;
+            /** Document Id */
+            document_id: string | null;
+            /**
+             * Draft Id
+             * Format: uuid
+             */
+            draft_id: string;
+            /** Heading */
+            heading: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "text" | "section";
+            /** Page */
+            page: number | null;
+            /** Paragraph */
+            paragraph: number | null;
+            /** Quote */
+            quote: string;
+            /** Title */
+            title: string | null;
+        };
+        /** TraceCoverage */
+        TraceCoverage: {
+            /** Not Published */
+            not_published: components["schemas"]["RequirementRef"][];
+            /** Requirements */
+            requirements: number;
+            /** Withheld */
+            withheld: number;
+            /** Without Node */
+            without_node: components["schemas"]["RequirementRef"][];
+        };
+        /** TraceNode */
+        TraceNode: {
+            approved_by: components["schemas"]["ApprovedBy"] | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Jira Key */
+            jira_key: string | null;
+            /** Jira Url */
+            jira_url: string | null;
+            /** Kind */
+            kind: string;
+            link: components["schemas"]["Link"] | null;
+            /** Parent Id */
+            parent_id: string | null;
+            /** Ref */
+            ref: string;
+            /** Requirements */
+            requirements: components["schemas"]["RequirementRef"][];
+            /** Title */
+            title: string;
+            /** Version */
+            version: number;
+            /** Withheld */
+            withheld: boolean;
+            /** Withheld Reason */
+            withheld_reason: string | null;
+        };
         /** TracePath */
         TracePath: {
             /** Freshness */
@@ -8414,6 +8599,28 @@ export interface components {
             label: string;
             /** Type */
             type: string;
+        };
+        /** TraceRequirement */
+        TraceRequirement: {
+            /**
+             * Baseline Id
+             * Format: uuid
+             */
+            baseline_id: string;
+            /** Citations */
+            citations: components["schemas"]["TraceCitation"][];
+            /** Kind */
+            kind: string | null;
+            /** Node Ids */
+            node_ids: string[];
+            /** Reason */
+            reason: string | null;
+            /** Requirement N */
+            requirement_n: number;
+            /** Text */
+            text: string | null;
+            /** Withheld */
+            withheld: boolean;
         };
         /** Tree */
         Tree: {
@@ -11962,6 +12169,115 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    get_trace_v1_projects__project_id__breakdown_trace_get: {
+        parameters: {
+            query?: {
+                baseline_id?: string | null;
+                requirement?: number | null;
+                jira_key?: string | null;
+                state?: ("unchecked" | "in_sync" | "changed" | "missing" | "moved" | "withheld" | "unlinked" | "no_node" | "not_published") | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BreakdownTrace"];
+                };
+            };
+            /** @description problem+json */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    check_trace_v1_projects__project_id__breakdown_trace_check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckQueued"];
+                };
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
             };
         };
     };

@@ -422,6 +422,31 @@
         "title": "Approvals",
         "type": "object"
       },
+      "ApprovedBy": {
+        "properties": {
+          "publish_run_id": {
+            "format": "uuid",
+            "title": "Publish Run Id",
+            "type": "string"
+          },
+          "review_id": {
+            "format": "uuid",
+            "title": "Review Id",
+            "type": "string"
+          },
+          "submission": {
+            "title": "Submission",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "review_id",
+          "submission",
+          "publish_run_id"
+        ],
+        "title": "ApprovedBy",
+        "type": "object"
+      },
       "AttemptOut": {
         "properties": {
           "attempt": {
@@ -944,6 +969,88 @@
           "finished_at"
         ],
         "title": "BranchSnapshot",
+        "type": "object"
+      },
+      "BreakdownTrace": {
+        "properties": {
+          "baselines": {
+            "items": {
+              "$ref": "#/components/schemas/TraceBaseline"
+            },
+            "title": "Baselines",
+            "type": "array"
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "checking": {
+            "title": "Checking",
+            "type": "boolean"
+          },
+          "coverage": {
+            "$ref": "#/components/schemas/TraceCoverage"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/TraceNode"
+            },
+            "title": "Nodes",
+            "type": "array"
+          },
+          "requirements": {
+            "items": {
+              "$ref": "#/components/schemas/TraceRequirement"
+            },
+            "title": "Requirements",
+            "type": "array"
+          },
+          "states": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "States",
+            "type": "object"
+          },
+          "without_requirement": {
+            "items": {
+              "$ref": "#/components/schemas/TraceNode"
+            },
+            "title": "Without Requirement",
+            "type": "array"
+          }
+        },
+        "required": [
+          "baselines",
+          "requirements",
+          "nodes",
+          "without_requirement",
+          "coverage",
+          "states",
+          "checked_at",
+          "checking",
+          "next_cursor"
+        ],
+        "title": "BreakdownTrace",
         "type": "object"
       },
       "CallInfo": {
@@ -1647,6 +1754,19 @@
           "ok"
         ],
         "title": "Check",
+        "type": "object"
+      },
+      "CheckQueued": {
+        "properties": {
+          "queued": {
+            "title": "Queued",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "queued"
+        ],
+        "title": "CheckQueued",
         "type": "object"
       },
       "CitationError": {
@@ -10771,6 +10891,25 @@
         "title": "RequirementItem",
         "type": "object"
       },
+      "RequirementRef": {
+        "properties": {
+          "baseline_id": {
+            "format": "uuid",
+            "title": "Baseline Id",
+            "type": "string"
+          },
+          "requirement_n": {
+            "title": "Requirement N",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "baseline_id",
+          "requirement_n"
+        ],
+        "title": "RequirementRef",
+        "type": "object"
+      },
       "ResolveRequest": {
         "properties": {
           "citations": {
@@ -14949,6 +15088,317 @@
         "title": "Trace",
         "type": "object"
       },
+      "TraceBaseline": {
+        "properties": {
+          "approved_at": {
+            "format": "date-time",
+            "title": "Approved At",
+            "type": "string"
+          },
+          "draft_id": {
+            "format": "uuid",
+            "title": "Draft Id",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "newest": {
+            "title": "Newest",
+            "type": "boolean"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "draft_id",
+          "revision",
+          "approved_at",
+          "newest"
+        ],
+        "title": "TraceBaseline",
+        "type": "object"
+      },
+      "TraceCitation": {
+        "description": "The passage a requirement was written from, and where to open it in its draft's source view.",
+        "properties": {
+          "anchor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anchor"
+          },
+          "changed": {
+            "title": "Changed",
+            "type": "boolean"
+          },
+          "cited_revision": {
+            "title": "Cited Revision",
+            "type": "integer"
+          },
+          "current_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Revision"
+          },
+          "document_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Id"
+          },
+          "draft_id": {
+            "format": "uuid",
+            "title": "Draft Id",
+            "type": "string"
+          },
+          "heading": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heading"
+          },
+          "kind": {
+            "enum": [
+              "text",
+              "section"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "page": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page"
+          },
+          "paragraph": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paragraph"
+          },
+          "quote": {
+            "title": "Quote",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "kind",
+          "draft_id",
+          "title",
+          "quote",
+          "paragraph",
+          "document_id",
+          "heading",
+          "page",
+          "anchor",
+          "cited_revision",
+          "current_revision",
+          "changed"
+        ],
+        "title": "TraceCitation",
+        "type": "object"
+      },
+      "TraceCoverage": {
+        "properties": {
+          "not_published": {
+            "items": {
+              "$ref": "#/components/schemas/RequirementRef"
+            },
+            "title": "Not Published",
+            "type": "array"
+          },
+          "requirements": {
+            "title": "Requirements",
+            "type": "integer"
+          },
+          "withheld": {
+            "title": "Withheld",
+            "type": "integer"
+          },
+          "without_node": {
+            "items": {
+              "$ref": "#/components/schemas/RequirementRef"
+            },
+            "title": "Without Node",
+            "type": "array"
+          }
+        },
+        "required": [
+          "requirements",
+          "withheld",
+          "without_node",
+          "not_published"
+        ],
+        "title": "TraceCoverage",
+        "type": "object"
+      },
+      "TraceNode": {
+        "properties": {
+          "approved_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApprovedBy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "jira_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jira Key"
+          },
+          "jira_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jira Url"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "link": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Link"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
+          "requirements": {
+            "items": {
+              "$ref": "#/components/schemas/RequirementRef"
+            },
+            "title": "Requirements",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          },
+          "withheld": {
+            "title": "Withheld",
+            "type": "boolean"
+          },
+          "withheld_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Withheld Reason"
+          }
+        },
+        "required": [
+          "id",
+          "ref",
+          "kind",
+          "title",
+          "version",
+          "parent_id",
+          "requirements",
+          "withheld",
+          "withheld_reason",
+          "jira_key",
+          "jira_url",
+          "approved_by",
+          "link"
+        ],
+        "title": "TraceNode",
+        "type": "object"
+      },
       "TracePath": {
         "properties": {
           "freshness": {
@@ -14987,6 +15437,83 @@
           "hops"
         ],
         "title": "TracePath",
+        "type": "object"
+      },
+      "TraceRequirement": {
+        "properties": {
+          "baseline_id": {
+            "format": "uuid",
+            "title": "Baseline Id",
+            "type": "string"
+          },
+          "citations": {
+            "items": {
+              "$ref": "#/components/schemas/TraceCitation"
+            },
+            "title": "Citations",
+            "type": "array"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "node_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Node Ids",
+            "type": "array"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "requirement_n": {
+            "title": "Requirement N",
+            "type": "integer"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          },
+          "withheld": {
+            "title": "Withheld",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "baseline_id",
+          "requirement_n",
+          "kind",
+          "text",
+          "citations",
+          "node_ids",
+          "withheld",
+          "reason"
+        ],
+        "title": "TraceRequirement",
         "type": "object"
       },
       "Tree": {
@@ -20664,6 +21191,220 @@
           }
         ],
         "summary": "Choose the Jira project the tree would be published to; pins its current schema. Contributors",
+        "tags": [
+          "breakdown"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/breakdown/trace": {
+      "get": {
+        "operationId": "get_trace_v1_projects__project_id__breakdown_trace_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "baseline_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Baseline Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "requirement",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Requirement"
+            }
+          },
+          {
+            "in": "query",
+            "name": "jira_key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Jira Key"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "unchecked",
+                    "in_sync",
+                    "changed",
+                    "missing",
+                    "moved",
+                    "withheld",
+                    "unlinked",
+                    "no_node",
+                    "not_published"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BreakdownTrace"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "problem+json"
+          },
+          "403": {
+            "description": "problem+json"
+          },
+          "404": {
+            "description": "problem+json"
+          },
+          "422": {
+            "description": "problem+json"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Trace each requirement from its source passage to its nodes and Jira issues, or back from a Jira key, with coverage gaps and what changed in Jira. Shows only what the reader may see now",
+        "tags": [
+          "breakdown"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/breakdown/trace/check": {
+      "post": {
+        "operationId": "check_trace_v1_projects__project_id__breakdown_trace_check_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckQueued"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "problem+json"
+          },
+          "404": {
+            "description": "problem+json"
+          },
+          "409": {
+            "description": "problem+json"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Ask for every published node to be compared with its Jira issue now. Joins a check already queued. Never writes to Jira. Contributors",
         "tags": [
           "breakdown"
         ]
