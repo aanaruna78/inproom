@@ -50,11 +50,11 @@ function Payload({ item }: { item: ReviewItem }) {
         </thead>
         <tbody>
           {Object.entries(fields).map(([k, v]) => {
-            const cn = v as { current?: unknown; new?: unknown };
+            const cn = v as { current?: unknown; new?: unknown; current_empty?: boolean };
             return (
               <tr key={k}>
                 <th scope="row">{k}</th>
-                <td className="pre">{cn.current == null ? "not known" : shownValue(cn.current)}</td>
+                <td className="pre">{cn.current == null ? (cn.current_empty ? "empty" : "not known") : shownValue(cn.current)}</td>
                 <td className="pre">{shownValue(cn.new)}</td>
               </tr>
             );

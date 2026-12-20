@@ -103,11 +103,18 @@ def _extra(fields: dict[str, Any]) -> dict[str, Any]:
 def reconcile(node: dict[str, Any], published: dict[str, Any]) -> dict[str, Any]:
     """INPROOM-334: a node published by an earlier approval, against what that publishing left in Jira
     (`published.content`). Unchanged: reuse its issue. Changed: update only the changed fields, each with the
-    published value as its current one. Returns `published` with `action` and `changed`."""
+    published value as its current one; a field taken out of the node is cleared (`new` null). A field never
+    published is `current_empty`: the adapter refuses the update if Jira holds a value (INPROOM-338).
+    Returns `published` with `action` and `changed`."""
     fields = node.get("fields") or {}
     now = {"summary": node["title"], "description": description(fields)} | _extra(fields)
     was = published["content"]
-    changed = {k: {"current": was.get(k), "new": v} for k, v in now.items() if was.get(k) != v}
+    changed: dict[str, Any] = {}
+    for k in sorted(now.keys() | was.keys()):
+        if now.get(k) != was.get(k):
+            changed[k] = {"current": was.get(k), "new": now.get(k)}
+            if was.get(k) is None:
+                changed[k]["current_empty"] = True
     return published | {"action": "update" if changed else "reuse", "changed": changed}
 
 

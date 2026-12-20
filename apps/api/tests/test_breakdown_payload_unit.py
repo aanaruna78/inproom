@@ -4,7 +4,7 @@ deterministically."""
 import json
 import uuid
 
-from app.breakdown import payload
+from app.breakdown import payload, published
 
 TARGET = {
     "schema": {
@@ -96,3 +96,33 @@ def test_items_name_the_requirements_they_were_written_from():
         {"baseline_id": b, "requirement_n": 2},
     ]
     assert out["items"][1]["source_refs"] == []
+
+
+def test_published_state_is_every_create_and_update_in_order():
+    """INPROOM-338: an update holds only its changed fields; the rest keep what was published before."""
+    create = {
+        "action": "create",
+        "title": "One",
+        "fields": {"project": {"key": "ABC"}, "issuetype": {"id": "1"}, "parent": {"key": "ABC-1"}}
+        | {"summary": "One", "description": "D", "a": "1", "b": "2"},
+    }
+    state = published.apply({}, create)
+    assert state == {"summary": "One", "description": "D", "a": "1", "b": "2"}
+    state = published.apply(
+        state, {"action": "update", "title": "Two", "fields": {"summary": {"current": "One", "new": "Two"}}}
+    )
+    assert state == {"summary": "Two", "description": "D", "a": "1", "b": "2"}
+    cleared = {"action": "update", "title": "Two", "fields": {"a": {"current": "1", "new": None}}}
+    assert published.apply(state, cleared) == {"summary": "Two", "description": "D", "b": "2"}
+
+
+def test_a_published_node_updates_only_what_changed_and_names_clears_and_first_values():
+    n = node("epic", "E-1", fields={"jira_fields": {"kept": "1", "added": "3"}})
+    was = {"summary": "E-1", "description": payload.description({}), "kept": "1", "dropped": "2"}
+    out = payload.reconcile(n, {"key": "ABC-1", "content": was})
+    assert out["action"] == "update" and out["changed"] == {
+        "added": {"current": None, "new": "3", "current_empty": True},
+        "dropped": {"current": "2", "new": None},
+    }
+    same = payload.reconcile(n, {"key": "ABC-1", "content": was | {"added": "3", "dropped": None}})
+    assert (same["action"], same["changed"]) == ("reuse", {})

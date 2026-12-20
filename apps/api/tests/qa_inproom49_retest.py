@@ -27,7 +27,6 @@ def approve_and_publish(e, po):
     return accepted.json(), bp.run(e, started.json()["id"])
 
 
-@pytest.mark.xfail(strict=True, reason="INPROOM-338: published state keeps only the newest update")
 def test_third_review_keeps_unchanged_published_fields_and_human_edits(selected):  # noqa: F811
     e = selected
     nodes, review, po = bp.accepted(e)

@@ -467,3 +467,51 @@ def test_a_newer_review_stops_the_run_even_if_it_got_past_the_lock(selected):
     out = bp.run(e, run_id)
     assert out["status"] == "stopped" and out["error"]["code"] == "APPROVAL_STALE", out
     assert len(e.jira.created()) == 1
+
+
+def test_many_review_cycles_send_only_each_cycles_changes_and_keep_human_edits(selected):
+    """INPROOM-338: what is in Jira is every earlier publishing in order, not only the newest update."""
+    e = selected
+    nodes, _, po = bp.accepted(e)
+    epic_id = nodes[0]["id"]
+    dev = member(e, "dave", "developer")
+
+    def cycle(**body):
+        node = next(n for n in bt.tree(e)["nodes"] if n["id"] == epic_id)
+        r = bt.edit(e, epic_id, node["version"], **body)
+        assert r.status_code == 200, r.text
+        sub = e.client.post(f"{bt.base(e)}/reviews", headers=dev)
+        assert sub.status_code == 201, sub.text
+        ok = d.decide(e, sub.json(), "accept", po)
+        assert ok.status_code == 200, ok.text
+        r = bp.publish(e, ok.json(), po)
+        assert r.status_code == 202, r.text
+        bp.drain(e)
+        out = bp.run(e, r.json()["id"])
+        return out, next(i for i in out["items"] if i["node_id"] == epic_id)
+
+    def puts():
+        return [w["fields"] for w in e.jira.writes if w["method"] == "PUT"]
+
+    fields = next(n for n in bt.tree(e)["nodes"] if n["id"] == epic_id)["fields"]
+    extra = {"customfield_901": "Core", "customfield_902": "Gold"}
+    run1, epic = cycle(title="Billing v1", fields=fields | {"jira_fields": extra})
+    assert run1["status"] == "finished" and puts() == [], run1
+    key = epic["jira_key"]
+    run2, _ = cycle(title="Billing v2")
+    assert run2["status"] == "finished" and puts() == [{"summary": "Billing v2"}], run2
+    # a person edits fields the later reviews do not change: they are never sent, so they are kept
+    e.jira.edit(key, description="By a person", customfield_901="By a person")
+    run3, _ = cycle(title="Billing v3")
+    assert run3["status"] == "finished" and puts()[1:] == [{"summary": "Billing v3"}], run3
+    # a field taken out of the node is cleared, and stays cleared in the state the next cycle starts from
+    run4, _ = cycle(fields=fields | {"jira_fields": {"customfield_901": "Core"}})
+    assert run4["status"] == "finished" and puts()[2:] == [{"customfield_902": None}], run4
+    # a field never published that a person filled in Jira: the update is refused
+    e.jira.edit(key, customfield_903="By a person")
+    late = {"customfield_901": "Core", "customfield_903": "Ours"}
+    _, item = cycle(fields=fields | {"jira_fields": late})
+    assert item["state"] == "failed" and item["code"] == "JIRA_CONFLICT", item
+    assert set(item["details"]["conflicts"]) == {"customfield_903"} and len(puts()) == 3
+    live = e.jira.find(key)[1]["fields"]
+    assert live["description"] == live["customfield_901"] == live["customfield_903"] == "By a person"

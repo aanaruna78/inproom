@@ -90,13 +90,23 @@ def _when(value: Any) -> datetime | None:
         return None
 
 
+def _empty(value: Any) -> bool:
+    return text_of(value) in (None, "", [], {})
+
+
 def conflicts(item: dict[str, Any], live: dict[str, Any]) -> dict[str, Any]:
     """The approved update's fields that changed in Jira since the approval saw them. Empty: none did."""
     out: dict[str, Any] = {}
     fields = live.get("fields") or {}
     for name, change in sorted((item.get("fields") or {}).items()):
         seen = change.get("current")
-        if seen is not None and text_of(fields.get(name)) != text_of(seen):
+        # null is "not known" (a matched issue's field outside the inventory), unless it is known to be empty
+        # (a published issue's field never published, INPROOM-338): then a live value is someone's edit
+        if seen is None and change.get("current_empty"):
+            differs = not _empty(fields.get(name))
+        else:
+            differs = seen is not None and text_of(fields.get(name)) != text_of(seen)
+        if differs:
             out[name] = {"approved_current": seen, "live": fields.get(name), "new": change.get("new")}
     seen_at, live_at = _when(item.get("seen_updated")), _when(fields.get("updated"))
     if seen_at and live_at and live_at > seen_at:  # INPROOM-335: any later instant, milliseconds too

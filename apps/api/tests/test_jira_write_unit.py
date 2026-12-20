@@ -56,3 +56,16 @@ def test_part_keys_and_retry_after():
     assert broker.proposal_item({"body": {"text": "x"}}, "E1") is None
     assert _retry_after(httpx.Response(429, headers={"retry-after": "42"})) == 42
     assert _retry_after(httpx.Response(429)) is None
+
+
+def test_a_value_where_the_field_is_known_to_be_empty_is_a_conflict():
+    """INPROOM-338: "not known" is not compared; "known to be empty" is."""
+    live = {"fields": {"labels": ["by-a-person"]}}
+    unknown = {"fields": {"labels": {"current": None, "new": ["x"]}}}
+    empty = {"fields": {"labels": {"current": None, "new": ["x"], "current_empty": True}}}
+    assert conflicts(unknown, live) == {}
+    assert conflicts(empty, live) == {
+        "labels": {"approved_current": None, "live": ["by-a-person"], "new": ["x"]}
+    }
+    for nothing in ({}, {"labels": None}, {"labels": []}, {"labels": ""}, {"labels": adf("")}):
+        assert conflicts(empty, {"fields": nothing}) == {}

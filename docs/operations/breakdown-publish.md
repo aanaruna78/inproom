@@ -99,7 +99,7 @@ Either way the instance hold is released and the job is enqueued. Audited as `br
 A review submitted after some of the tree is in Jira knows which nodes are there (INPROOM-334). A node an earlier approval created or updated is:
 
 - a **reuse** of its issue when it is as it was published (nothing is sent; the issue is checked);
-- an **update** of its issue when it was edited since, with only the changed fields. Each field's current value is the one that was published, so a person's edit in Jira since then is a `JIRA_CONFLICT`, never overwritten.
+- an **update** of its issue when it was edited since, with only the changed fields. Each field's current value is the one that was published, so a person's edit in Jira since then is a `JIRA_CONFLICT`, never overwritten. What was published is every earlier create and update applied in order (INPROOM-338), so a field no later update touched keeps its published value. A field taken out of the node is cleared in Jira. A field set for the first time is a conflict if Jira already holds a value, including one Jira filled by default: skip the item, or take the field out of the node.
 
 New nodes are created under their parents' real keys. So after a partial publish, correct the failed nodes, submit, approve and publish: the done items are reused and only the rest is sent. The approval being used is checked against the tree without its own run's publishing, so publishing never makes it stale midway.
 
