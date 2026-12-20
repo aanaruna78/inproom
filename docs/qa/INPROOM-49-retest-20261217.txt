@@ -1,0 +1,105 @@
+INPROOM-49 QA retest — 17 December 2026 (Asia/Kolkata)
+Verdict: original four defects PASS; story remains FAIL due new regression INPROOM-338.
+
+Baseline and method
+- Read docs/AGENTS.md again, all four fix notes and story hand-off/runbook.
+- Isolated checkout /tmp/inproom49-retest-20261217 at exact main SHA
+  ab2977248297a965a000cc1483321b8a65a6a0cc.
+- Independently verified successful CI 49779611119 on the exact tested SHA:
+  https://github.com/aanaruna78/inproom/actions/runs/49779611119
+- Committed original probes executed without xfail/skip markers.
+- Local QA PostgreSQL through 0051, object store, Keycloak, real API/runtime,
+  worker/broker/adapter and production Next build. ALL publishing writes targeted
+  fake Jira through local test transports/server. No real Jira writes.
+
+Executed results
+- Publishing/adapter suites plus original probes: 41 passed in 61.73s.
+- Related review/payload/plan/tree suites and original INPROOM-48 probes:
+  45 passed in 29.90s.
+- Publish route permission boundary/tenant isolation: 24 passed,
+  1031 unrelated deselected in 7.83s.
+- Schema consistency / forced RLS and policy presence: 2 passed,
+  12 deselected in 0.66s.
+- Playwright publish workflow: 1 passed, 29.8s test / 49.9s total, seven screenshots.
+- Ruff lint/format, web typecheck, OpenAPI/process contracts, RBAC docs and
+  generated web API types: passed.
+- New third-cycle regression probe: 1 failed in 2.21s. No setup errors.
+  New probe is Ruff/format clean.
+
+Original defects reverified for closure
+INPROOM-334 PASS: original failed-item edit/resubmit can now publish the corrected
+remainder; later review reconciles published items as reuse/update. Regression
+suite checks changed fields, real parent keys, no duplicate issues and human-edit
+conflicts after a later review. The separate third-cycle regression below is
+filed as INPROOM-338 rather than retaining the now-fixed original reproduction.
+
+INPROOM-335 PASS: original 500ms human description edit returns JIRA_CONFLICT
+instead of PUT. Timestamp comparison is strictly later, with no one-second gap.
+
+INPROOM-336 PASS: original project rate-limit probe creates only the Epic before
+the first Story waits. Updated regression verifies run-wide cooldown, no worker
+sleep, and resumption when due.
+
+INPROOM-337 PASS: original reused Epic-to-Story change fails with type validation,
+and descendants are blocked. New reuse/update payloads carry allowed issue types.
+Pre-fix approvals must be resubmitted to carry these new type metadata.
+
+New regression — INPROOM-338 (High, blocks INPROOM-49)
+Normal three-cycle workflow:
+1. Publish the original six-item tree.
+2. Change only Epic title to version2. Submit/approve/publish review2:
+   correctly sends only summary.
+3. A person changes that Epic's description in fake Jira. Change only the
+   breakdown title to version3 and submit/approve/publish review3.
+
+Actual: third review spuriously proposes description with current:null.
+A successful PUT sends summary AND an empty ADF description, erasing the human
+text. The run reports finished. Diagnostic evidence includes the third approved
+fields, exact new PUT, before human ADF and after erased ADF.
+
+Root: new published.load keeps only the newest done create/update payload;
+content(update) contains only that update's fields plus summary. A summary-only
+second update discards prior description and other unchanged field values.
+payload.reconcile treats missing values as null; adapter skips unknown-current
+comparisons and these updates have no seen_updated, allowing overwrite.
+
+Expected: rebuild complete published state by folding create/update deltas in
+order, retaining unchanged values and explicit clears, with own-run exclusion
+for freshness. Third title-only review should not send description and must
+preserve the person's Jira text. This is directly related to the INPROOM-334 fix and
+violates AC3 human edit protection and only-changed-fields publishing.
+
+Workflow / evidence
+Browser rechecked publish, failure/resume, viewer receipt, parent skip,
+MIGRATION conflict/skip and serious/critical axe checks; no separate manual
+all-screen visual or exhaustive keyboard sign-off.
+Evidence ZIP includes this report, original three probe modules, new
+qa_inproom49_retest.py, changed resilience tests, executed browser spec,
+api/review/role/schema/check/browser/independent logs and seven screenshots.
+
+Reproduce new failure
+Load local .env without printing credentials; set dedicated migrated
+INPROOM_TEST_DATABASE_URL and local INPROOM_OBJECTSTORE_URL. Clear INPROOM_MODELS
+and INPROOM_MODEL_ROUTES for fixture tests. From apps/api:
+uv run pytest -q tests/qa_inproom49_retest.py --tb=short
+Original/feature retest:
+uv run pytest -q tests/qa_inproom49.py tests/qa_inproom49_adapter.py tests/qa_inproom49_migration.py tests/test_jira_write_unit.py tests/test_jira_write_integration.py tests/test_breakdown_publish_integration.py tests/test_breakdown_publish_migration_integration.py tests/test_breakdown_publish_resilience_integration.py --tb=short
+Related regressions:
+uv run pytest -q tests/test_breakdown_payload_unit.py tests/test_breakdown_unit.py tests/test_breakdown_tree_integration.py tests/test_breakdown_review_diff_unit.py tests/test_breakdown_review_integration.py tests/test_breakdown_review_migration_integration.py tests/test_breakdown_review_reads_integration.py tests/test_breakdown_review_decisions_integration.py tests/test_breakdown_review_resilience_integration.py tests/security/test_breakdown_review_security.py tests/qa_inproom48.py --tb=short
+Browser with local fake/Keycloak configuration, from apps/web:
+npx playwright test breakdown-publish.spec.ts --reporter=list
+
+Limits / changes / disposition
+- Focused retest, not full daily repository suite/full role expansion or repeated
+  developer break round. No real Jira sandbox or paid model evaluation.
+  Per user steering, unavailable verification was not pursued.
+- Ordinary authorized engineering tests only, per AGENTS.md; no offensive or
+  intrusive assessment.
+- Added new QA regression probe and this report; ignored build evidence only.
+  Original workspace files preserved. No application code edits, commit, push or
+  deployment. Temporary Playwright servers, Keycloak forward and QA dependency
+  symlink cleaned up. QA checkout/DB retained for review.
+- Close original bugs334–337 based on passing reproductions; INPROOM-49 stays
+  In Progress blocked by338. Subtasks330–333 remain Done with updated QA notes.
+- Fix338, preserve full historical field state, add repeated-cycle regression
+  and rerun the new probe plus affected workflow before story closure.

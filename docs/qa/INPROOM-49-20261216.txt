@@ -1,0 +1,112 @@
+INPROOM-49 QA — 16 December 2026 (Asia/Kolkata)
+Verdict: FAIL. Story moved In Progress; four bugs linked as blockers.
+
+Baseline / setup
+- Initial Jira statuses confirmed: INPROOM-49 In Review, subtasks 330–333 Done.
+  Implementation subtasks remain Done with QA findings; bugs track fixes.
+- Read docs/AGENTS.md, story/ACs, QA hand-off and publishing runbook.
+- Isolated checkout /tmp/inproom49-qa-20261216 at exact main SHA
+  04324277901fd311425d1daf48f25aa1071d360c.
+- CI 49741983059 independently verified successful for this exact SHA:
+  https://github.com/aanaruna78/inproom/actions/runs/49741983059
+- Dedicated local QA PostgreSQL migrated from empty through 0051, object store,
+  Keycloak, real API/worker/broker/adapter and production Next build.
+  ALL publishing writes used local fake Jira through fixture transports or the
+  local fake server. No real Jira project was written.
+
+Executed validation
+- Delivered Jira write unit/integration, publishing integration, MIGRATION and
+  resilience suites: 36 passed, 1 deprecation warning in 59.65s.
+- Publish-route permission boundary and tenant isolation: 24 passed,
+  1031 unrelated deselected, 1 deprecation warning in 8.22s.
+- Schema consistency / forced RLS and policy presence: 2 passed,
+  12 deselected, 3 existing tooling warnings in 0.65s.
+- Playwright publish journey: 1 passed (33.5s test; 56.6s total).
+  Covers publication, midway failure and resume, viewer receipt, parent skip,
+  MIGRATION conflict and skip; serious/critical axe checks, seven screenshots.
+- Ruff/format, web typecheck, OpenAPI/process contracts, RBAC documentation and
+  generated web API types: passed.
+- Independent available functional checks: 4 failed in 10.57s; no setup errors.
+  Probe modules lint/format cleanly. Only fixture import formatting changed after
+  this run; test behavior unchanged.
+
+Bugs
+INPROOM-334 — High — New review cannot recover after partial publication.
+Inject 400 on third create: five nodes succeed, one fails. Correct the failed
+node, submit and approve a new review, then publish. It gets 409
+ITEM_ALREADY_PUBLISHED naming the five done nodes because the new review still
+lists them as creates. Later payloads need published-key reuse/update reconciliation.
+This is the known hand-off limit, recorded as an acceptance gap: the story promises
+edit/resubmit conflict recovery and new-review updates of published keys. The
+guard prevents duplicates, but blocks legitimate continuation of corrected work.
+
+INPROOM-335 — High — Same-second human edit is overwritten.
+Through the approved per-item broker/adapter, use seen_updated=10:00:00.100 and a
+live human description edited at 10:00:00.600. Description.current is null, as
+the documented review builder uses when current description is unknown.
+The one-second tolerance misses the newer timestamp; HTTP200 PUT overwrites
+the human ADF description. Probe records exact response, PUT and resulting ADF.
+These are controlled local fixture times, 500ms apart. Any strictly newer
+timestamp must conflict, with no PUT.
+
+INPROOM-336 — Medium — Rate limit does not pause the rest of the run.
+After creating the Epic, first Story receives 429 with Retry-After 120.
+Without advancing time, a sibling Story and its Subtask are created. Three
+issues exist instead of only the Epic. _next chooses another ready branch even
+though an item has a future retry_at. Agreed story scope says the whole run waits
+because it shares a Jira project rate limit. Existing regression expects the
+opposite; this requires implementation/test alignment or an explicit scope change.
+
+INPROOM-337 — Medium — Reused parent type is never checked.
+Approve reuse of a MIGRATION Epic and child work, then change its live type to
+Story while keeping its key/project. Reuse is marked done; children can proceed.
+Adapter requests issuetype but never validates it against the approved kind.
+Reject as an actionable type/parent change and block descendants.
+
+Acceptance assessment
+AC1: six-item parent ordering / ordinary duplicate requests covered by passed tests.
+AC2: normal MIGRATION reuse/update passes; changed parent type fails337.
+AC3: ordinary conflicts pass; sub-second edit fails335, edit/resubmit recovery334.
+AC4: ordinary gates and role/tenant cases pass.
+AC5/6: same-review failure resume, lookup, held settlement and restart tests pass.
+AC7: project-wide Retry-After behavior fails336; changed parent check fails337.
+AC8: normal receipts and sync-back pass; corrected-review continuation fails334.
+AC9: skip propagation and ordinary fixture trees covered; known recovery limit334.
+AC10: standard route/tenant checks pass; no extra intrusive assessment.
+AC11: automated browser/axe checks pass; no exhaustive manual certification.
+AC12: runbook, schema, audit/evidence-related regression assertions reviewed.
+
+Evidence / reproduction
+Probe files:
+apps/api/tests/qa_inproom49.py
+apps/api/tests/qa_inproom49_adapter.py
+apps/api/tests/qa_inproom49_migration.py
+Full response/PUT/state evidence: independent.txt.
+Bundle includes report, probes, migration/API/roles/schema/check/browser logs,
+executed browser spec and seven current screenshots.
+
+Load the project's local .env without printing credentials; point
+INPROOM_TEST_DATABASE_URL to a dedicated migrated local test database and
+INPROOM_OBJECTSTORE_URL to the local object store. Clear INPROOM_MODELS and
+INPROOM_MODEL_ROUTES for API fixture tests. From apps/api:
+uv run pytest -q tests/qa_inproom49.py tests/qa_inproom49_adapter.py tests/qa_inproom49_migration.py --tb=short
+uv run pytest -q tests/test_jira_write_unit.py tests/test_jira_write_integration.py tests/test_breakdown_publish_integration.py tests/test_breakdown_publish_migration_integration.py tests/test_breakdown_publish_resilience_integration.py --tb=short
+uv run pytest -q tests/security/test_rbac_matrix.py tests/security/test_tenant_isolation.py -k '/publish' --tb=short
+From apps/web, with the local fake provider/Keycloak settings:
+npx playwright test breakdown-publish.spec.ts --reporter=list
+
+Limits / changes / next steps
+- Per user preference, unavailable verification was not pursued. No real Jira
+  sandbox run, paid model eval, daily full repository suite, full role expansion
+  or repeated developer deliberate-break round. These are not claimed as passed.
+- Screenshots are automated captures; no separate all-screen manual visual or
+  exhaustive keyboard/accessibility sign-off.
+- Ordinary authorized engineering tests only, per AGENTS.md; no offensive or
+  intrusive assessment.
+- Added three QA probe modules and this report; ignored build evidence/logs/ZIP.
+  No application changes, commit, push or deployment. Initial workspace file
+  docs/qa/INPROOM-48-retest-20261216.txt preserved.
+- Temporary Playwright services, QA Keycloak forward and dependency symlink
+  removed after checks. Dedicated test DB/checkout retained for review.
+- Fix INPROOM-334–337 (or formally resolve any scope discrepancy), add regressions and
+  retest before closing INPROOM-49.

@@ -1,0 +1,89 @@
+INPROOM-48 / INPROOM-327–329 QA retest — 16 December 2026 (Asia/Kolkata)
+Verdict: PASS for the executed story scope. All three original failing probes pass.
+
+Baseline and setup
+- Tested checkout c6ed8baac2c0488e3af8e737c479bfb879399df5, initially clean.
+- Jira at start: INPROOM-48 and INPROOM-327, 328, 329 all In Review.
+- Reviewed story acceptance criteria, original QA report, bug fix evidence,
+  docs/AGENTS.md and docs/operations/breakdown-review.md.
+- Local Docker PostgreSQL, Keycloak and object store; migrations through 0050.
+  API fixtures use the freshly recreated dedicated inproom_test database.
+  Browser uses local development database, real API/auth and production web build.
+- Synthetic data and local fake Jira/model services; no live external publishing.
+- Independently verified CI success on this exact SHA:
+  https://github.com/aanaruna78/inproom/actions/runs/49721803131
+
+Executed results
+- API: 54 passed in 36.42s, including the three independent original probes,
+  delivered payload/diff/submission/reads/decisions/resilience tests, focused
+  authorization regression, and process approval/instance regression tests.
+- Review-route permission and tenant checks: 24 passed, 1007 unrelated cases
+  deselected, in 7.70s.
+- Database schema consistency and forced RLS/policy presence: 2 passed,
+  12 unrelated cases deselected, in 0.93s.
+- Playwright breakdown-review.spec.ts: 1 passed (12.1s test, 38.9s overall).
+  Eight screenshots captured; browser checks submit, payloads/counts, lock,
+  request changes with item comment, edit/resubmit diff, acceptance, stale
+  after edit, viewer controls, keyboard version links and serious/critical axe.
+- make lint contracts-check rbac-matrix-check: passed (Ruff lint/format,
+  TypeScript, OpenAPI/process schema and RBAC documentation).
+- npm run gen:api:check: passed; generated web API types match the contract.
+
+Bug verification
+- INPROOM-327 (fix 9da8712): original stale-decision probe passes. Regression
+  confirms unchanged submissions have equal version/hash but different
+  submission numbers; an old decision returns 409 APPROVAL_STALE, no approve
+  vote is written, missing submission is 422, and the current decision works.
+- INPROOM-328 (fix 6e88cb4): original older-approval probe passes. Regression
+  confirms a newer pending/rejected review supersedes the older approval,
+  the use-time denial is audited, the old read shows stale, and only fresh
+  acceptance of a subsequent review authorizes use again.
+- INPROOM-329 (fix 46308d3): original changed-document probe passes.
+  Regression confirms the proposal pins cited revision 1, replacement makes
+  acceptance return 409 APPROVAL_STALE, and a later submission returns
+  409 SOURCE_CHANGED with cited seq 1/current seq 2. pin_at preserves the
+  exact cited revision and checks revision ownership.
+
+Acceptance coverage
+AC1: payload unit and migration integration cases prove creates, updates,
+  reuse, ADF, parent references, required fields and counts; browser payload view.
+AC2: decision integration and browser prove accept/reject/request changes,
+  notes/item comments, unlock, resubmit and current submission binding.
+AC3/5: diff unit/reads/decisions and browser prove item/field changes,
+  unchanged items, requirement changes and partial edit diffs.
+AC4: original probes plus regression prove submission, latest review and source
+  revision freshness; delivered tests cover expiry, lost rights, hidden sources,
+  blocked plans and edited trees. Remote/schema-specific limits remain below.
+AC6/7: focused role/project/tenant checks, self-approval denial/audit and
+  existing hidden-source payload/diff withholding cases pass.
+AC8: idempotent retry/concurrent submission/decision/expiry tests pass;
+  actionable stale-source errors pass; browser asserts Jira only received reads.
+AC9: browser keyboard version links and serious/critical axe checks pass.
+AC10: reviewed linked implementation/tests, runbook and audit assertions.
+
+Reproduction and evidence
+Raw logs and eight browser screenshots:
+  build/qa-inproom48-retest-20261216/
+After loading local .env without printing it, clear INPROOM_MODELS and
+INPROOM_MODEL_ROUTES for fixture tests. Commands from apps/api:
+  uv run pytest -q tests/qa_inproom48.py tests/test_breakdown_payload_unit.py tests/test_breakdown_review_diff_unit.py tests/test_breakdown_review_integration.py tests/test_breakdown_review_migration_integration.py tests/test_breakdown_review_reads_integration.py tests/test_breakdown_review_decisions_integration.py tests/test_breakdown_review_resilience_integration.py tests/security/test_breakdown_review_security.py tests/test_process_approvals_integration.py tests/test_process_instances_integration.py --tb=short
+  uv run pytest -q tests/security/test_rbac_matrix.py tests/security/test_tenant_isolation.py -k '/reviews' --tb=short
+  uv run pytest -q tests/test_rls_integration.py -k 'code_schema_matches or rls_forced' --tb=short
+From apps/web, with local .env loaded:
+  npx playwright test breakdown-review.spec.ts --reporter=list
+  npm run gen:api:check
+From root:
+  make lint contracts-check rbac-matrix-check
+
+Limits and changes
+- Targeted retest; the full daily suite, full expanded role matrix, paid model
+  evaluation and live Jira publishing are outside this run. INPROOM-49 owns
+  publishing. No offensive/intrusive assessment or new deliberate-break round.
+- Remote Jira/schema changes are covered indirectly by plan blocking; direct
+  remote/schema refresh scenarios were not added or claimed here.
+- Accessibility result is the automated serious/critical axe threshold and
+  keyboard-link assertions in the existing journey, not exhaustive certification.
+- Existing non-failing warnings: Starlette/AnyIO deprecation, SQLAlchemy vector
+  reflection and computed-default warning; web CSS autoprefixer/color warnings.
+- Added this QA report only; no application code changes, commit, push or deploy.
+- User authorized closing items that pass; transition to Done follows QA evidence.
