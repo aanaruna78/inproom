@@ -1931,7 +1931,7 @@ breakdown_node_revisions = Table(  # insert-only: every change of a node
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     UniqueConstraint("node_id", "n", name="uq_breakdown_node_revisions_n"),
     CheckConstraint(
-        "cause IN ('user_create','user_edit','ai_accept','match_decision')",
+        "cause IN ('user_create','user_edit','ai_accept','match_decision','jira_taken')",
         name="ck_breakdown_node_revisions_cause",
     ),
 )
@@ -2188,6 +2188,7 @@ breakdown_link_decisions = Table(  # append-only: what a person decided about a 
     Column("choice", Text, nullable=False),
     Column("field", Text),  # none for an unlink
     Column("seen", JSONB),  # the Jira value they saw: the current value of the next review's update
+    Column("ours", JSONB),  # take: the node's value after it; nothing to send while the node still has it
     Column("reason", Text),
     Column("created_by", Text, nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=text("clock_timestamp()")),

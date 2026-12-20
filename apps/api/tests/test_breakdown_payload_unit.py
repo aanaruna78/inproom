@@ -126,3 +126,31 @@ def test_a_published_node_updates_only_what_changed_and_names_clears_and_first_v
     }
     same = payload.reconcile(n, {"key": "ABC-1", "content": was | {"added": "3", "dropped": None}})
     assert (same["action"], same["changed"]) == ("reuse", {})
+
+
+def test_a_taken_value_is_not_sent_until_the_node_changes_again():
+    n = node("epic", "E-1", fields={"description": "ours"})
+    ours = payload.description(n["fields"])
+    content = {"summary": "E-1", "description": "Jira's"}
+    was = {"key": "ABC-1", "content": content, "taken": {"description": ours}}
+    assert payload.reconcile(n, was)["action"] == "reuse"
+    n["fields"] = {"description": "edited"}
+    assert payload.reconcile(n, was)["changed"] == {
+        "description": {"current": "Jira's", "new": payload.description(n["fields"])}
+    }
+
+
+def test_a_parent_counts_only_where_inproom_knows_what_jira_has():
+    n = node("story", "S-1")
+    was = {"key": "ABC-2", "content": {"summary": "S-1", "description": payload.description({})}}
+    here = node("epic", "E-1") | {"published": {"key": "ABC-1", "action": "reuse"}}
+    new = node("epic", "E-2")
+    assert payload.reconcile(n, was, here)["action"] == "reuse"
+    assert payload.reconcile(n, was | {"parent": "ABC-1"}, here)["action"] == "reuse"
+    assert payload.reconcile(n, was | {"parent": "ABC-9"}, here)["changed"] == {
+        "parent": {"current": {"key": "ABC-9"}, "new": {"key": "ABC-1"}}
+    }
+    to = payload.reconcile(n, was | {"parent": "ABC-1"}, new)["changed"]["parent"]["new"]
+    assert to == {"ref": new["ref"]}
+    taken = was | {"parent": "ABC-9", "taken": {"parent": {"key": "ABC-1"}}}
+    assert payload.reconcile(n, taken, here)["action"] == "reuse"

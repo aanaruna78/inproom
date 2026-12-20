@@ -819,6 +819,7 @@ def plan_now(
     nodes = load_nodes(conn, tree["id"] if tree else None)
     seen = Seen(conn, project)
     earlier = published.load(conn, nodes, exclude)
+    by_id = {n["id"]: n for n in nodes}
     for n in nodes:
         n["validation"] = validate(n["kind"], n["fields"] or {}, target)
         shown = seen.node(n, n["field_origins"] or {})
@@ -830,7 +831,8 @@ def plan_now(
             else []
         )
         if n["id"] in earlier:
-            n["published"] = payloads.reconcile(n, earlier[n["id"]])
+            # in tree order, so the parent is already reconciled
+            n["published"] = payloads.reconcile(n, earlier[n["id"]], by_id.get(n["parent_id"]))
     extra: list[dict[str, str]] = []
     if project["mode"] == "MIGRATION":  # INPROOM-315: matched against the existing Jira scope
         from app.breakdown import match as mt

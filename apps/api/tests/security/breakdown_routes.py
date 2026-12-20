@@ -35,17 +35,25 @@ ROUTES |= {
     ("GET", "/v1/projects/{project_id}/breakdown/publish"): "project.read",
     ("GET", "/v1/projects/{project_id}/breakdown/publish/{publish_run_id}"): "project.read",
 }
+LINK_DECISIONS = ("POST", "/v1/projects/{project_id}/breakdown/nodes/{node_id}/link/decisions")  # INPROOM-340
+UNLINK = ("POST", "/v1/projects/{project_id}/breakdown/nodes/{node_id}/link/unlink")
+ROUTES[LINK_DECISIONS] = ROUTES[UNLINK] = "project.requirements.edit"
 # The shared worlds' projects are NEW projects: authorized callers get 409 NOT_A_MIGRATION_PROJECT. Their Jira
 # write mode is read-only, so a submission's plan is blocked (409 PLAN_BLOCKED) and the tree is never locked.
 # The world's review is closed, so an authorized decision is 409 REVIEW_SETTLED, and publishing is refused by
 # its preflight (409 PUBLISH_PREFLIGHT_FAILED: nothing approved). The world's publish run has no items: 404.
 BUSINESS_RULE = {MATCH: "409", REVIEWS: "409", DECISION: "409", PUBLISH: "409", SETTLE: "404"}
+BUSINESS_RULE |= {LINK_DECISIONS: "404", UNLINK: "404"}  # the world's nodes are not in Jira
 ACCEPTED = {("POST", "/v1/projects/{project_id}/breakdown/runs")}
 
 
 def breakdown_body(method: str, path: str, jira_source_id: str) -> dict | None:
     if "/breakdown" not in path:
         return None
+    if path.endswith("/link/decisions"):
+        return {"json": {"choice": "keep", "fields": {"summary": "0" * 64}}}
+    if path.endswith("/link/unlink"):
+        return {"json": {"reason": "matrix"}}
     if method == "POST" and path.endswith("/nodes"):
         return {"json": {"kind": "epic", "title": "Matrix epic"}}
     if method == "PATCH":

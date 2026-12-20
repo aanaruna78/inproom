@@ -497,7 +497,9 @@ def _request(client, method, path_template, tenant_ids: Tenant, headers):
         body := breakdown_routes.breakdown_body(method, path_template, tenant_ids.jira_source["id"])
     ) is not None:
         kwargs.update(body)
-        if method in ("PUT", "PATCH") or path_template.endswith(("/decision", "/match")):
+        if method in ("PUT", "PATCH") or path_template.endswith(
+            ("/decision", "/match", "/link/decisions", "/link/unlink")
+        ):
             kwargs["headers"]["If-Match"] = '"1"'
     elif path_template == "/v1/connections" and method == "POST":
         kwargs["json"] = {"display_name": f"x-{uuid.uuid4().hex[:6]}", "token": VALID_TOKEN}

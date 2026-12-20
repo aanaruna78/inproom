@@ -655,6 +655,40 @@ export interface paths {
         patch: operations["update_node_v1_projects__project_id__breakdown_nodes__node_id__patch"];
         trace?: never;
     };
+    "/v1/projects/{project_id}/breakdown/nodes/{node_id}/link/decisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Decide about changes made in Jira to a published node's issue, field by field: take Jira's value, or keep ours (proposed by the next review). Each field names the Jira value seen by its seen_sha256. Never writes to Jira. Contributors */
+        post: operations["decide_link_v1_projects__project_id__breakdown_nodes__node_id__link_decisions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/breakdown/nodes/{node_id}/link/unlink": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Drop a node's link to an issue that Jira confirms, now, is missing or moved. The next approved review creates it as a new issue. Never writes to Jira. Contributors */
+        post: operations["unlink_v1_projects__project_id__breakdown_nodes__node_id__link_unlink_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects/{project_id}/breakdown/nodes/{node_id}/match": {
         parameters: {
             query?: never;
@@ -3838,6 +3872,19 @@ export interface components {
             /** Previous Submission */
             previous_submission: number;
         };
+        /** Difference */
+        Difference: {
+            /** Choices */
+            choices: ("take" | "keep")[];
+            /** Field */
+            field: string;
+            /** Jira */
+            jira: unknown;
+            /** Published */
+            published: unknown;
+            /** Seen Sha256 */
+            seen_sha256: string;
+        };
         /** DirectoryUser */
         DirectoryUser: {
             /** Display Name */
@@ -4948,6 +4995,52 @@ export interface components {
              * @enum {string}
              */
             action: "activate" | "archive" | "restore";
+            /** Reason */
+            reason?: string | null;
+        };
+        /** Link */
+        Link: {
+            /** Checked At */
+            checked_at: string | null;
+            /** Differences */
+            differences: components["schemas"]["Difference"][];
+            /** Jira Key */
+            jira_key: string;
+            /** Moved To */
+            moved_to: string | null;
+            /**
+             * Node Id
+             * Format: uuid
+             */
+            node_id: string;
+            /** Node Version */
+            node_version: number;
+            /** Reason */
+            reason: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "unchecked" | "in_sync" | "changed" | "missing" | "moved" | "withheld" | "unlinked";
+            /** Status */
+            status: string | null;
+            /**
+             * Withheld
+             * @default false
+             */
+            withheld: boolean;
+        };
+        /** LinkDecision */
+        LinkDecision: {
+            /**
+             * Choice
+             * @enum {string}
+             */
+            choice: "take" | "keep";
+            /** Fields */
+            fields: {
+                [key: string]: string;
+            };
             /** Reason */
             reason?: string | null;
         };
@@ -8378,6 +8471,11 @@ export interface components {
             /** Trace Id */
             trace_id: string | null;
         };
+        /** Unlink */
+        Unlink: {
+            /** Reason */
+            reason?: string | null;
+        };
         /** Unresolved */
         Unresolved: {
             /** Key */
@@ -10857,6 +10955,171 @@ export interface operations {
             };
             /** @description problem+json */
             428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    decide_link_v1_projects__project_id__breakdown_nodes__node_id__link_decisions_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: string | null;
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                project_id: string;
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LinkDecision"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Link"];
+                };
+            };
+            /** @description problem+json */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    unlink_v1_projects__project_id__breakdown_nodes__node_id__link_unlink_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: string | null;
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                project_id: string;
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Unlink"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Link"];
+                };
+            };
+            /** @description problem+json */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -2781,6 +2781,44 @@
         "title": "DiffSincePrevious",
         "type": "object"
       },
+      "Difference": {
+        "properties": {
+          "choices": {
+            "items": {
+              "enum": [
+                "take",
+                "keep"
+              ],
+              "type": "string"
+            },
+            "title": "Choices",
+            "type": "array"
+          },
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "jira": {
+            "title": "Jira"
+          },
+          "published": {
+            "title": "Published"
+          },
+          "seen_sha256": {
+            "title": "Seen Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "published",
+          "jira",
+          "seen_sha256",
+          "choices"
+        ],
+        "title": "Difference",
+        "type": "object"
+      },
       "DirectoryUser": {
         "properties": {
           "display_name": {
@@ -5732,6 +5770,147 @@
           "action"
         ],
         "title": "LifecycleRequest",
+        "type": "object"
+      },
+      "Link": {
+        "properties": {
+          "checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "differences": {
+            "items": {
+              "$ref": "#/components/schemas/Difference"
+            },
+            "title": "Differences",
+            "type": "array"
+          },
+          "jira_key": {
+            "title": "Jira Key",
+            "type": "string"
+          },
+          "moved_to": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Moved To"
+          },
+          "node_id": {
+            "format": "uuid",
+            "title": "Node Id",
+            "type": "string"
+          },
+          "node_version": {
+            "title": "Node Version",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "state": {
+            "enum": [
+              "unchecked",
+              "in_sync",
+              "changed",
+              "missing",
+              "moved",
+              "withheld",
+              "unlinked"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "withheld": {
+            "default": false,
+            "title": "Withheld",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "node_id",
+          "node_version",
+          "jira_key",
+          "state",
+          "differences",
+          "status",
+          "moved_to",
+          "reason",
+          "checked_at"
+        ],
+        "title": "Link",
+        "type": "object"
+      },
+      "LinkDecision": {
+        "additionalProperties": false,
+        "properties": {
+          "choice": {
+            "enum": [
+              "take",
+              "keep"
+            ],
+            "title": "Choice",
+            "type": "string"
+          },
+          "fields": {
+            "additionalProperties": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "maxProperties": 40,
+            "minProperties": 1,
+            "title": "Fields",
+            "type": "object"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "choice",
+          "fields"
+        ],
+        "title": "LinkDecision",
         "type": "object"
       },
       "Location": {
@@ -14956,6 +15135,25 @@
         "title": "UnfinishedAttempt",
         "type": "object"
       },
+      "Unlink": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "title": "Unlink",
+        "type": "object"
+      },
       "Unresolved": {
         "properties": {
           "key": {
@@ -19105,6 +19303,231 @@
           }
         ],
         "summary": "Edit a node's title and contract fields; each field sent becomes a human field. Contributors",
+        "tags": [
+          "breakdown"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/breakdown/nodes/{node_id}/link/decisions": {
+      "post": {
+        "operationId": "decide_link_v1_projects__project_id__breakdown_nodes__node_id__link_decisions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "node_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Node Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Link"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "problem+json"
+          },
+          "403": {
+            "description": "problem+json"
+          },
+          "404": {
+            "description": "problem+json"
+          },
+          "409": {
+            "description": "problem+json"
+          },
+          "412": {
+            "description": "problem+json"
+          },
+          "422": {
+            "description": "problem+json"
+          },
+          "428": {
+            "description": "problem+json"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Decide about changes made in Jira to a published node's issue, field by field: take Jira's value, or keep ours (proposed by the next review). Each field names the Jira value seen by its seen_sha256. Never writes to Jira. Contributors",
+        "tags": [
+          "breakdown"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/breakdown/nodes/{node_id}/link/unlink": {
+      "post": {
+        "operationId": "unlink_v1_projects__project_id__breakdown_nodes__node_id__link_unlink_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "node_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Node Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Unlink"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Link"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "problem+json"
+          },
+          "403": {
+            "description": "problem+json"
+          },
+          "404": {
+            "description": "problem+json"
+          },
+          "409": {
+            "description": "problem+json"
+          },
+          "412": {
+            "description": "problem+json"
+          },
+          "422": {
+            "description": "problem+json"
+          },
+          "428": {
+            "description": "problem+json"
+          },
+          "503": {
+            "description": "problem+json"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Drop a node's link to an issue that Jira confirms, now, is missing or moved. The next approved review creates it as a new issue. Never writes to Jira. Contributors",
         "tags": [
           "breakdown"
         ]

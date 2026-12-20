@@ -22,7 +22,7 @@ import math
 import uuid
 from typing import Any
 
-from sqlalchemy import Connection, bindparam, insert, select, text
+from sqlalchemy import Connection, bindparam, func, insert, select, text
 from sqlalchemy.dialects.postgresql import JSONB
 
 from app import audit
@@ -251,6 +251,8 @@ def submit(
                 sources=sources,
                 sha256=sha,
                 proposer=actor.user_id,
+                # after the locks: in order with decisions a waiting submit came after (INPROOM-340)
+                at=func.clock_timestamp(),
             )
             .returning(process_proposals)
         )

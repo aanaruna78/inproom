@@ -361,7 +361,10 @@ def _part_body(
     write returned. Nothing else is ever added (INPROOM-330)."""
     item = proposal_item(p, part)
     assert item is not None  # checked before
-    parent = (item.get("fields") or {}).get("parent") if item.get("action") == "create" else None
+    fields = item.get("fields") or {}
+    parent = fields.get("parent") if item.get("action") in ("create", "update") else None
+    if item.get("action") == "update":  # INPROOM-340: an update may put its issue under a new parent
+        parent = (parent or {}).get("new")
     if not (isinstance(parent, dict) and "ref" in parent):
         return item
     issued = _issued(conn, p["id"], name, parent["ref"])
@@ -375,7 +378,10 @@ def _part_body(
             f"{part}'s parent {parent['ref']} is not in Jira yet: publish it first",
             parent_ref=parent["ref"],
         )
-    return item | {"fields": item["fields"] | {"parent": {"key": issued}}}
+    real: dict[str, Any] = {"key": issued}
+    if item["action"] == "update":
+        real = fields["parent"] | {"new": real}
+    return item | {"fields": fields | {"parent": real}}
 
 
 def _issued(conn: Connection, proposal_id: Any, name: str, part: str) -> str | None:

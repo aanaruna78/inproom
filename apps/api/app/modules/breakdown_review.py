@@ -22,7 +22,7 @@ from app.api_errors import ApiError, conflict
 from app.auth import CurrentPrincipal
 from app.authz import authorize, policy
 from app.breakdown import payload as payloads
-from app.breakdown import review_diff
+from app.breakdown import published, review_diff
 from app.breakdown.seen import WITHHELD_TITLE, Seen
 from app.db import tenant_session
 from app.db_schema import (
@@ -264,7 +264,13 @@ def current(
 def outdated(conn: Connection, project: dict[str, Any], p: dict[str, Any]) -> list[str]:
     """The breakdown's own reasons a submitted version no longer stands (INPROOM-325), beyond INPROOM-43's:
     the tree, the plan or the Jira payloads are not what was submitted any more. What this proposal's own
-    runs published does not count, so publishing it never makes it stale (INPROOM-334)."""
+    runs published does not count, so publishing it never makes it stale (INPROOM-334).
+    A decision about a Jira change does, even where the payload is the same: the part its own runs published
+    is not compared, so a kept value or an unlinked issue would not show there (INPROOM-340)."""
+    if published.decided_since(conn, project["id"], p["at"]):
+        return [
+            "someone decided about a change made in Jira after this version was submitted: submit it again"
+        ]
     now = current(conn, project, exclude=p)
     if now["tree"] is None or not now["nodes"]:
         return ["the tree is empty now"]

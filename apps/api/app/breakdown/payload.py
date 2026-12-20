@@ -88,7 +88,7 @@ def description(fields: dict[str, Any]) -> dict[str, Any]:
     return {"type": "doc", "version": 1, "content": content or [_paragraph(" ")]}
 
 
-def _parent(parent: dict[str, Any] | None) -> dict[str, Any] | None:
+def parent_of(parent: dict[str, Any] | None) -> dict[str, Any] | None:
     if parent is None:
         return None
     if key := issue_key(parent):
@@ -100,18 +100,25 @@ def _extra(fields: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in sorted((fields.get("jira_fields") or {}).items()) if str(v).strip()}
 
 
-def reconcile(node: dict[str, Any], published: dict[str, Any]) -> dict[str, Any]:
+def reconcile(
+    node: dict[str, Any], published: dict[str, Any], parent: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """INPROOM-334: a node published by an earlier approval, against what that publishing left in Jira
     (`published.content`). Unchanged: reuse its issue. Changed: update only the changed fields, each with the
     published value as its current one; a field taken out of the node is cleared (`new` null). A field never
     published is `current_empty`: the adapter refuses the update if Jira holds a value (INPROOM-338).
+    Where a person took Jira's value (`taken`, INPROOM-340), nothing is sent while the node still holds what
+    it held then. The parent (`parent`, the parent node) counts when INPROOM knows what Jira has.
     Returns `published` with `action` and `changed`."""
     fields = node.get("fields") or {}
     now = {"summary": node["title"], "description": description(fields)} | _extra(fields)
-    was = published["content"]
+    was, taken = dict(published["content"]), published.get("taken") or {}
+    if "parent" in published:
+        now |= {"parent": place} if (place := parent_of(parent)) else {}
+        was |= {"parent": {"key": published["parent"]}} if published["parent"] else {}
     changed: dict[str, Any] = {}
     for k in sorted(now.keys() | was.keys()):
-        if now.get(k) != was.get(k):
+        if now.get(k) != was.get(k) and not (k in taken and taken[k] == now.get(k)):
             changed[k] = {"current": was.get(k), "new": now.get(k)}
             if was.get(k) is None:
                 changed[k]["current_empty"] = True
@@ -186,7 +193,7 @@ def build(nodes: list[dict[str, Any]], target: dict[str, Any]) -> dict[str, Any]
             "summary": n["title"],
             "description": description(fields),
         }
-        if (p := _parent(parent)) is not None:
+        if (p := parent_of(parent)) is not None:
             body["parent"] = p
         body |= extra
         counts["fields_changed"] += len(body)

@@ -99,15 +99,17 @@ def conflicts(item: dict[str, Any], live: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     fields = live.get("fields") or {}
     for name, change in sorted((item.get("fields") or {}).items()):
-        seen = change.get("current")
+        seen, now = change.get("current"), fields.get(name)
+        if name == "parent":  # Jira answers with the whole parent issue: its key says which
+            now = {"key": now["key"]} if now else None
         # null is "not known" (a matched issue's field outside the inventory), unless it is known to be empty
         # (a published issue's field never published, INPROOM-338): then a live value is someone's edit
         if seen is None and change.get("current_empty"):
-            differs = not is_empty(fields.get(name))
+            differs = not is_empty(now)
         else:
-            differs = seen is not None and text_of(fields.get(name)) != text_of(seen)
+            differs = seen is not None and text_of(now) != text_of(seen)
         if differs:
-            out[name] = {"approved_current": seen, "live": fields.get(name), "new": change.get("new")}
+            out[name] = {"approved_current": seen, "live": now, "new": change.get("new")}
     seen_at, live_at = _when(item.get("seen_updated")), _when(fields.get("updated"))
     if seen_at and live_at and live_at > seen_at:  # INPROOM-335: any later instant, milliseconds too
         out["updated"] = {"approved_current": item["seen_updated"], "live": fields.get("updated")}
