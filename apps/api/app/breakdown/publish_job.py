@@ -165,6 +165,13 @@ def _next(conn: Connection, run: dict[str, Any]) -> tuple[dict[str, Any] | None,
     }
 
 
+def _check_links(conn: Connection, run: dict[str, Any]) -> None:
+    """INPROOM-339: the run ended, however it did: compare what it published with Jira."""
+    from app.breakdown import links
+
+    links.enqueue_all(conn, run["tenant_id"], run["project_id"])
+
+
 def _finish(conn: Connection, job: dict[str, Any], run: dict[str, Any], state: dict[str, Any], trace: str):
     from app.processes import runtime
 
@@ -183,6 +190,7 @@ def _finish(conn: Connection, job: dict[str, Any], run: dict[str, Any], state: d
         return {"waiting_until": state["wait_until"].isoformat()}
     if state["held"]:
         _set_run(conn, run, status="held")
+        _check_links(conn, run)
         queue.finish(conn, job, {"held": True})
         return {"held": True}
     status = "finished_with_failures" if state["failed"] else "finished"
@@ -202,6 +210,7 @@ def _finish(conn: Connection, job: dict[str, Any], run: dict[str, Any], state: d
                 mine = member_roles(conn, run["tenant_id"], run["project_id"], run["created_by"])
                 runtime.end_stage(conn, runtime.Actor(principal, mine, trace), row, "done", row["entry"])
     _event(conn, run, "breakdown.publish.finished", trace, {"status": status})
+    _check_links(conn, run)
     queue.finish(conn, job, {"status": status})
     return {"status": status}
 
@@ -321,11 +330,13 @@ def run_publish(ctx: JobContext) -> dict[str, Any]:
             if principal is None:
                 stop = {"code": "ACCESS_REVOKED", "message": "The publisher may no longer publish"}
                 _set_run(conn, run, status="stopped", error=stop)
+                _check_links(conn, run)
                 _event(conn, run, "breakdown.publish.stopped", trace, stop)
                 queue.finish(conn, job, stop)
                 return stop
             if stop := _superseded(conn, run):
                 _set_run(conn, run, status="stopped", error=stop)
+                _check_links(conn, run)
                 _event(conn, run, "breakdown.publish.stopped", trace, stop)
                 queue.finish(conn, job, stop)
                 return stop
@@ -381,6 +392,7 @@ def run_publish(ctx: JobContext) -> dict[str, Any]:
             )
             if stop is not None:
                 _set_run(conn, run, status="stopped", error=stop)
+                _check_links(conn, run)
                 _event(conn, run, "breakdown.publish.stopped", trace, stop)
                 queue.finish(conn, job, stop)
                 log.info("breakdown.publish.stopped", extra={"run": str(run["id"]), "code": stop["code"]})

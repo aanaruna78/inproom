@@ -591,7 +591,8 @@ sync_jobs = Table(
     Column("finished_at", DateTime(timezone=True)),
     CheckConstraint(
         "source_kind IN ('git','jira','confluence','connection','migration','derive','purge','sweep','code',"
-        "'embed', 'graph', 'process', 'audit_purge', 'requirements', 'breakdown', 'breakdown_publish')",
+        "'embed', 'graph', 'process', 'audit_purge', 'requirements', 'breakdown', 'breakdown_publish',"
+        "'breakdown_links')",
         name="ck_sync_jobs_kind",
     ),
     CheckConstraint("reason IN ('webhook','schedule','manual','recovery')", name="ck_sync_jobs_reason"),
@@ -619,7 +620,8 @@ source_sync_state = Table(
     PrimaryKeyConstraint("source_kind", "source_id", name="pk_source_sync_state"),
     CheckConstraint(
         "source_kind IN ('git','jira','confluence','connection','migration','derive','purge','sweep','code',"
-        "'embed', 'graph', 'process', 'audit_purge', 'requirements', 'breakdown', 'breakdown_publish')",
+        "'embed', 'graph', 'process', 'audit_purge', 'requirements', 'breakdown', 'breakdown_publish',"
+        "'breakdown_links')",
         name="ck_source_sync_state_kind",
     ),
 )
@@ -2136,4 +2138,65 @@ Index(
     "ix_breakdown_publish_items_run",
     breakdown_publish_items.c.tenant_id,
     breakdown_publish_items.c.run_id,
+)
+
+
+# INPROOM-339 / story INPROOM-50: published nodes and their Jira issues (migration 0052)
+breakdown_links = Table(
+    "breakdown_links",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")),
+    Column("tenant_id", UUID(as_uuid=True), ForeignKey("tenants.id"), nullable=False),
+    Column("project_id", UUID(as_uuid=True), ForeignKey("projects.id"), nullable=False),
+    Column("node_id", UUID(as_uuid=True), ForeignKey("breakdown_nodes.id"), nullable=False),
+    Column("source_id", UUID(as_uuid=True), nullable=False),  # the Jira project source it was published to
+    Column("jira_key", Text, nullable=False),
+    Column("issue_id", Text),  # Jira's own id: the same after a move; known from the first check
+    Column("state", Text, nullable=False, server_default=text("'unchecked'")),
+    _jsonb("baseline", "{}"),  # parent and type at the first check, where INPROOM did not write them
+    Column("live", JSONB),  # the tracked values last read; none while missing, moved or withheld
+    _jsonb("differences", "[]"),  # the tracked fields whose live value is not the published one
+    Column("live_updated", Text),
+    Column("live_status", Text),  # for information: never a difference
+    Column("moved_to", Text),
+    Column("reason", Text),
+    Column("checked_at", DateTime(timezone=True)),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    UniqueConstraint("node_id", name="uq_breakdown_links_node"),
+    CheckConstraint(
+        "state IN ('unchecked','in_sync','changed','missing','moved','withheld','unlinked')",
+        name="ck_breakdown_links_state",
+    ),
+)
+Index(
+    "ix_breakdown_links_source",
+    breakdown_links.c.tenant_id,
+    breakdown_links.c.project_id,
+    breakdown_links.c.source_id,
+    breakdown_links.c.issue_id,
+)
+
+breakdown_link_decisions = Table(  # append-only: what a person decided about a difference
+    "breakdown_link_decisions",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")),
+    Column("tenant_id", UUID(as_uuid=True), ForeignKey("tenants.id"), nullable=False),
+    Column("project_id", UUID(as_uuid=True), ForeignKey("projects.id"), nullable=False),
+    Column("node_id", UUID(as_uuid=True), ForeignKey("breakdown_nodes.id"), nullable=False),
+    Column("jira_key", Text, nullable=False),
+    Column("choice", Text, nullable=False),
+    Column("field", Text),  # none for an unlink
+    Column("seen", JSONB),  # the Jira value they saw: the current value of the next review's update
+    Column("reason", Text),
+    Column("created_by", Text, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=text("clock_timestamp()")),
+    CheckConstraint("choice IN ('take','keep','unlink')", name="ck_breakdown_link_decisions_choice"),
+    CheckConstraint("(choice = 'unlink') = (field IS NULL)", name="ck_breakdown_link_decisions_field"),
+)
+Index(
+    "ix_breakdown_link_decisions_node",
+    breakdown_link_decisions.c.tenant_id,
+    breakdown_link_decisions.c.node_id,
+    breakdown_link_decisions.c.created_at,
 )

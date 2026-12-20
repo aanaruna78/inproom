@@ -90,7 +90,7 @@ def _when(value: Any) -> datetime | None:
         return None
 
 
-def _empty(value: Any) -> bool:
+def is_empty(value: Any) -> bool:
     return text_of(value) in (None, "", [], {})
 
 
@@ -103,7 +103,7 @@ def conflicts(item: dict[str, Any], live: dict[str, Any]) -> dict[str, Any]:
         # null is "not known" (a matched issue's field outside the inventory), unless it is known to be empty
         # (a published issue's field never published, INPROOM-338): then a live value is someone's edit
         if seen is None and change.get("current_empty"):
-            differs = not _empty(fields.get(name))
+            differs = not is_empty(fields.get(name))
         else:
             differs = seen is not None and text_of(fields.get(name)) != text_of(seen)
         if differs:

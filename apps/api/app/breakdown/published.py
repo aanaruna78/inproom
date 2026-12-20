@@ -32,19 +32,18 @@ def apply(before: dict[str, Any], item: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in after.items() if v is not None}
 
 
-def load(
-    conn: Connection, nodes: list[dict[str, Any]], exclude: dict[str, Any] | None = None
-) -> dict[Any, dict[str, Any]]:
-    """{node_id: {key, content}} for the nodes some publishing created or updated. `exclude`: a proposal
-    row (instance_id, entry, version) whose own runs do not count."""
+def _history(
+    conn: Connection, nodes: list[dict[str, Any]], actions: tuple[str, ...], exclude: dict[str, Any] | None
+) -> list[dict[str, Any]]:
+    """Every done item of those nodes, oldest first, with its approved `item` and where it was sent."""
     ids = [n["id"] for n in nodes if n.get("published_key")]
     if not ids:
-        return {}
+        return []
     i, r = breakdown_publish_items.c, breakdown_publish_runs.c
     stmt = (
-        select(i.node_id, i.jira_key, r.instance_id, r.proposal_entry, r.proposal_version)
+        select(i.node_id, i.run_id, i.jira_key, r.instance_id, r.proposal_entry, r.proposal_version)
         .select_from(breakdown_publish_items.join(breakdown_publish_runs, r.id == i.run_id))
-        .where(i.node_id.in_(ids), i.state == "done", i.action.in_(("create", "update")))
+        .where(i.node_id.in_(ids), i.state == "done", i.action.in_(actions))
         .order_by(i.updated_at, i.id)
     )
     if exclude is not None:
@@ -57,23 +56,63 @@ def load(
                 )
             )
         )
-    rows = list(conn.execute(stmt).mappings())
+    rows = [dict(x) for x in conn.execute(stmt).mappings()]
     pp = process_proposals.c
-    bodies: dict[tuple[Any, int, int], dict[str, Any]] = {}
+    proposals: dict[tuple[Any, int, int], tuple[dict[str, Any], dict[str, Any]]] = {}
     for proposal in {(x["instance_id"], x["proposal_entry"], x["proposal_version"]) for x in rows}:
         inst, entry, version = proposal
-        body = conn.execute(
-            select(pp.body).where(
+        found = conn.execute(
+            select(pp.body, pp.target).where(
                 pp.instance_id == inst, pp.stage == "review", pp.entry == entry, pp.version == version
             )
-        ).scalar_one()
-        bodies[proposal] = {str(x.get("node_id")): x for x in body.get("items") or []}
+        ).one()
+        items = {str(x.get("node_id")): x for x in found.body.get("items") or []}
+        proposals[proposal] = (items, found.target or {})
+    out = []
+    for x in rows:
+        items, target = proposals[(x["instance_id"], x["proposal_entry"], x["proposal_version"])]
+        item = items.get(str(x["node_id"]))
+        if item is not None and x["jira_key"]:
+            out.append(x | {"item": item, "source_id": target.get("source_id")})
+    return out
+
+
+def load(
+    conn: Connection, nodes: list[dict[str, Any]], exclude: dict[str, Any] | None = None
+) -> dict[Any, dict[str, Any]]:
+    """{node_id: {key, content}} for the nodes some publishing created or updated. `exclude`: a proposal
+    row (instance_id, entry, version) whose own runs do not count."""
     out: dict[Any, dict[str, Any]] = {}
-    for x in rows:  # oldest first
-        item = bodies[(x["instance_id"], x["proposal_entry"], x["proposal_version"])].get(str(x["node_id"]))
-        if item is None or not x["jira_key"]:
-            continue
+    for x in _history(conn, nodes, ("create", "update"), exclude):
         before = out.get(x["node_id"])
         same = before is not None and before["key"] == x["jira_key"]  # another issue: nothing carries over
-        out[x["node_id"]] = {"key": x["jira_key"], "content": apply(before["content"] if same else {}, item)}
+        content = apply(before["content"] if before and same else {}, x["item"])
+        out[x["node_id"]] = {"key": x["jira_key"], "content": content}
+    return out
+
+
+def issued(conn: Connection, nodes: list[dict[str, Any]]) -> dict[Any, dict[str, Any]]:
+    """INPROOM-339: for every node in Jira, {key, source_id, content, parent, type}: the issue, the Jira
+    project source it was published to, and what INPROOM wrote. `parent` (a key) and `type` (an id) are only
+    there when INPROOM created the issue; `content` is empty for an issue that was only reused."""
+    content = load(conn, nodes)
+    out: dict[Any, dict[str, Any]] = {}
+    i = breakdown_publish_items.c
+    for x in _history(conn, nodes, ("create", "update", "reuse"), None):
+        key, item = x["jira_key"], x["item"]
+        before = out.get(x["node_id"])
+        row = before if before and before["key"] == key else {"key": key, "content": {}}
+        row = row | {"source_id": x["source_id"]}
+        if item["action"] == "create":
+            parent = item["fields"].get("parent") or {}
+            if "ref" in parent:  # created in the same run: its real key is that item's
+                parent = {
+                    "key": conn.execute(
+                        select(i.jira_key).where(i.run_id == x["run_id"], i.ref == parent["ref"])
+                    ).scalar_one_or_none()
+                }
+            row |= {"parent": parent.get("key"), "type": (item["fields"].get("issuetype") or {}).get("id")}
+        if (known := content.get(x["node_id"])) and known["key"] == key:
+            row["content"] = known["content"]
+        out[x["node_id"]] = row
     return out

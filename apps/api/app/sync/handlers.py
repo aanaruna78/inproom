@@ -252,6 +252,10 @@ def jira(ctx: JobContext) -> dict[str, Any]:
         for issue_id in deleted:
             _event(conn, ctx, "source.jira.issue.deleted", base | {"issue_id": issue_id})
         content = ingest.jira(conn, get_store(), ctx.tenant, source, issues, deleted, fields, ctx.job["id"])
+        # INPROOM-339: issues published from the breakdown are compared with what was published
+        from app.breakdown import links
+
+        links.after_sync(conn, source, [str(i["id"]) for i in changed], deleted, full)
         schema_changed = False
         if schema is not None:
             current = jira_sources._sources(conn, ctx.tenant, id=source["id"])[0]
