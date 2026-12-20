@@ -14,6 +14,37 @@ export type ItemDiff = components["schemas"]["ItemDiff"];
 export type PublishRun = components["schemas"]["PublishRun"];
 export type PublishItem = components["schemas"]["PublishItem"];
 export type PublishSummary = components["schemas"]["PublishSummary"];
+export type Trace = components["schemas"]["BreakdownTrace"];
+export type TraceNode = components["schemas"]["TraceNode"];
+export type TraceRequirement = components["schemas"]["TraceRequirement"];
+
+/** How a published item compares with its Jira issue (INPROOM-50), in plain words. */
+export const LINK_STATE: Record<string, string> = {
+  unchecked: "Not checked yet",
+  in_sync: "Same as Jira",
+  changed: "Changed in Jira",
+  missing: "Missing in Jira",
+  moved: "Moved in Jira",
+  withheld: "Restricted in Jira",
+  unlinked: "Unlinked",
+};
+/** The states a person has to settle. */
+export const LINK_ATTENTION = ["changed", "missing", "moved"];
+export const GAP_LABEL: Record<string, string> = { no_node: "No Story or Subtask", not_published: "Not in Jira yet" };
+
+/** A tracked Jira field's name for people; a custom field keeps its id. */
+export const linkField = (field: string) =>
+  ({ summary: "Title", description: "Description", parent: "Parent", issuetype: "Issue type" })[field] ?? field;
+
+/** A tracked value as text: a parent by its key, an option or issue type by its name. */
+export function linkValue(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "empty";
+  if (typeof value === "object") {
+    const v = value as { type?: string; key?: string; name?: string; value?: string; id?: string };
+    if (v.type !== "doc") return v.key ?? v.name ?? v.value ?? (v.id ? `type ${v.id}` : JSON.stringify(value));
+  }
+  return shownValue(value);
+}
 
 /** The breakdown review (INPROOM-48): statuses in plain words. */
 export const REVIEW_STATUS: Record<string, string> = {
@@ -182,6 +213,15 @@ export const NEXT_STEP: Record<string, string> = {
   SETTLE_KEY_MISMATCH: "That issue is not this item: check the key in Jira, or settle it as not sent.",
   SETTLE_KEY_REQUIRED: "Enter the issue key you found in Jira.",
   TOOL_PROVIDER_UNAVAILABLE: "Jira could not be reached: try again in a few minutes.",
+  // INPROOM-50: changes made in Jira
+  LINK_NOT_FOUND: "This item is not linked to a Jira issue any more: reload the page.",
+  MATCH_DECIDES: "Scan Jira again, then decide the match on the Breakdown page.",
+  LINK_WITHHELD: "Ask a project admin about access to its sources.",
+  NO_DIFFERENCE: "Someone already decided, or Jira matches again: reload the page.",
+  REMOTE_CHANGED_AGAIN: "Reload the page to see Jira's newer value, then decide.",
+  VALUE_NOT_SUPPORTED: "Keep ours, or change the value in Jira.",
+  FIX_IN_JIRA: "Change the issue type back in Jira, then check again.",
+  ISSUE_STILL_LINKED: "Check again: the issue is in Jira.",
 };
 
 /** Publish run and item states, and item codes, in plain words (INPROOM-49). */

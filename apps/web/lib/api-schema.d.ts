@@ -8982,6 +8982,8 @@ export interface components {
              * @enum {string}
              */
             kind: "epic" | "story" | "subtask";
+            /** Link State */
+            link_state?: string | null;
             /** Match */
             match: {
                 [key: string]: unknown;

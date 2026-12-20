@@ -15,6 +15,8 @@ import {
   DECISION_LABEL,
   items,
   KIND_LABEL,
+  LINK_ATTENTION,
+  LINK_STATE,
   LIST_FIELDS,
   MATCH_LABEL,
   nextStep,
@@ -222,6 +224,11 @@ function Nodes({
                 In Jira: {n.published_key}
               </span>
             )}
+            {n.link_state && LINK_ATTENTION.includes(n.link_state) && (
+              <Link className="chip warning" href={`${here}/trace?state=${n.link_state}`} data-testid="link-marker" data-state={n.link_state}>
+                {LINK_STATE[n.link_state]}
+              </Link>
+            )}
             {n.validation.length > 0 && (
               <span className="chip warning" data-testid="validation-marker">
                 {n.validation.length} to fix before publishing
@@ -402,6 +409,12 @@ export default async function BreakdownPage({
               </Link>
             </>
           )}
+        </p>
+      )}
+
+      {t.nodes.length > 0 && (
+        <p className="hint" data-testid="trace-link">
+          <Link href={`${here}/trace`}>Traceability</Link>: from each requirement to its Jira issues, and what changed in Jira since.
         </p>
       )}
 

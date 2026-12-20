@@ -16484,6 +16484,17 @@
             "title": "Kind",
             "type": "string"
           },
+          "link_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Link State"
+          },
           "match": {
             "anyOf": [
               {

@@ -55,7 +55,8 @@ def sync(e, mode="incremental"):
 
 
 def nodes_hash(e):
-    return json.dumps(bt.tree(e)["nodes"], sort_keys=True)
+    """Every node as it is read, but for what its link says about Jira."""
+    return json.dumps([n | {"link_state": None} for n in bt.tree(e)["nodes"]], sort_keys=True)
 
 
 def test_publishing_links_every_node_in_sync_and_its_own_webhook_ends_there(selected):
@@ -64,6 +65,7 @@ def test_publishing_links_every_node_in_sync_and_its_own_webhook_ends_there(sele
     got = links(e)
     assert set(got) == set(keys.values()) and {x["state"] for x in got.values()} == {"in_sync"}
     assert got[keys["Pay an invoice"]]["live"]["parent"] == keys["Billing portal"]
+    assert {n["link_state"] for n in bt.tree(e)["nodes"]} == {"in_sync"}  # what the Breakdown page marks
     sync(e, "full")
     before = jobs(e)
     writes = len(e.jira.writes)

@@ -28,6 +28,7 @@ from app.breakdown.seen import Seen
 from app.breakdown.validate import validate
 from app.db import tenant_session
 from app.db_schema import (
+    breakdown_links,
     breakdown_node_revisions,
     breakdown_nodes,
     breakdown_runs,
@@ -103,6 +104,7 @@ class Node(BaseModel):
     withheld_reason: str | None = None
     published_key: str | None = None  # INPROOM-331: the Jira issue it was published as
     published_at: datetime | None = None
+    link_state: str | None = None  # INPROOM-342: how it compares with that issue (in the tree read only)
 
 
 class Suggestion(BaseModel):
@@ -379,6 +381,11 @@ def tree_body(conn: Connection, project: dict[str, Any]) -> dict[str, Any]:
     )
     run = latest_run(conn, tree["id"] if tree else None)
     by_id = {n["id"]: n for n in nodes}
+    li = breakdown_links.c
+    states = {  # INPROOM-342: how each published node compares with its Jira issue
+        x.node_id: x.state
+        for x in conn.execute(select(li.node_id, li.state).where(li.node_id.in_(list(by_id))))
+    }
     return {
         "id": tree["id"] if tree else None,
         "project_id": project["id"],
@@ -394,7 +401,7 @@ def tree_body(conn: Connection, project: dict[str, Any]) -> dict[str, Any]:
             "schema_version": target["schema_version"],
             "pinned_schema_version": tree["schema_version"] if tree else None,
         },
-        "nodes": [node_body(n, target, seen) for n in nodes],
+        "nodes": [node_body(n | {"link_state": states.get(n["id"])}, target, seen) for n in nodes],
         "suggestions": [suggestion_body(r, by_id, seen) for r in parent_first([dict(r) for r in pending])],
         "latest_run": {k: run[k] for k in Run.model_fields} if run else None,
         "coverage": coverage(seen, run["baseline_id"], nodes) if run and run["baseline_id"] else None,

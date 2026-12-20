@@ -264,3 +264,53 @@ export async function settleItem(_prev: FormState, form: FormData): Promise<Form
   revalidatePath(publishPage(projectId));
   return { status: "success", message: outcome === "found" ? "Recorded as done. Publishing goes on." : "It will be sent once. Publishing goes on." };
 }
+
+const tracePage = (projectId: string) => `/projects/${projectId}/breakdown/trace`;
+
+/** Take Jira's value or keep ours for one field, naming the Jira value that was shown (INPROOM-50). */
+export async function decideLink(_prev: FormState, form: FormData): Promise<FormState> {
+  const projectId = str(form, "project_id");
+  const choice = str(form, "choice") as "take" | "keep";
+  const api = await apiClient(tracePage(projectId));
+  const { data, error, response } = await api.POST("/v1/projects/{project_id}/breakdown/nodes/{node_id}/link/decisions", {
+    params: {
+      path: { project_id: projectId, node_id: str(form, "node_id") },
+      header: { "If-Match": `"${str(form, "version")}"`, "Idempotency-Key": str(form, "idempotency_key") },
+    },
+    body: { choice, fields: { [str(form, "field")]: str(form, "seen") } },
+  });
+  if (error || !data) return failed(error, response.status);
+  revalidatePath(tracePage(projectId));
+  revalidatePath(page(projectId));
+  return { status: "success", message: choice === "take" ? "Jira's value was taken." : "Ours is kept: the next review proposes it." };
+}
+
+/** Drop the link to an issue Jira confirms is gone; the next approved review creates a new one. */
+export async function unlinkIssue(_prev: FormState, form: FormData): Promise<FormState> {
+  const projectId = str(form, "project_id");
+  const values = { reason: str(form, "reason") };
+  const api = await apiClient(tracePage(projectId));
+  const { data, error, response } = await api.POST("/v1/projects/{project_id}/breakdown/nodes/{node_id}/link/unlink", {
+    params: {
+      path: { project_id: projectId, node_id: str(form, "node_id") },
+      header: { "If-Match": `"${str(form, "version")}"`, "Idempotency-Key": str(form, "idempotency_key") },
+    },
+    body: { reason: values.reason.trim() || null },
+  });
+  if (error || !data) return failed(error, response.status, values);
+  revalidatePath(tracePage(projectId));
+  revalidatePath(page(projectId));
+  return { status: "success", message: "Unlinked. The next approved review creates a new issue." };
+}
+
+/** Compare every published item with Jira now. */
+export async function checkTrace(_prev: FormState, form: FormData): Promise<FormState> {
+  const projectId = str(form, "project_id");
+  const api = await apiClient(tracePage(projectId));
+  const { data, error, response } = await api.POST("/v1/projects/{project_id}/breakdown/trace/check", {
+    params: { path: { project_id: projectId } },
+  });
+  if (error || !data) return failed(error, response.status);
+  revalidatePath(tracePage(projectId));
+  return { status: "success", message: data.queued ? "Asked for a check. The time above changes when it ends." : "Nothing of this breakdown is in Jira yet." };
+}

@@ -709,7 +709,7 @@ def serve(port: int) -> None:
     Control endpoints (test-only): POST /_fake/reset, POST /_fake/access {"token","project","grant"},
     GET /_fake/health, GET /_fake/calls (every request so far: [{method, path}], INPROOM-316),
     POST /_fake/fault
-    and GET /_fake/writes (INPROOM-333).
+    and GET /_fake/writes (INPROOM-333). POST /_fake/delete-issue {"key"} (INPROOM-342).
     """
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -784,6 +784,9 @@ def serve(port: int) -> None:
                     times=int(data.get("times", 1)),
                     after=int(data.get("after", 0)),
                 )
+                return self._send(204, b"", {})
+            if self.path == "/_fake/delete-issue":  # INPROOM-342: {"key"}, a person deletes it in Jira
+                state["fake"].delete(json.loads(body)["key"])
                 return self._send(204, b"", {})
             if self.path == "/_fake/writes":  # INPROOM-333: every applied create and update, in order
                 writes = [{"method": w["method"], "key": w["key"]} for w in state["fake"].writes]
