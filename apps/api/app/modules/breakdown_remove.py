@@ -161,6 +161,109 @@ def _close_suggestions(conn: Connection, tree_id: uuid.UUID, gone: set[uuid.UUID
     return len(closing)
 
 
+def apply_remove(
+    conn: Connection,
+    principal: Principal,
+    request: Request,
+    transports: dict[str, Any],
+    project: dict[str, Any],
+    node_id: uuid.UUID,
+    expected: int,
+    payload: Remove,
+) -> dict[str, Any]:
+    """The removal, inside the caller's transaction; the caller authorized and checked the tree is editable.
+    Shared by the route and the bulk route (INPROOM-346)."""
+    node = load_node(conn, project["id"], node_id, lock=True)
+    tree = load_tree(conn, project["id"])
+    assert tree is not None
+    seen = Seen(conn, project)
+    _stale(node, expected, target_of(conn, project, tree["jira_source_id"]), seen)
+    r = breakdown_runs.c
+    if conn.execute(select(r.id).where(r.tree_id == tree["id"], r.status.in_(("queued", "running")))).first():
+        raise conflict("RUN_IN_PROGRESS", "Suggestions are being generated; wait for the run to finish")
+    nodes = _subtree(load_nodes(conn, tree["id"]), node_id)
+    below = [n["id"] for n in nodes if n["id"] != node_id]
+    if set(below) != set(payload.below):
+        raise ApiError(
+            409,
+            "SUBTREE_CHANGED",
+            "Conflict",
+            "What is below this item is not what you confirmed. Nothing was removed",
+            below=[str(i) for i in below],
+        )
+    if any(seen.why_not(n["source_refs"]) for n in nodes):
+        raise conflict(
+            "SOURCE_HIDDEN",
+            "One of these items was written from a source you may no longer see. Nothing was removed",
+        )
+    if unknown := _unsettled(conn, nodes):
+        raise conflict(
+            "PUBLISH_UNSETTLED",
+            f"{unknown['ref']} may be in Jira: its last write has no known result. Publish again or "
+            "settle it first",
+        )
+    now = _confirm_gone(conn, request, principal, transports, project, nodes, seen)
+    removal = uuid.uuid4()  # INPROOM-345: a restore brings back what this removal takes out, together
+    for n in nodes:
+        if n["id"] in now:
+            conn.execute(
+                insert(breakdown_link_decisions).values(
+                    tenant_id=principal.tenant_id,
+                    project_id=project["id"],
+                    node_id=n["id"],
+                    jira_key=n["published_key"],
+                    choice="unlink",
+                    reason=payload.reason,
+                    created_by=principal.user_id,
+                )
+            )
+            conn.execute(
+                update(breakdown_links)
+                .where(breakdown_links.c.node_id == n["id"])
+                .values(
+                    **now[n["id"]] | {"state": "unlinked"},
+                    checked_at=func.now(),
+                    updated_at=func.clock_timestamp(),
+                )
+            )
+        conn.execute(
+            update(breakdown_nodes)
+            .where(breakdown_nodes.c.id == n["id"])
+            .values(
+                removed_at=func.clock_timestamp(),
+                removed_by=principal.user_id,
+                removed_reason=payload.reason,
+                removal_id=removal,
+                published_key=None,
+                published_at=None,
+                published_run_id=None,
+                revision=n["revision"] + 1,
+                version=n["version"] + 1,
+                updated_by=principal.user_id,
+                updated_at=func.now(),
+            )
+        )
+        write_revision(conn, principal, n | {"revision": n["revision"] + 1}, "removed")
+        _record(
+            conn,
+            principal,
+            request,
+            "breakdown.node.removed",
+            project["id"],
+            "breakdown_node",
+            n["id"],
+            {
+                "kind": n["kind"],
+                "ref": n["ref"],
+                "with": str(node_id),  # the item the person removed
+                "jira_key": n["published_key"],
+                "jira": now[n["id"]]["state"] if n["id"] in now else None,
+            },
+        )
+    closed = _close_suggestions(conn, tree["id"], {n["id"] for n in nodes})
+    return Removed(removed=[n["id"] for n in nodes], suggestions_closed=closed).model_dump(mode="json")
+
+
 @router.post(
     BASE + "/nodes/{node_id}/remove",
     response_model=Removed,
@@ -185,99 +288,7 @@ def remove_node(
         project = access.project
         _writable(project)
         ensure_editable(conn, project_id)
-        node = load_node(conn, project_id, node_id, lock=True)
-        tree = load_tree(conn, project_id)
-        assert tree is not None
-        seen = Seen(conn, project)
-        _stale(node, expected, target_of(conn, project, tree["jira_source_id"]), seen)
-        r = breakdown_runs.c
-        if conn.execute(
-            select(r.id).where(r.tree_id == tree["id"], r.status.in_(("queued", "running")))
-        ).first():
-            raise conflict("RUN_IN_PROGRESS", "Suggestions are being generated; wait for the run to finish")
-        nodes = _subtree(load_nodes(conn, tree["id"]), node_id)
-        below = [n["id"] for n in nodes if n["id"] != node_id]
-        if set(below) != set(payload.below):
-            raise ApiError(
-                409,
-                "SUBTREE_CHANGED",
-                "Conflict",
-                "What is below this item is not what you confirmed. Nothing was removed",
-                below=[str(i) for i in below],
-            )
-        if any(seen.why_not(n["source_refs"]) for n in nodes):
-            raise conflict(
-                "SOURCE_HIDDEN",
-                "One of these items was written from a source you may no longer see. Nothing was removed",
-            )
-        if unknown := _unsettled(conn, nodes):
-            raise conflict(
-                "PUBLISH_UNSETTLED",
-                f"{unknown['ref']} may be in Jira: its last write has no known result. Publish again or "
-                "settle it first",
-            )
-        now = _confirm_gone(conn, request, principal, transports, project, nodes, seen)
-        removal = uuid.uuid4()  # INPROOM-345: a restore brings back what this removal takes out, together
-        for n in nodes:
-            if n["id"] in now:
-                conn.execute(
-                    insert(breakdown_link_decisions).values(
-                        tenant_id=principal.tenant_id,
-                        project_id=project_id,
-                        node_id=n["id"],
-                        jira_key=n["published_key"],
-                        choice="unlink",
-                        reason=payload.reason,
-                        created_by=principal.user_id,
-                    )
-                )
-                conn.execute(
-                    update(breakdown_links)
-                    .where(breakdown_links.c.node_id == n["id"])
-                    .values(
-                        **now[n["id"]] | {"state": "unlinked"},
-                        checked_at=func.now(),
-                        updated_at=func.clock_timestamp(),
-                    )
-                )
-            conn.execute(
-                update(breakdown_nodes)
-                .where(breakdown_nodes.c.id == n["id"])
-                .values(
-                    removed_at=func.clock_timestamp(),
-                    removed_by=principal.user_id,
-                    removed_reason=payload.reason,
-                    removal_id=removal,
-                    published_key=None,
-                    published_at=None,
-                    published_run_id=None,
-                    revision=n["revision"] + 1,
-                    version=n["version"] + 1,
-                    updated_by=principal.user_id,
-                    updated_at=func.now(),
-                )
-            )
-            write_revision(conn, principal, n | {"revision": n["revision"] + 1}, "removed")
-            _record(
-                conn,
-                principal,
-                request,
-                "breakdown.node.removed",
-                project_id,
-                "breakdown_node",
-                n["id"],
-                {
-                    "kind": n["kind"],
-                    "ref": n["ref"],
-                    "with": str(node_id),  # the item the person removed
-                    "jira_key": n["published_key"],
-                    "jira": now[n["id"]]["state"] if n["id"] in now else None,
-                },
-            )
-        closed = _close_suggestions(conn, tree["id"], {n["id"] for n in nodes})
-        return 200, Removed(removed=[n["id"] for n in nodes], suggestions_closed=closed).model_dump(
-            mode="json"
-        )
+        return 200, apply_remove(conn, principal, request, transports, project, node_id, expected, payload)
 
     path = (BASE + "/nodes/{node_id}/remove").format(project_id=project_id, node_id=node_id)
     fingerprint = request_fingerprint("POST", path, payload.model_dump(mode="json") | {"v": expected})

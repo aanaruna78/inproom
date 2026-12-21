@@ -760,6 +760,63 @@
         "title": "Baseline",
         "type": "object"
       },
+      "Batch": {
+        "additionalProperties": false,
+        "properties": {
+          "operations": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "edit": "#/components/schemas/EditOp",
+                  "move": "#/components/schemas/MoveOp",
+                  "remove": "#/components/schemas/RemoveOp",
+                  "restore": "#/components/schemas/RestoreOp"
+                },
+                "propertyName": "op"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/MoveOp"
+                },
+                {
+                  "$ref": "#/components/schemas/EditOp"
+                },
+                {
+                  "$ref": "#/components/schemas/RemoveOp"
+                },
+                {
+                  "$ref": "#/components/schemas/RestoreOp"
+                }
+              ]
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Operations",
+            "type": "array"
+          }
+        },
+        "required": [
+          "operations"
+        ],
+        "title": "Batch",
+        "type": "object"
+      },
+      "BatchResult": {
+        "properties": {
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/Done"
+            },
+            "title": "Results",
+            "type": "array"
+          }
+        },
+        "required": [
+          "results"
+        ],
+        "title": "BatchResult",
+        "type": "object"
+      },
       "Body_replace_document_v1_projects__project_id__requirements__draft_id__documents__document_id__put": {
         "properties": {
           "file": {
@@ -3077,6 +3134,46 @@
         "title": "DocumentLink",
         "type": "object"
       },
+      "Done": {
+        "properties": {
+          "node_id": {
+            "format": "uuid",
+            "title": "Node Id",
+            "type": "string"
+          },
+          "nodes": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Nodes",
+            "type": "array"
+          },
+          "op": {
+            "title": "Op",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "op",
+          "node_id",
+          "nodes",
+          "version"
+        ],
+        "title": "Done",
+        "type": "object"
+      },
       "Draft": {
         "properties": {
           "created_at": {
@@ -3595,6 +3692,56 @@
           "next"
         ],
         "title": "EdgePage",
+        "type": "object"
+      },
+      "EditOp": {
+        "additionalProperties": false,
+        "properties": {
+          "fields": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NodeFields"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "node_id": {
+            "format": "uuid",
+            "title": "Node Id",
+            "type": "string"
+          },
+          "op": {
+            "const": "edit",
+            "title": "Op",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "node_id",
+          "version",
+          "op"
+        ],
+        "title": "EditOp",
         "type": "object"
       },
       "EffectOut": {
@@ -7326,6 +7473,57 @@
         "title": "Move",
         "type": "object"
       },
+      "MoveOp": {
+        "additionalProperties": false,
+        "properties": {
+          "before": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before"
+          },
+          "node_id": {
+            "format": "uuid",
+            "title": "Node Id",
+            "type": "string"
+          },
+          "op": {
+            "const": "move",
+            "title": "Op",
+            "type": "string"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "node_id",
+          "version",
+          "op"
+        ],
+        "title": "MoveOp",
+        "type": "object"
+      },
       "MyPermissions": {
         "properties": {
           "approval_scopes": {
@@ -10566,6 +10764,55 @@
         "title": "Remove",
         "type": "object"
       },
+      "RemoveOp": {
+        "additionalProperties": false,
+        "properties": {
+          "below": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 5000,
+            "title": "Below",
+            "type": "array"
+          },
+          "node_id": {
+            "format": "uuid",
+            "title": "Node Id",
+            "type": "string"
+          },
+          "op": {
+            "const": "remove",
+            "title": "Op",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "below",
+          "node_id",
+          "version",
+          "op"
+        ],
+        "title": "RemoveOp",
+        "type": "object"
+      },
       "Removed": {
         "properties": {
           "removed": {
@@ -11134,6 +11381,50 @@
           "citation"
         ],
         "title": "Resolved",
+        "type": "object"
+      },
+      "RestoreOp": {
+        "additionalProperties": false,
+        "properties": {
+          "node_id": {
+            "format": "uuid",
+            "title": "Node Id",
+            "type": "string"
+          },
+          "op": {
+            "const": "restore",
+            "title": "Op",
+            "type": "string"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "node_id",
+          "version",
+          "op"
+        ],
+        "title": "RestoreOp",
+        "type": "object"
+      },
+      "Restored": {
+        "properties": {
+          "restored": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Restored",
+            "type": "array"
+          }
+        },
+        "required": [
+          "restored"
+        ],
+        "title": "Restored",
         "type": "object"
       },
       "Retention": {
@@ -19825,6 +20116,91 @@
         ]
       }
     },
+    "/v1/projects/{project_id}/breakdown/batch": {
+      "post": {
+        "operationId": "batch_v1_projects__project_id__breakdown_batch_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Batch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "problem+json"
+          },
+          "403": {
+            "description": "problem+json"
+          },
+          "404": {
+            "description": "problem+json"
+          },
+          "409": {
+            "description": "problem+json"
+          },
+          "412": {
+            "description": "problem+json"
+          },
+          "422": {
+            "description": "problem+json"
+          },
+          "503": {
+            "description": "problem+json"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Up to 200 moves, edits, removals and restores in one transaction: all of them or none. Each names the item's version when it runs; a refusal names its operation. Contributors",
+        "tags": [
+          "breakdown"
+        ]
+      }
+    },
     "/v1/projects/{project_id}/breakdown/nodes": {
       "post": {
         "operationId": "create_node_v1_projects__project_id__breakdown_nodes_post",
@@ -20606,6 +20982,107 @@
           }
         ],
         "summary": "Remove an item and everything below it, named in `below`. Refused while any of their Jira issues still exists: Jira is asked now. History is kept. Never writes to Jira. Contributors",
+        "tags": [
+          "breakdown"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/breakdown/nodes/{node_id}/restore": {
+      "post": {
+        "operationId": "restore_node_v1_projects__project_id__breakdown_nodes__node_id__restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "node_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Node Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Restored"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "problem+json"
+          },
+          "403": {
+            "description": "problem+json"
+          },
+          "404": {
+            "description": "problem+json"
+          },
+          "409": {
+            "description": "problem+json"
+          },
+          "412": {
+            "description": "problem+json"
+          },
+          "422": {
+            "description": "problem+json"
+          },
+          "428": {
+            "description": "problem+json"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Restore a removed item with everything removed together with it, last among its siblings. Published ones come back unlinked: the next approved review creates new issues. Contributors",
         "tags": [
           "breakdown"
         ]

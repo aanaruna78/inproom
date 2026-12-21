@@ -795,9 +795,12 @@ def _call(client, method, path, world: World, headers):
             kwargs["json"]["node_id"] = world.node
         if path.endswith(("/decision", "/match")):
             kwargs["headers"]["If-Match"] = '"1"'  # a fresh world for every decision expected to succeed
-        if method in ("PUT", "PATCH") or "/link/" in path or path.endswith(("/remove", "/move")):
+        if method in ("PUT", "PATCH") or "/link/" in path or path.endswith(("/remove", "/move", "/restore")):
             tree, nodes = breakdown_routes.current_versions(client, world.project["id"], world.owner)
             kwargs["headers"]["If-Match"] = f'"{tree if method == "PUT" else nodes[world.node]}"'
+        if path.endswith("/batch"):
+            _, nodes = breakdown_routes.current_versions(client, world.project["id"], world.owner)
+            kwargs["json"]["operations"][0] |= {"node_id": world.node, "version": nodes[world.node]}
     elif method == "POST" and path == "/v1/connections":
         kwargs["json"] = {"display_name": f"c-{uuid.uuid4().hex[:8]}", "token": VALID_TOKEN}
     elif method == "PUT" and path == "/v1/tenant/model-defaults":

@@ -621,6 +621,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{project_id}/breakdown/batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Up to 200 moves, edits, removals and restores in one transaction: all of them or none. Each names the item's version when it runs; a refusal names its operation. Contributors */
+        post: operations["batch_v1_projects__project_id__breakdown_batch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects/{project_id}/breakdown/nodes": {
         parameters: {
             query?: never;
@@ -751,6 +768,23 @@ export interface paths {
         put?: never;
         /** Remove an item and everything below it, named in `below`. Refused while any of their Jira issues still exists: Jira is asked now. History is kept. Never writes to Jira. Contributors */
         post: operations["remove_node_v1_projects__project_id__breakdown_nodes__node_id__remove_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/breakdown/nodes/{node_id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore a removed item with everything removed together with it, last among its siblings. Published ones come back unlinked: the next approved review creates new issues. Contributors */
+        post: operations["restore_node_v1_projects__project_id__breakdown_nodes__node_id__restore_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3236,6 +3270,16 @@ export interface components {
             /** Withheld */
             withheld: boolean;
         };
+        /** Batch */
+        Batch: {
+            /** Operations */
+            operations: (components["schemas"]["MoveOp"] | components["schemas"]["EditOp"] | components["schemas"]["RemoveOp"] | components["schemas"]["RestoreOp"])[];
+        };
+        /** BatchResult */
+        BatchResult: {
+            /** Results */
+            results: components["schemas"]["Done"][];
+        };
         /** Body_replace_document_v1_projects__project_id__requirements__draft_id__documents__document_id__put */
         Body_replace_document_v1_projects__project_id__requirements__draft_id__documents__document_id__put: {
             /**
@@ -4063,6 +4107,20 @@ export interface components {
              */
             document_id: string;
         };
+        /** Done */
+        Done: {
+            /**
+             * Node Id
+             * Format: uuid
+             */
+            node_id: string;
+            /** Nodes */
+            nodes: string[];
+            /** Op */
+            op: string;
+            /** Version */
+            version: number | null;
+        };
         /** Draft */
         Draft: {
             /**
@@ -4272,6 +4330,24 @@ export interface components {
             items: components["schemas"]["Edge"][];
             /** Next */
             next: number | null;
+        };
+        /** EditOp */
+        EditOp: {
+            fields?: components["schemas"]["NodeFields"] | null;
+            /**
+             * Node Id
+             * Format: uuid
+             */
+            node_id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "edit";
+            /** Title */
+            title?: string | null;
+            /** Version */
+            version: number;
         };
         /** EffectOut */
         EffectOut: {
@@ -5630,6 +5706,25 @@ export interface components {
             /** Parent Id */
             parent_id?: string | null;
         };
+        /** MoveOp */
+        MoveOp: {
+            /** Before */
+            before?: string | null;
+            /**
+             * Node Id
+             * Format: uuid
+             */
+            node_id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "move";
+            /** Parent Id */
+            parent_id?: string | null;
+            /** Version */
+            version: number;
+        };
         /** MyPermissions */
         MyPermissions: {
             /** Approval Scopes */
@@ -6799,6 +6894,25 @@ export interface components {
             /** Reason */
             reason?: string | null;
         };
+        /** RemoveOp */
+        RemoveOp: {
+            /** Below */
+            below: string[];
+            /**
+             * Node Id
+             * Format: uuid
+             */
+            node_id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "remove";
+            /** Reason */
+            reason?: string | null;
+            /** Version */
+            version: number;
+        };
         /** Removed */
         Removed: {
             /** Removed */
@@ -6987,6 +7101,26 @@ export interface components {
             record?: {
                 [key: string]: unknown;
             } | null;
+        };
+        /** RestoreOp */
+        RestoreOp: {
+            /**
+             * Node Id
+             * Format: uuid
+             */
+            node_id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "restore";
+            /** Version */
+            version: number;
+        };
+        /** Restored */
+        Restored: {
+            /** Restored */
+            restored: string[];
         };
         /**
          * Retention
@@ -11135,6 +11269,83 @@ export interface operations {
             };
         };
     };
+    batch_v1_projects__project_id__breakdown_batch_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Batch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchResult"];
+                };
+            };
+            /** @description problem+json */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     create_node_v1_projects__project_id__breakdown_nodes_post: {
         parameters: {
             query?: never;
@@ -11726,6 +11937,81 @@ export interface operations {
             };
             /** @description problem+json */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    restore_node_v1_projects__project_id__breakdown_nodes__node_id__restore_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: string | null;
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                project_id: string;
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Restored"];
+                };
+            };
+            /** @description problem+json */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            428: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -47,6 +47,9 @@ MOVE = ("POST", "/v1/projects/{project_id}/breakdown/nodes/{node_id}/move")  # I
 COPY = ("POST", "/v1/projects/{project_id}/breakdown/nodes/{node_id}/copy")
 ROUTES[MOVE] = ROUTES[COPY] = "project.requirements.edit"
 CREATED.add(COPY)
+RESTORE = ("POST", "/v1/projects/{project_id}/breakdown/nodes/{node_id}/restore")  # INPROOM-346
+BATCH = ("POST", "/v1/projects/{project_id}/breakdown/batch")
+ROUTES[RESTORE] = ROUTES[BATCH] = "project.requirements.edit"
 # The shared worlds' projects are NEW projects: authorized callers get 409 NOT_A_MIGRATION_PROJECT. Their Jira
 # write mode is read-only, so a submission's plan is blocked (409 PLAN_BLOCKED) and the tree is never locked.
 # The world's review is closed, so an authorized decision is 409 REVIEW_SETTLED, and publishing is refused by
@@ -55,6 +58,7 @@ BUSINESS_RULE = {MATCH: "409", REVIEWS: "409", DECISION: "409", PUBLISH: "409", 
 BUSINESS_RULE |= {LINK_DECISIONS: "404", UNLINK: "404"}  # the world's nodes are not in Jira
 BUSINESS_RULE[REMOVE] = "409"  # the world's Epic has a Story below it, which the body does not name
 BUSINESS_RULE[MOVE] = "422"  # the body names no sibling to go in front of (INVALID_POSITION)
+BUSINESS_RULE[RESTORE] = "409"  # the world's Epic is in the tree (NOT_REMOVED)
 ACCEPTED = {("POST", "/v1/projects/{project_id}/breakdown/runs"), TRACE_CHECK}
 
 
@@ -69,6 +73,13 @@ def breakdown_body(method: str, path: str, jira_source_id: str) -> dict | None:
         return {"json": {"before": "00000000-0000-0000-0000-000000000009"}}
     if path.endswith("/copy"):
         return {"json": {}}  # the world's Epic, alone, last at the top
+    if path.endswith("/restore"):
+        return {}
+    if path.endswith("/batch"):  # the caller names the world's Epic and its version
+        node = "00000000-0000-0000-0000-000000000009"
+        return {
+            "json": {"operations": [{"op": "edit", "node_id": node, "version": 1, "title": "World epic"}]}
+        }
     if path.endswith("/link/unlink"):
         return {"json": {"reason": "matrix"}}
     if method == "POST" and path.endswith("/nodes"):

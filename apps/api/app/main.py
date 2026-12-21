@@ -11,6 +11,7 @@ from app.me import router as me_router
 from app.modules.audit_evidence import router as audit_evidence_router
 from app.modules.audit_retention import router as audit_retention_router
 from app.modules.breakdown import router as breakdown_router
+from app.modules.breakdown_batch import router as breakdown_batch_router
 from app.modules.breakdown_links import router as breakdown_links_router
 from app.modules.breakdown_match import router as breakdown_match_router
 from app.modules.breakdown_move import router as breakdown_move_router
@@ -114,6 +115,7 @@ def create_app() -> FastAPI:
     app.include_router(breakdown_links_router)
     app.include_router(breakdown_remove_router)
     app.include_router(breakdown_move_router)
+    app.include_router(breakdown_batch_router)
     app.include_router(breakdown_trace_router)
     app.include_router(model_policy_router)
     app.include_router(webhooks_router)

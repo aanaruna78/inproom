@@ -742,6 +742,68 @@ def create_node(
     return run_idempotent(principal.tenant_id, idempotency_key, fingerprint, handler)
 
 
+def apply_edit(
+    conn: Connection,
+    principal: Principal,
+    request: Request,
+    project: dict[str, Any],
+    node_id: uuid.UUID,
+    expected: int,
+    payload: NodeUpdate,
+) -> tuple[dict[str, Any], dict[str, Any] | None, Seen]:
+    """The edit, inside the caller's transaction; the caller authorized and checked the tree is editable.
+    Shared by the route and the bulk route (INPROOM-346).
+    Returns (the node, the target, the reader's view)."""
+    row = load_node(conn, project["id"], node_id, lock=True)
+    tree = load_tree(conn, project["id"])
+    target = target_of(conn, project, tree["jira_source_id"] if tree else None)
+    seen = Seen(conn, project)
+    _stale(row, expected, target, seen)
+    sent = (
+        {
+            k: v
+            for k, v in payload.fields.model_dump(mode="json").items()
+            if k in payload.fields.model_fields_set
+        }
+        if payload.fields
+        else {}
+    )
+    fields = {**(row["fields"] or {}), **sent}
+    fields = {k: v for k, v in fields.items() if v is not None}
+    origins = {**(row["field_origins"] or {}), **dict.fromkeys(sent, "user")}
+    origins = {k: v for k, v in origins.items() if k in fields}
+    changed = sorted(sent) + (["title"] if payload.title is not None else [])
+    if not changed:
+        raise unprocessable("NOTHING_TO_CHANGE", "Send a title or at least one field")
+    conn.execute(
+        update(breakdown_nodes)
+        .where(breakdown_nodes.c.id == node_id)
+        .values(
+            title=(payload.title.strip() or payload.title) if payload.title is not None else row["title"],
+            fields=fields,
+            field_origins=origins,
+            validation=validate(row["kind"], fields, target),
+            revision=row["revision"] + 1,
+            version=row["version"] + 1,
+            updated_by=principal.user_id,
+            updated_at=func.now(),
+        )
+    )
+    row = load_node(conn, project["id"], node_id)
+    write_revision(conn, principal, row, "user_edit")
+    _record(
+        conn,
+        principal,
+        request,
+        "breakdown.node.updated",
+        project["id"],
+        "breakdown_node",
+        node_id,
+        {"changed": changed, "revision": row["revision"]},
+    )
+    return row, target, seen
+
+
 @router.patch(
     BASE + "/nodes/{node_id}",
     response_model=Node,
@@ -762,53 +824,8 @@ def update_node(
         access = authorize(conn, principal, request, EDIT, project_id, lock="no_key")
         _writable(access.project)
         ensure_editable(conn, project_id)
-        row = load_node(conn, project_id, node_id, lock=True)
-        tree = load_tree(conn, project_id)
-        target = target_of(conn, access.project, tree["jira_source_id"] if tree else None)
-        _stale(row, expected, target, Seen(conn, access.project))
-        sent = (
-            {
-                k: v
-                for k, v in payload.fields.model_dump(mode="json").items()
-                if k in payload.fields.model_fields_set
-            }
-            if payload.fields
-            else {}
-        )
-        fields = {**(row["fields"] or {}), **sent}
-        fields = {k: v for k, v in fields.items() if v is not None}
-        origins = {**(row["field_origins"] or {}), **dict.fromkeys(sent, "user")}
-        origins = {k: v for k, v in origins.items() if k in fields}
-        changed = sorted(sent) + (["title"] if payload.title is not None else [])
-        if not changed:
-            raise unprocessable("NOTHING_TO_CHANGE", "Send a title or at least one field")
-        conn.execute(
-            update(breakdown_nodes)
-            .where(breakdown_nodes.c.id == node_id)
-            .values(
-                title=(payload.title.strip() or payload.title) if payload.title is not None else row["title"],
-                fields=fields,
-                field_origins=origins,
-                validation=validate(row["kind"], fields, target),
-                revision=row["revision"] + 1,
-                version=row["version"] + 1,
-                updated_by=principal.user_id,
-                updated_at=func.now(),
-            )
-        )
-        row = load_node(conn, project_id, node_id)
-        write_revision(conn, principal, row, "user_edit")
-        _record(
-            conn,
-            principal,
-            request,
-            "breakdown.node.updated",
-            project_id,
-            "breakdown_node",
-            node_id,
-            {"changed": changed, "revision": row["revision"]},
-        )
-        body = node_body(row, target, Seen(conn, access.project))
+        row, target, seen = apply_edit(conn, principal, request, access.project, node_id, expected, payload)
+        body = node_body(row, target, seen)
     response.headers["ETag"] = f'"{body["version"]}"'
     return body
 

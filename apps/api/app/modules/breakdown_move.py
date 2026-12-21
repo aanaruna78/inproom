@@ -128,17 +128,79 @@ def place(
 
 
 def refused_audited(principal: Principal, request: Request, action: str, project_id, node_id, exc: ApiError):
+    """A business refusal (409, 412, 422) as a FAILED audit event; no `node_id`: the tree (a bulk request)."""
     if exc.status in AUDITED:
         audit.record_standalone(
             principal,
             action,
-            "breakdown_node",
-            str(node_id),
+            "breakdown_node" if node_id else "breakdown_tree",
+            str(node_id) if node_id else None,
             outcome="FAILED",
             trace_id=getattr(request.state, "trace_id", None),
             reason=f"{exc.code}: {exc.detail or exc.title}"[:500],
             project_id=project_id,
         )
+
+
+def apply_move(
+    conn: Connection,
+    principal: Principal,
+    request: Request,
+    project: dict[str, Any],
+    node_id: uuid.UUID,
+    expected: int,
+    payload: Move,
+) -> tuple[dict[str, Any], dict[str, Any] | None, Seen]:
+    """The move, inside the caller's transaction; the caller authorized and checked the tree is editable.
+    Shared by the route and the bulk route (INPROOM-346).
+    Returns (the node, the target, the reader's view)."""
+    tree = load_tree(conn, project["id"], lock=True)  # one position change at a time
+    row = load_node(conn, project["id"], node_id, lock=True)
+    assert tree is not None  # a node has a tree
+    target = target_of(conn, project, tree["jira_source_id"])
+    seen = Seen(conn, project)
+    _stale(row, expected, target, seen)
+    no_run(conn, tree["id"])
+    new_parent(conn, project["id"], tree["id"], row["kind"], payload.parent_id)
+    if payload.before == node_id:
+        raise unprocessable("INVALID_POSITION", "An item cannot go in front of itself")
+    position, was = place(conn, tree["id"], payload.parent_id, node_id, payload.before)
+    same_parent = payload.parent_id == row["parent_id"]
+    if same_parent and was.index(node_id) == position:
+        raise unprocessable("NOTHING_TO_CHANGE", "The item is already there")
+    if not same_parent:  # close the gap it leaves
+        rows = siblings(conn, tree["id"], row["parent_id"])
+        renumber(conn, rows, [r["id"] for r in rows if r["id"] != node_id])
+    conn.execute(
+        update(breakdown_nodes)
+        .where(breakdown_nodes.c.id == node_id)
+        .values(
+            parent_id=payload.parent_id,
+            position=position,
+            revision=row["revision"] + 1,
+            version=row["version"] + 1,
+            updated_by=principal.user_id,
+            updated_at=func.now(),
+        )
+    )
+    moved = load_node(conn, project["id"], node_id)
+    write_revision(conn, principal, moved, "user_move")
+    _record(
+        conn,
+        principal,
+        request,
+        "breakdown.node.moved",
+        project["id"],
+        "breakdown_node",
+        node_id,
+        {
+            "from_parent": str(row["parent_id"]) if row["parent_id"] else None,
+            "to_parent": str(payload.parent_id) if payload.parent_id else None,
+            "position": position,
+            "published_key": row["published_key"],
+        },
+    )
+    return moved, target, seen
 
 
 @router.post(
@@ -164,52 +226,7 @@ def move_node(
             project = access.project
             _writable(project)
             ensure_editable(conn, project_id)
-            tree = load_tree(conn, project_id, lock=True)  # one position change at a time
-            row = load_node(conn, project_id, node_id, lock=True)
-            assert tree is not None  # a node has a tree
-            target = target_of(conn, project, tree["jira_source_id"])
-            seen = Seen(conn, project)
-            _stale(row, expected, target, seen)
-            no_run(conn, tree["id"])
-            new_parent(conn, project_id, tree["id"], row["kind"], payload.parent_id)
-            if payload.before == node_id:
-                raise unprocessable("INVALID_POSITION", "An item cannot go in front of itself")
-            position, was = place(conn, tree["id"], payload.parent_id, node_id, payload.before)
-            same_parent = payload.parent_id == row["parent_id"]
-            if same_parent and was.index(node_id) == position:
-                raise unprocessable("NOTHING_TO_CHANGE", "The item is already there")
-            if not same_parent:  # close the gap it leaves
-                rows = siblings(conn, tree["id"], row["parent_id"])
-                renumber(conn, rows, [r["id"] for r in rows if r["id"] != node_id])
-            conn.execute(
-                update(breakdown_nodes)
-                .where(breakdown_nodes.c.id == node_id)
-                .values(
-                    parent_id=payload.parent_id,
-                    position=position,
-                    revision=row["revision"] + 1,
-                    version=row["version"] + 1,
-                    updated_by=principal.user_id,
-                    updated_at=func.now(),
-                )
-            )
-            moved = load_node(conn, project_id, node_id)
-            write_revision(conn, principal, moved, "user_move")
-            _record(
-                conn,
-                principal,
-                request,
-                "breakdown.node.moved",
-                project_id,
-                "breakdown_node",
-                node_id,
-                {
-                    "from_parent": str(row["parent_id"]) if row["parent_id"] else None,
-                    "to_parent": str(payload.parent_id) if payload.parent_id else None,
-                    "position": position,
-                    "published_key": row["published_key"],
-                },
-            )
+            moved, target, seen = apply_move(conn, principal, request, project, node_id, expected, payload)
             body = node_body(moved, target, seen)
     except ApiError as exc:
         refused_audited(principal, request, "breakdown.node.move_refused", project_id, node_id, exc)
