@@ -17,6 +17,21 @@ export type PublishSummary = components["schemas"]["PublishSummary"];
 export type Trace = components["schemas"]["BreakdownTrace"];
 export type TraceNode = components["schemas"]["TraceNode"];
 export type TraceRequirement = components["schemas"]["TraceRequirement"];
+/** An item as the paged reads return it (INPROOM-347/348): with its child count and, in lists spanning levels,
+ * its path. */
+export type Row = components["schemas"]["Row"];
+
+/** Trees up to this many items open fully; larger ones load the Epics first and open on demand (agreed
+ * 2026-12-21). */
+export const OPEN_FULLY_UP_TO = 200;
+
+/** One step of a path: "Epic › Story". */
+export const pathText = (row: { path?: { title: string }[] }) => (row.path ?? []).map((p) => p.title).join(" › ");
+
+/** The `open` list of the page's address with one id added or taken out. */
+export function toggled(open: string[], id: string): string {
+  return (open.includes(id) ? open.filter((o) => o !== id) : [...open, id]).join(",");
+}
 
 /** How a published item compares with its Jira issue (INPROOM-50), in plain words. */
 export const LINK_STATE: Record<string, string> = {
@@ -177,7 +192,7 @@ export const NEXT_STEP: Record<string, string> = {
   SUGGESTION_SETTLED: "Someone already decided on this suggestion: reload the page.",
   SUGGESTION_STALE: "The item changed after this was suggested: regenerate it to compare with the current version.",
   SOURCE_HIDDEN: "It was written from a source you can no longer see: generate again.",
-  NOTHING_TO_CHANGE: "Choose at least one field.",
+  NOTHING_TO_CHANGE: "Change something first.",
   NOT_A_MIGRATION_PROJECT: "Matching with Jira is for migration projects only.",
   NOTHING_TO_MATCH: "Everything is matched. Match a single item again from its panel.",
   CANNOT_MATCH: "Subtasks follow their Story: decide on the Story.",
@@ -224,6 +239,11 @@ export const NEXT_STEP: Record<string, string> = {
   ISSUE_STILL_LINKED: "If the issue is no longer wanted, delete it in Jira first.",
   SUBTREE_CHANGED: "Reload the page to see what is below it now, then confirm again.",
   PUBLISH_UNSETTLED: "Publish again, or ask a project admin to settle that item on the Publish page.",
+  // INPROOM-97: moving, copying, restoring and bulk changes
+  INVALID_POSITION: "Reload the page: the items around it changed.",
+  PARENT_REMOVED: "Restore the item above it first.",
+  NOT_REMOVED: "It is already in the tree: reload the page.",
+  BREAKDOWN_NODE_NOT_FOUND: "It was removed or moved meanwhile: reload the page.",
 };
 
 /** Publish run and item states, and item codes, in plain words (INPROOM-49). */

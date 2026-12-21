@@ -8,6 +8,9 @@
   is shown to them: never on its withheld title;
 - **removed items** (`removed=true`): newest removal first, for the page's Restore list.
 
+`kind=story` or `kind=subtask` without `parent` lists every item of that kind (the page's "Move to" choices).
+`GET …/breakdown/nodes/{node}` reads one item with its path (INPROOM-348).
+
 The whole-tree read (`GET …/breakdown`) stays for review and publishing.
 
 Permissions: `project.read`.
@@ -29,7 +32,7 @@ from app.authz import authorize
 from app.breakdown.seen import Seen
 from app.db import tenant_session
 from app.db_schema import breakdown_links, breakdown_nodes
-from app.modules.breakdown import BASE, PROBLEM, Node, load_tree, node_body, target_of
+from app.modules.breakdown import BASE, PROBLEM, Node, load_node, load_tree, node_body, target_of
 
 router = APIRouter(tags=["breakdown"])
 
@@ -110,6 +113,61 @@ def _paths(conn: Connection, rows: list[dict[str, Any]], seen: Seen) -> dict[uui
     return out
 
 
+def bodies(
+    conn: Connection,
+    project: dict[str, Any],
+    tree: dict[str, Any],
+    rows: list[dict[str, Any]],
+    seen: Seen,
+    *,
+    paths: bool,
+) -> list[dict[str, Any]]:
+    """Rows as the reader may see them, with child counts, link states and (for lists that span levels) the
+    path of each. A fixed number of queries."""
+    n = breakdown_nodes.c
+    ids = [r["id"] for r in rows]
+    children = dict(
+        conn.execute(
+            select(n.parent_id, func.count())
+            .where(n.parent_id.in_(ids), n.removed_at.is_(None))
+            .group_by(n.parent_id)
+        ).all()
+    )
+    li = breakdown_links.c
+    states = dict(conn.execute(select(li.node_id, li.state).where(li.node_id.in_(ids))).all())
+    steps = _paths(conn, rows, seen) if paths else {}
+    target = target_of(conn, project, tree["jira_source_id"])
+    items = []
+    for r in rows:
+        body = node_body(r | {"link_state": states.get(r["id"])}, target, seen)
+        items.append(
+            body
+            | {
+                "child_count": children.get(r["id"], 0),
+                "path": steps.get(r["id"], []),
+                "removed_at": r["removed_at"],
+                "removed_by": r["removed_by"],
+                "removed_reason": r["removed_reason"],
+            }
+        )
+    return items
+
+
+@router.get(
+    BASE + "/nodes/{node_id}",
+    response_model=Row,
+    summary="One item of the tree with its path and number of children (INPROOM-348)",
+    responses={403: PROBLEM, 404: PROBLEM},
+)
+def get_node(request: Request, principal: CurrentPrincipal, project_id: uuid.UUID, node_id: uuid.UUID):
+    with tenant_session(principal.tenant_id) as conn:
+        access = authorize(conn, principal, request, "project.read", project_id)
+        row = load_node(conn, project_id, node_id)
+        tree = load_tree(conn, project_id)
+        assert tree is not None
+        return bodies(conn, access.project, tree, [row], Seen(conn, access.project), paths=True)[0]
+
+
 @router.get(
     BASE + "/nodes",
     response_model=Page,
@@ -132,7 +190,9 @@ def list_nodes(
         raise ApiError(
             422, "INVALID_QUERY", "Unprocessable", "Search and the removed list cover the whole tree"
         )
-    mode = "removed" if removed else "search" if q is not None else "level"
+    # a kind below the top without a parent: every item of that kind, as a search without text (move targets)
+    every_of_kind = parent is None and kind in ("story", "subtask")
+    mode = "removed" if removed else "search" if q is not None or every_of_kind else "level"
     with tenant_session(principal.tenant_id) as conn:
         access = authorize(conn, principal, request, "project.read", project_id)
         project = access.project
@@ -213,30 +273,6 @@ def list_nodes(
         except ValueError as exc:  # a cursor whose values do not parse
             raise ApiError(400, "INVALID_CURSOR", "Bad request", "That cursor is not from this list") from exc
         rows, more = found[:limit], len(found) > limit
-        ids = [r["id"] for r in rows]
-        children = dict(
-            conn.execute(
-                select(n.parent_id, func.count())
-                .where(n.parent_id.in_(ids), n.removed_at.is_(None))
-                .group_by(n.parent_id)
-            ).all()
-        )
-        li = breakdown_links.c
-        states = dict(conn.execute(select(li.node_id, li.state).where(li.node_id.in_(ids))).all())
-        paths = _paths(conn, rows, seen) if mode != "level" else {}
-        target = target_of(conn, project, tree["jira_source_id"])
-        items = []
-        for r in rows:
-            body = node_body(r | {"link_state": states.get(r["id"])}, target, seen)
-            items.append(
-                body
-                | {
-                    "child_count": children.get(r["id"], 0),
-                    "path": paths.get(r["id"], []),
-                    "removed_at": r["removed_at"],
-                    "removed_by": r["removed_by"],
-                    "removed_reason": r["removed_reason"],
-                }
-            )
+        items = bodies(conn, project, tree, rows, seen, paths=mode != "level")
         page = Page(items=items, next_cursor=_encode(mode, key(rows[-1])) if more else None)
         return page.model_dump(mode="json")

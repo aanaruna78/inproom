@@ -16203,6 +16203,11 @@
             "title": "Mode",
             "type": "string"
           },
+          "node_count": {
+            "default": 0,
+            "title": "Node Count",
+            "type": "integer"
+          },
           "nodes": {
             "items": {
               "$ref": "#/components/schemas/app__modules__breakdown__Node"
@@ -20391,6 +20396,7 @@
     },
     "/v1/projects/{project_id}/breakdown": {
       "get": {
+        "description": "`include_nodes=false` leaves the items out (INPROOM-348): a large tree is read a page at a time from\n`GET \u2026/breakdown/nodes`; suggestions, the latest run and coverage stay.",
         "operationId": "get_tree_v1_projects__project_id__breakdown_get",
         "parameters": [
           {
@@ -20401,6 +20407,16 @@
               "format": "uuid",
               "title": "Project Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_nodes",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Include Nodes",
+              "type": "boolean"
             }
           }
         ],
@@ -20742,6 +20758,68 @@
       }
     },
     "/v1/projects/{project_id}/breakdown/nodes/{node_id}": {
+      "get": {
+        "operationId": "get_node_v1_projects__project_id__breakdown_nodes__node_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "node_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Node Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Row"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "problem+json"
+          },
+          "404": {
+            "description": "problem+json"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "One item of the tree with its path and number of children (INPROOM-348)",
+        "tags": [
+          "breakdown"
+        ]
+      },
       "patch": {
         "operationId": "update_node_v1_projects__project_id__breakdown_nodes__node_id__patch",
         "parameters": [

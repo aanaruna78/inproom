@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { createContext, useActionState, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { initialFormState, type FormState } from "@/lib/form-state";
+import { fieldLabel } from "@/lib/breakdown";
 import { ACCEPT, MAX_FILES, MAX_TEXT, nextStep, type FileResult } from "@/lib/requirements";
 
 type Action = (prev: FormState, form: FormData) => Promise<FormState>;
@@ -22,8 +23,11 @@ export function Form({
   className = "stack",
   disabled,
   danger,
+  id,
 }: {
   action: Action;
+  /** Lets inputs elsewhere on the page belong to this form (`form={id}`), e.g. checkboxes in a tree. */
+  id?: string;
   testId: string;
   submitLabel: string;
   hidden?: Record<string, string | number>;
@@ -40,7 +44,7 @@ export function Form({
     if (state.status === "success") setKey(crypto.randomUUID());
   }, [state]);
   return (
-    <form action={formAction} className={className} data-testid={testId}>
+    <form action={formAction} className={className} data-testid={testId} id={id}>
       {state.status !== "idle" && (
         <div
           ref={summary}
@@ -248,5 +252,53 @@ export function Choice({
         ))}
       </select>
     </label>
+  );
+}
+
+/** What someone else changed while this form was open (INPROOM-348), from a refused save: the person applies
+ * their own change on top of the newer version, or keeps the other change by reloading. */
+export function Conflict({ reload }: { reload: string }) {
+  const state = useContext(State);
+  const label = (f: string) =>
+    ({ title: "Title", parent_id: "Parent", position: "Place among its siblings" })[f] ?? fieldLabel(f.replace(/^fields\./, ""));
+  const c = state.conflict;
+  if (!c) return null;
+  const shown = (v: unknown) =>
+    v === null || v === undefined || v === "" ? "empty" : typeof v === "string" ? v : Array.isArray(v) ? v.map((i) => (i as { text?: string }).text ?? JSON.stringify(i)).join("; ") : JSON.stringify(v);
+  return (
+    <section className="alert warning" aria-labelledby="conflict-title" data-testid="conflict">
+      <h4 id="conflict-title">Changed meanwhile{c.by.length > 1 ? ` by ${c.by.length} people` : ""}</h4>
+      {c.changed === null ? (
+        <p>The version you had is too old to compare: reload to see the current item.</p>
+      ) : (
+        <table data-testid="conflict-changes">
+          <caption className="visually-hidden">What changed since you opened it</caption>
+          <thead>
+            <tr>
+              <th scope="col">Field</th>
+              <th scope="col">Was</th>
+              <th scope="col">Now</th>
+            </tr>
+          </thead>
+          <tbody>
+            {c.changed.map((x) => (
+              <tr key={x.field} data-field={x.field}>
+                <th scope="row">{label(x.field)}</th>
+                <td>{x.was === null && x.now === null ? "not shown to you" : shown(x.was)}</td>
+                <td>{x.was === null && x.now === null ? "not shown to you" : shown(x.now)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <div className="row">
+        <button type="submit" name="on_top" value={String(c.version)} className="primary" data-testid="apply-on-top">
+          Apply mine on top
+        </button>
+        <a href={reload} data-testid="keep-theirs">
+          Keep theirs (discard mine)
+        </a>
+      </div>
+    </section>
   );
 }

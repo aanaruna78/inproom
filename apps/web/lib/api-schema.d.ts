@@ -611,7 +611,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The project's breakdown tree, checked against its Jira target */
+        /**
+         * The project's breakdown tree, checked against its Jira target
+         * @description `include_nodes=false` leaves the items out (INPROOM-348): a large tree is read a page at a time from
+         *     `GET …/breakdown/nodes`; suggestions, the latest run and coverage stay.
+         */
         get: operations["get_tree_v1_projects__project_id__breakdown_get"];
         put?: never;
         post?: never;
@@ -663,7 +667,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** One item of the tree with its path and number of children (INPROOM-348) */
+        get: operations["get_node_v1_projects__project_id__breakdown_nodes__node_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -8931,6 +8936,11 @@ export interface components {
              * @enum {string}
              */
             mode: "NEW" | "MIGRATION";
+            /**
+             * Node Count
+             * @default 0
+             */
+            node_count: number;
             /** Nodes */
             nodes: components["schemas"]["app__modules__breakdown__Node"][];
             /**
@@ -11359,7 +11369,9 @@ export interface operations {
     };
     get_tree_v1_projects__project_id__breakdown_get: {
         parameters: {
-            query?: never;
+            query?: {
+                include_nodes?: boolean;
+            };
             header?: never;
             path: {
                 project_id: string;
@@ -11575,6 +11587,52 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    get_node_v1_projects__project_id__breakdown_nodes__node_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Row"];
+                };
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
             };
         };
     };

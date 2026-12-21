@@ -125,6 +125,11 @@ def test_illegal_moves_are_refused_audited_and_change_nothing(selected, fake):
     assert rm.remove(e, empty).status_code == 200
     r = move(e, s1, parent_id=empty["id"])
     assert (r.status_code, r.json()["detail"]) == (422, "That parent was removed; restore it first")
+    # a removed item is no longer a sibling to go in front of
+    t2 = node(e, "3-D Secure")  # under s1, next to "Card form"
+    assert rm.remove(e, t2).status_code == 200
+    r = move(e, node(e, "Card form"), parent_id=s1["id"], before=t2["id"])
+    assert (r.status_code, r.json()["code"]) == (422, "INVALID_POSITION"), r.text
     bt.write_mode(e, "draft_only")
     queued = e.client.post(
         f"{bt.base(e)}/runs", json={"action": "regenerate", "node_id": s2["id"]}, headers=e.h()

@@ -164,6 +164,7 @@ class Tree(BaseModel):
     version: int  # If-Match for PUT target; 0 before the tree exists
     target: Target | None
     nodes: list[Node]  # in tree order: each Epic, then its Stories, each followed by its Subtasks
+    node_count: int = 0  # INPROOM-348: how many items the tree has, also when `nodes` is left out
     suggestions: list[Suggestion] = []  # pending, in run order (INPROOM-314)
     latest_run: Run | None = None
     coverage: Coverage | None = None  # of the latest run's baseline
@@ -367,12 +368,21 @@ def coverage(seen: Seen, baseline_id: Any, nodes: list[dict[str, Any]]) -> dict[
     }
 
 
-def tree_body(conn: Connection, project: dict[str, Any]) -> dict[str, Any]:
+def tree_body(conn: Connection, project: dict[str, Any], *, include_nodes: bool = True) -> dict[str, Any]:
+    """Without the nodes (INPROOM-348), only what coverage and suggestions need is read: id, kind, sources and
+    version, no titles or fields."""
     tree = load_tree(conn, project["id"])
     source_id = tree["jira_source_id"] if tree else default_source(conn, project)
     target = target_of(conn, project, source_id)
     seen = Seen(conn, project)
-    nodes = load_nodes(conn, tree["id"] if tree else None)
+    if include_nodes or tree is None:
+        nodes = load_nodes(conn, tree["id"] if tree else None)
+    else:
+        n = breakdown_nodes.c
+        slim = select(n.id, n.kind, n.source_refs, n.version).where(
+            n.tree_id == tree["id"], n.removed_at.is_(None)
+        )
+        nodes = [dict(r) for r in conn.execute(slim).mappings()]
     s = breakdown_suggestions.c
     pending = (
         conn.execute(
@@ -388,7 +398,9 @@ def tree_body(conn: Connection, project: dict[str, Any]) -> dict[str, Any]:
     li = breakdown_links.c
     states = {  # INPROOM-342: how each published node compares with its Jira issue
         x.node_id: x.state
-        for x in conn.execute(select(li.node_id, li.state).where(li.node_id.in_(list(by_id))))
+        for x in conn.execute(
+            select(li.node_id, li.state).where(li.node_id.in_(list(by_id) if include_nodes else []))
+        )
     }
     return {
         "id": tree["id"] if tree else None,
@@ -405,7 +417,10 @@ def tree_body(conn: Connection, project: dict[str, Any]) -> dict[str, Any]:
             "schema_version": target["schema_version"],
             "pinned_schema_version": tree["schema_version"] if tree else None,
         },
-        "nodes": [node_body(n | {"link_state": states.get(n["id"])}, target, seen) for n in nodes],
+        "nodes": [node_body(n | {"link_state": states.get(n["id"])}, target, seen) for n in nodes]
+        if include_nodes
+        else [],
+        "node_count": len(nodes),
         "suggestions": [suggestion_body(r, by_id, seen) for r in parent_first([dict(r) for r in pending])],
         "latest_run": {k: run[k] for k in Run.model_fields} if run else None,
         "coverage": coverage(seen, run["baseline_id"], nodes) if run and run["baseline_id"] else None,
@@ -657,10 +672,18 @@ def jsonable(value: Any) -> Any:
 @router.get(
     BASE, response_model=Tree, summary="The project's breakdown tree, checked against its Jira target"
 )
-def get_tree(request: Request, response: Response, principal: CurrentPrincipal, project_id: uuid.UUID):
+def get_tree(
+    request: Request,
+    response: Response,
+    principal: CurrentPrincipal,
+    project_id: uuid.UUID,
+    include_nodes: bool = True,
+):
+    """`include_nodes=false` leaves the items out (INPROOM-348): a large tree is read a page at a time from
+    `GET …/breakdown/nodes`; suggestions, the latest run and coverage stay."""
     with tenant_session(principal.tenant_id) as conn:
         access = authorize(conn, principal, request, "project.read", project_id)
-        body = tree_body(conn, access.project)
+        body = tree_body(conn, access.project, include_nodes=include_nodes)
     response.headers["ETag"] = f'"{body["version"]}"'
     return body
 

@@ -23,8 +23,18 @@ function failed(error: unknown, status: number, values?: Record<string, string>)
         : (p.detail ?? p.title);
   const step = p.code === "FORBIDDEN" || p.code === "PRECONDITION_FAILED" ? "" : ` ${nextStep(p.code)}`;
   const stop = step && !/[.!?]$/.test(said) ? "." : "";
-  return { status: "error", message: `${said}${stop}${step}`, code: p.code, values, traceId: p.trace_id };
+  const state: FormState = { status: "error", message: `${said}${stop}${step}`, code: p.code, values, traceId: p.trace_id };
+  // INPROOM-347: a refused save says what changed meanwhile; the person applies theirs on top or keeps the other
+  const extra = (error ?? {}) as { changed?: { field: string; was: unknown; now: unknown }[] | null; changed_by?: string[]; current?: { version?: number } };
+  if (p.code === "PRECONDITION_FAILED" && extra.current?.version) {
+    state.message = "Someone changed this while you were working on it. Compare, then apply yours on top or keep theirs.";
+    state.conflict = { changed: extra.changed ?? null, by: extra.changed_by ?? [], version: extra.current.version };
+  }
+  return state;
 }
+
+/** The version to send: the newer one when the person applies their change on top (INPROOM-348). */
+const versionOf = (form: FormData) => str(form, "on_top") || str(form, "version");
 
 export async function startRun(_prev: FormState, form: FormData): Promise<FormState> {
   const projectId = str(form, "project_id");
@@ -74,7 +84,7 @@ export async function editNode(_prev: FormState, form: FormData): Promise<FormSt
     if (!k.startsWith("field:") && !list) continue;
     const name = k.slice(list ? 5 : 6);
     const text = String(v);
-    values[name] = text;
+    values[k] = text;
     if (text.replace(/\r\n/g, "\n") === str(form, `was:${name}`).replace(/\r\n/g, "\n")) continue;
     if (!text.trim()) fields[name] = null;
     else if (list) {
@@ -90,7 +100,7 @@ export async function editNode(_prev: FormState, form: FormData): Promise<FormSt
   values.title = title;
   const api = await apiClient(page(projectId));
   const { data, error, response } = await api.PATCH("/v1/projects/{project_id}/breakdown/nodes/{node_id}", {
-    params: { path: { project_id: projectId, node_id: nodeId }, header: { "If-Match": `"${str(form, "version")}"` } },
+    params: { path: { project_id: projectId, node_id: nodeId }, header: { "If-Match": `"${versionOf(form)}"` } },
     body: {
       ...(title !== str(form, "was:title") ? { title } : {}),
       ...(Object.keys(fields).length ? { fields: fields as never } : {}),
@@ -332,4 +342,110 @@ export async function checkTrace(_prev: FormState, form: FormData): Promise<Form
   if (error || !data) return failed(error, response.status);
   revalidatePath(tracePage(projectId));
   return { status: "success", message: data.queued ? "Asked for a check. The time above changes when it ends." : "Nothing of this breakdown is in Jira yet." };
+}
+
+/** Move an item, with everything below it, to another parent or place (INPROOM-345). `before` empty: last. */
+export async function moveNode(_prev: FormState, form: FormData): Promise<FormState> {
+  const projectId = str(form, "project_id");
+  const values = { parent_id: str(form, "parent_id") };
+  const api = await apiClient(page(projectId));
+  const { data, error, response } = await api.POST("/v1/projects/{project_id}/breakdown/nodes/{node_id}/move", {
+    params: { path: { project_id: projectId, node_id: str(form, "node_id") }, header: { "If-Match": `"${versionOf(form)}"` } },
+    body: { parent_id: values.parent_id || null, before: str(form, "before") || null },
+  });
+  if (error || !data) return failed(error, response.status, values);
+  revalidatePath(page(projectId));
+  return { status: "success", message: "Moved, with everything below it. Jira changes only after an approved publish." };
+}
+
+/** Copy an item as a new hand-made draft, with or without what is below it (INPROOM-345). */
+export async function copyNode(_prev: FormState, form: FormData): Promise<FormState> {
+  const projectId = str(form, "project_id");
+  const values = { parent_id: str(form, "parent_id") };
+  const api = await apiClient(page(projectId));
+  const { data, error, response } = await api.POST("/v1/projects/{project_id}/breakdown/nodes/{node_id}/copy", {
+    params: { path: { project_id: projectId, node_id: str(form, "node_id") }, header: { "Idempotency-Key": str(form, "idempotency_key") } },
+    body: { parent_id: values.parent_id || null, children: form.get("children") === "on" },
+  });
+  if (error || !data) return failed(error, response.status, values);
+  revalidatePath(page(projectId));
+  redirect(`${page(projectId)}?node=${data.nodes[0].id}&copied=${data.nodes.length}`);
+}
+
+type Api = Awaited<ReturnType<typeof apiClient>>;
+
+/** Everything below an item, read a level at a time (INPROOM-348). */
+async function descendants(api: Api, projectId: string, id: string): Promise<string[]> {
+  const out: string[] = [];
+  let level = [id];
+  while (level.length) {
+    const next: string[] = [];
+    for (const parent of level) {
+      let cursor: string | undefined;
+      do {
+        const { data } = await api.GET("/v1/projects/{project_id}/breakdown/nodes", {
+          params: { path: { project_id: projectId }, query: { parent, limit: 500, ...(cursor ? { cursor } : {}) } },
+        });
+        for (const n of data?.items ?? []) next.push(n.id);
+        cursor = data?.next_cursor ?? undefined;
+      } while (cursor);
+    }
+    out.push(...next);
+    level = next;
+  }
+  return out;
+}
+
+/** Restore one or more removed items, each with what was removed together with it (INPROOM-346). */
+export async function restoreNodes(_prev: FormState, form: FormData): Promise<FormState> {
+  const projectId = str(form, "project_id");
+  const picked = form.getAll("restore").map((v) => String(v).split(":"));
+  if (!picked.length) return { status: "error", message: "Choose at least one item to restore." };
+  const api = await apiClient(page(projectId));
+  const { data, error, response } = await api.POST("/v1/projects/{project_id}/breakdown/batch", {
+    params: { path: { project_id: projectId }, header: { "Idempotency-Key": str(form, "idempotency_key") } },
+    body: { operations: picked.map(([id, version]) => ({ op: "restore" as const, node_id: id, version: Number(version) })) },
+  });
+  if (error || !data) return failed(error, response.status);
+  revalidatePath(page(projectId));
+  const count = new Set(data.results.flatMap((r) => r.nodes)).size;
+  return { status: "success", message: `${count === 1 ? "1 item is" : `${count} items are`} back in the tree, last among their siblings. Published ones come back as new drafts.` };
+}
+
+/** Move or remove several items at once: all of them, or none (INPROOM-346). */
+export async function bulkChange(_prev: FormState, form: FormData): Promise<FormState> {
+  const projectId = str(form, "project_id");
+  const op = str(form, "bulk_op");
+  const values = { bulk_op: op, parent_id: str(form, "parent_id"), reason: str(form, "reason") };
+  const picked = form.getAll("pick").map((v) => {
+    const [id, version, kind] = String(v).split(":");
+    return { id, version: Number(version), kind };
+  });
+  if (!picked.length) return { status: "error", message: "Select at least one item in the tree.", values };
+  const api = await apiClient(page(projectId));
+  let operations;
+  if (op === "move") {
+    if (new Set(picked.map((p) => p.kind)).size > 1) {
+      return { status: "error", message: "Move items of one kind at a time: Stories to an Epic, or Subtasks to a Story.", values };
+    }
+    operations = picked.map((p) => ({ op: "move" as const, node_id: p.id, version: p.version, parent_id: values.parent_id || null }));
+  } else {
+    const below = new Map<string, string[]>();
+    for (const p of picked) below.set(p.id, await descendants(api, projectId, p.id));
+    const inside = new Set([...below.values()].flat());
+    operations = picked
+      .filter((p) => !inside.has(p.id)) // it goes with an item above it
+      .map((p) => ({ op: "remove" as const, node_id: p.id, version: p.version, below: below.get(p.id) ?? [], reason: values.reason.trim() || null }));
+  }
+  const { data, error, response } = await api.POST("/v1/projects/{project_id}/breakdown/batch", {
+    params: { path: { project_id: projectId }, header: { "Idempotency-Key": str(form, "idempotency_key") } },
+    body: { operations },
+  });
+  if (error || !data) return failed(error, response.status, values);
+  revalidatePath(page(projectId));
+  const count = new Set(data.results.flatMap((r) => r.nodes)).size;
+  return {
+    status: "success",
+    message: op === "move" ? `${count} moved. Jira changes only after an approved publish.` : `${count} removed. Restore them from "Removed items" if needed.`,
+  };
 }

@@ -51,6 +51,7 @@ RESTORE = ("POST", "/v1/projects/{project_id}/breakdown/nodes/{node_id}/restore"
 BATCH = ("POST", "/v1/projects/{project_id}/breakdown/batch")
 ROUTES[RESTORE] = ROUTES[BATCH] = "project.requirements.edit"
 ROUTES[("GET", "/v1/projects/{project_id}/breakdown/nodes")] = "project.read"  # INPROOM-347
+ROUTES[("GET", "/v1/projects/{project_id}/breakdown/nodes/{node_id}")] = "project.read"  # INPROOM-348
 # The shared worlds' projects are NEW projects: authorized callers get 409 NOT_A_MIGRATION_PROJECT. Their Jira
 # write mode is read-only, so a submission's plan is blocked (409 PLAN_BLOCKED) and the tree is never locked.
 # The world's review is closed, so an authorized decision is 409 REVIEW_SETTLED, and publishing is refused by

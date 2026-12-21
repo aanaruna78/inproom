@@ -220,3 +220,27 @@ def test_a_refused_save_says_what_changed_and_who_changed_it(selected, monkeypat
     rm.execute(e, "UPDATE breakdown_node_revisions SET node_version = NULL WHERE node_id=:i", i=s1["id"])
     old = bt.edit(e, s1["id"], 1, headers=dev, title="Mine").json()
     assert (old["changed"], old["current"]["version"]) == (None, 3)
+
+
+def test_the_page_reads_one_item_every_parent_choice_and_the_tree_without_its_items(selected):
+    """INPROOM-348: what the Breakdown page needs besides one level at a time."""
+    e = selected
+    _, _, s2, t1, *_ = bp.six(e)
+    one = e.client.get(f"{bt.base(e)}/nodes/{t1['id']}", headers=e.h()).json()
+    assert (one["title"], [p["title"] for p in one["path"]], one["child_count"]) == (
+        "Card form",
+        ["Billing portal", "Pay an invoice"],
+        0,
+    )
+    stories = page(e, kind="story")["items"]
+    assert [(n["title"], [p["title"] for p in n["path"]]) for n in stories] == [
+        ("Pay an invoice", ["Billing portal"]),
+        ("Download a receipt", ["Billing portal"]),
+    ]
+    slim = e.client.get(bt.base(e), params={"include_nodes": "false"}, headers=e.h()).json()
+    full = bt.tree(e)
+    assert slim["nodes"] == [] and len(full["nodes"]) == 6
+    assert {k: v for k, v in slim.items() if k != "nodes"} == {k: v for k, v in full.items() if k != "nodes"}
+    assert rm.remove(e, s2).status_code == 200
+    gone = e.client.get(f"{bt.base(e)}/nodes/{s2['id']}", headers=e.h())
+    assert (gone.status_code, gone.json()["code"]) == (404, "BREAKDOWN_NODE_NOT_FOUND")

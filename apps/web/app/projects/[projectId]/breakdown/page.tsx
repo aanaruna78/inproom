@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 
 import { addNode, decideMatch, decideSuggestion, editNode, removeNode, startRun } from "@/app/breakdown-actions";
 import { ProblemAlert } from "@/components/knowledge/ProblemAlert";
-import { Choice, Field, Form, Poll } from "@/components/requirements/Forms";
+import { Choice, Conflict, Field, Form, Poll } from "@/components/requirements/Forms";
 import { apiClient } from "@/lib/api";
 import {
   ACTION_LABEL,
@@ -21,18 +21,23 @@ import {
   LIST_FIELDS,
   MATCH_LABEL,
   nextStep,
+  OPEN_FULLY_UP_TO,
   ORIGIN_LABEL,
   REVIEW_STATUS,
   RUN_LABEL,
   TEST_KINDS,
   TEXT_FIELDS,
+  toggled,
   type BreakdownNode,
+  type Row,
   type Item,
   type Suggestion,
   type Tree,
   type WritePlan,
 } from "@/lib/breakdown";
 import { read } from "@/lib/read";
+
+import { BulkBar, MoveItem, RemovedList, SearchResults } from "./manage";
 
 export const dynamic = "force-dynamic";
 
@@ -188,6 +193,9 @@ function Proposed({
   );
 }
 
+type TreeItem = BreakdownNode & { child_count?: number };
+
+/** The tree. `open` null: everything is shown (a small tree); otherwise only the items opened (INPROOM-348). */
 function Nodes({
   rows,
   byParent,
@@ -198,9 +206,11 @@ function Nodes({
   ids,
   editable,
   busyRun,
+  open,
+  query,
 }: {
-  rows: BreakdownNode[];
-  byParent: Map<string | null, BreakdownNode[]>;
+  rows: TreeItem[];
+  byParent: Map<string | null, TreeItem[]>;
   proposedUnder: Map<string | null, Suggestion[]>;
   byProposed: Map<string | null, Suggestion[]>;
   selected?: string;
@@ -208,13 +218,33 @@ function Nodes({
   ids: Record<string, string>;
   editable: boolean;
   busyRun: string | null;
+  open: string[] | null;
+  /** The page's other parameters, kept when an item is opened or closed. */
+  query: string;
 }) {
   return (
     <ul className="tree">
       {rows.map((n) => {
         const m = (n.match ?? null) as Match | null;
+        const count = n.child_count ?? (byParent.get(n.id) ?? []).length;
+        const shown = open === null || open.includes(n.id);
+        const proposed = proposedUnder.get(n.id) ?? [];
         return (
           <li key={n.id} data-testid="node" data-kind={n.kind}>
+            {editable && (
+              <input type="checkbox" name="pick" form="bulk" value={`${n.id}:${n.version}:${n.kind}`} aria-label={`Select ${KIND_LABEL[n.kind]} ${n.title}`} data-testid="pick" />
+            )}{" "}
+            {open !== null && (count > 0 || proposed.length > 0) && (
+              <Link
+                href={`${here}?${query}open=${toggled(open, n.id)}`}
+                aria-expanded={shown}
+                aria-label={`${shown ? "Close" : "Open"} ${n.title} (${count} below)`}
+                className="chip"
+                data-testid="toggle"
+              >
+                {shown ? "−" : "+"} {count}
+              </Link>
+            )}{" "}
             <Link href={`${here}?node=${n.id}`} aria-current={selected === n.id ? "true" : undefined} data-testid="node-link">
               <span className="chip">{KIND_LABEL[n.kind]}</span> {n.title}
             </Link>{" "}
@@ -241,18 +271,24 @@ function Nodes({
               </span>
             )}
             {n.withheld && <span className="hint" data-testid="withheld"> {n.withheld_reason}</span>}
-            <Nodes
-              rows={byParent.get(n.id) ?? []}
-              byParent={byParent}
-              proposedUnder={proposedUnder}
-              byProposed={byProposed}
-              selected={selected}
-              here={here}
-              ids={ids}
-              editable={editable}
-              busyRun={busyRun}
-            />
-            <Proposed rows={proposedUnder.get(n.id) ?? []} byParent={byProposed} ids={ids} editable={editable} busyRun={busyRun} />
+            {shown && (
+              <>
+                <Nodes
+                  rows={byParent.get(n.id) ?? []}
+                  byParent={byParent}
+                  proposedUnder={proposedUnder}
+                  byProposed={byProposed}
+                  selected={selected}
+                  here={here}
+                  ids={ids}
+                  editable={editable}
+                  busyRun={busyRun}
+                  open={open}
+                  query={query}
+                />
+                <Proposed rows={proposed} byParent={byProposed} ids={ids} editable={editable} busyRun={busyRun} />
+              </>
+            )}
           </li>
         );
       })}
@@ -261,7 +297,7 @@ function Nodes({
 }
 
 /** What goes with the item, and the confirmation (INPROOM-344). Jira is asked about each published issue. */
-function RemoveItem({ node, below, ids, disabled }: { node: BreakdownNode; below: BreakdownNode[]; ids: Record<string, string>; disabled: boolean }) {
+function RemoveItem({ node, below, ids, disabled }: { node: TreeItem; below: TreeItem[]; ids: Record<string, string>; disabled: boolean }) {
   const published = [node, ...below].filter((n) => n.published_key);
   return (
     <section aria-labelledby="remove" data-testid="remove">
@@ -284,7 +320,7 @@ function RemoveItem({ node, below, ids, disabled }: { node: BreakdownNode; below
           Published as {published.map((n) => n.published_key).join(", ")}. Jira is asked first: if any of these issues is still there, nothing is removed. Delete them in Jira first.
         </p>
       )}
-      <p className="hint">This cannot be undone. The history is kept.</p>
+      <p className="hint">You can restore it later from &ldquo;Removed items&rdquo;. The history is kept.</p>
       <Form
         action={removeNode}
         testId="remove-node"
@@ -321,7 +357,12 @@ function Plan({ plan }: { plan: WritePlan }) {
           ))}
         </ul>
       )}
-      {plan.items.length > 0 && (
+      {plan.items.length > OPEN_FULLY_UP_TO && (
+        <p className="hint" data-testid="plan-items-elsewhere">
+          {plan.items.length} items: the review lists each of them.
+        </p>
+      )}
+      {plan.items.length > 0 && plan.items.length <= OPEN_FULLY_UP_TO && (
         <table data-testid="plan-items">
           <caption className="visually-hidden">What publishing would do per item</caption>
           <thead>
@@ -360,17 +401,18 @@ export default async function BreakdownPage({
   searchParams,
 }: {
   params: Promise<{ projectId: string }>;
-  searchParams: Promise<{ node?: string; baseline?: string; removed?: string }>;
+  searchParams: Promise<{ node?: string; baseline?: string; removed?: string; open?: string; q?: string; after?: string; copied?: string }>;
 }) {
   const { projectId } = await params;
-  const { node: selected, baseline: wanted, removed } = await searchParams;
+  const { node: selected, baseline: wanted, removed, q, after, copied } = await searchParams;
   const here = `/projects/${projectId}/breakdown`;
   const api = await apiClient(here);
   const path = { params: { path: { project_id: projectId } } };
+  const slim = { params: { path: { project_id: projectId }, query: { include_nodes: false } } };
   const [project, perms, tree, plan, drafts, reviews] = await Promise.all([
     read(api.GET("/v1/projects/{project_id}", path)),
     read(api.GET("/v1/projects/{project_id}/permissions/me", path)),
-    read(api.GET("/v1/projects/{project_id}/breakdown", path)),
+    read(api.GET("/v1/projects/{project_id}/breakdown", slim)),
     read(api.GET("/v1/projects/{project_id}/breakdown/plan", path)),
     read(api.GET("/v1/projects/{project_id}/requirements", path)),
     read(api.GET("/v1/projects/{project_id}/breakdown/reviews", path)),
@@ -385,7 +427,17 @@ export default async function BreakdownPage({
     );
   }
   const p = project.data;
-  const t: Tree = tree.data;
+  let t: Tree = tree.data;
+  // INPROOM-348: a small tree opens fully, as before; a large one loads its Epics first and opens on demand
+  const lazy = t.node_count > OPEN_FULLY_UP_TO;
+  if (!lazy && t.node_count > 0) {
+    const full = await read(api.GET("/v1/projects/{project_id}/breakdown", path));
+    if (full.data) t = full.data;
+  }
+  const nodes = (query: { parent?: string; q?: string; kind?: "epic" | "story" | "subtask"; removed?: boolean; cursor?: string; limit?: number }) =>
+    read(api.GET("/v1/projects/{project_id}/breakdown/nodes", { params: { path: { project_id: projectId }, query } })).then((r) => r.data ?? { items: [], next_cursor: null });
+  const one = (id: string) =>
+    read(api.GET("/v1/projects/{project_id}/breakdown/nodes/{node_id}", { params: { path: { project_id: projectId, node_id: id } } })).then((r) => r.data ?? null);
   const can = (perm: string) => !!perms.data?.permissions.includes(perm);
   // INPROOM-48: while a submission waits for a decision the tree is locked (the API answers TREE_IN_REVIEW)
   const inReview = (reviews.data ?? []).find((r) => r.awaiting_decision);
@@ -406,7 +458,33 @@ export default async function BreakdownPage({
   const run = t.latest_run ?? null;
   const active = !!run && ACTIVE_RUN.includes(run.status);
   const busyRun = active && run ? run.id : null;
-  const byParent = childrenOf(t.nodes);
+  // the tree as shown: everything (small), or the top level plus the children of each opened item (large)
+  let byParent = childrenOf<TreeItem>(t.nodes);
+  let open: string[] | null = null;
+  let nextTop: string | null = null;
+  let picked: TreeItem | undefined = selected ? t.nodes.find((n) => n.id === selected) : undefined;
+  if (lazy) {
+    const wantedOpen = new Set((await searchParams).open?.split(",").filter(Boolean).slice(0, 50) ?? []);
+    if (selected) {
+      const row = await one(selected);
+      picked = row ?? undefined;
+      for (const step of row?.path ?? []) wantedOpen.add(step.id);
+    }
+    for (const id of new Set(t.suggestions.filter((s) => s.node_id).map((s) => s.node_id!))) {
+      const row = await one(id); // what was proposed under an item shows under it, opened
+      for (const step of [...(row?.path ?? []), ...(row ? [row] : [])]) wantedOpen.add(step.id);
+    }
+    const top = await nodes({ limit: 100, ...(after ? { cursor: after } : {}) });
+    nextTop = top.next_cursor;
+    byParent = new Map([[null, top.items]]);
+    for (const id of wantedOpen) byParent.set(id, (await nodes({ parent: id, limit: 200 })).items);
+    open = [...wantedOpen];
+  }
+  const query = [selected ? `node=${selected}` : "", after ? `after=${encodeURIComponent(after)}` : ""].filter(Boolean).map((x) => `${x}&`).join("");
+  const hits = q ? (await nodes({ q, limit: 50 })).items : null;
+  const removedRows = editable ? (await nodes({ removed: true, limit: 50 })).items : [];
+  const epics = editable ? (await nodes({ limit: 500 })).items : [];
+  const stories = editable ? (await nodes({ kind: "story", limit: 500 })).items : [];
   const children = t.suggestions.filter((s) => s.kind === "child");
   const proposedUnder = new Map<string | null, Suggestion[]>();
   const byProposed = new Map<string | null, Suggestion[]>();
@@ -414,7 +492,25 @@ export default async function BreakdownPage({
     if (s.parent_suggestion_id) byProposed.set(s.parent_suggestion_id, [...(byProposed.get(s.parent_suggestion_id) ?? []), s]);
     else proposedUnder.set(s.node_id ?? null, [...(proposedUnder.get(s.node_id ?? null) ?? []), s]);
   }
-  const node = selected ? t.nodes.find((n) => n.id === selected) : undefined;
+  const node = picked;
+  // what goes with a removal, and the siblings for "Move up" and "Move down"
+  let below: TreeItem[] = [];
+  let siblings: TreeItem[] = [];
+  if (node && editable) {
+    if (!lazy) {
+      below = belowOf(t.nodes, node.id);
+      siblings = byParent.get(node.parent_id ?? null) ?? [];
+    } else {
+      let level = [node.id];
+      while (level.length) {
+        const next: TreeItem[] = [];
+        for (const id of level) next.push(...(await nodes({ parent: id, limit: 500 })).items);
+        below.push(...next);
+        level = next.filter((n) => (n.child_count ?? 0) > 0).map((n) => n.id);
+      }
+      siblings = (await nodes({ ...(node.parent_id ? { parent: node.parent_id } : {}), limit: 500 })).items;
+    }
+  }
   const patches = node ? t.suggestions.filter((s) => s.kind === "patch" && s.node_id === node.id) : [];
   const m = (node?.match ?? null) as Match | null;
   const defaultBaseline = wanted ?? t.coverage?.baseline_id ?? baselines[0]?.id ?? "";
@@ -438,6 +534,12 @@ export default async function BreakdownPage({
         </p>
       )}
 
+      {Number(copied) > 0 && (
+        <p className="alert success" role="status" data-testid="copied">
+          Copied as {Number(copied) === 1 ? "a new draft" : `${Number(copied)} new drafts`}: this is the copy. Nothing changed in Jira.
+        </p>
+      )}
+
       {inReview && (
         <p className="alert warning" role="status" data-testid="locked-banner">
           Locked: submission {inReview.submission} is in review. Nothing here can change until it is decided.{" "}
@@ -458,7 +560,7 @@ export default async function BreakdownPage({
         </p>
       )}
 
-      {t.nodes.length > 0 && (
+      {t.node_count > 0 && (
         <p className="hint" data-testid="trace-link">
           <Link href={`${here}/trace`}>Traceability</Link>: from each requirement to its Jira issues, and what changed in Jira since.
         </p>
@@ -498,7 +600,7 @@ export default async function BreakdownPage({
                       <input type="checkbox" name="include_subtasks" /> Propose Subtasks for each Story too
                     </label>
                   </Form>
-                  {t.nodes.length > 0 && (
+                  {t.node_count > 0 && (
                     <Form action={startRun} testId="suggest-missing" submitLabel="Suggest what is missing" hidden={{ ...ids, action: "suggest_missing" }} disabled={active}>
                       <Choice name="baseline_id" label="Baseline to cover" options={baselines.map((b) => [b.id, b.title])} fallback={defaultBaseline} />
                     </Form>
@@ -509,7 +611,7 @@ export default async function BreakdownPage({
                   No approved requirements baseline yet. <Link href={`/projects/${p.id}/requirements`}>Approve one under Requirements</Link>, or add Epics by hand below.
                 </p>
               )}
-              {migration && t.nodes.length > 0 && (
+              {migration && t.node_count > 0 && (
                 <Form action={startRun} testId="match-all" submitLabel="Match with Jira" hidden={{ ...ids, action: "match" }} disabled={active} />
               )}
             </section>
@@ -535,8 +637,24 @@ export default async function BreakdownPage({
 
           <section className="card" aria-labelledby="tree">
             <h2 id="tree">Tree</h2>
-            {t.nodes.length === 0 && !proposedUnder.get(null)?.length && <p className="hint">Nothing yet: generate from a baseline or add an Epic.</p>}
+            {t.node_count > 0 && (
+              <form method="get" action={here} className="row" role="search" data-testid="search">
+                <label>
+                  Find an item <input type="search" name="q" defaultValue={q ?? ""} maxLength={200} />
+                </label>
+                <button type="submit">Find</button>
+              </form>
+            )}
+            {hits && <SearchResults q={q!} rows={hits} here={here} />}
+            {lazy && (
+              <p className="hint" data-testid="lazy">
+                {t.node_count} items: open an item to see what is below it, or find it by name or Jira key.
+              </p>
+            )}
+            {t.node_count === 0 && !proposedUnder.get(null)?.length && <p className="hint">Nothing yet: generate from a baseline or add an Epic.</p>}
             <Nodes
+              open={open}
+              query={query}
               rows={byParent.get(null) ?? []}
               byParent={byParent}
               proposedUnder={proposedUnder}
@@ -547,6 +665,12 @@ export default async function BreakdownPage({
               editable={editable}
               busyRun={busyRun}
             />
+            {(nextTop || after) && (
+              <p className="row" data-testid="top-pages">
+                {after && <Link href={here}>First Epics</Link>}
+                {nextTop && <Link href={`${here}?after=${encodeURIComponent(nextTop)}`}>Next Epics</Link>}
+              </p>
+            )}
             <Proposed rows={proposedUnder.get(null) ?? []} byParent={byProposed} ids={ids} editable={editable} busyRun={busyRun} />
             {editable && (
               <Form action={addNode} testId="add-epic" submitLabel="Add Epic" hidden={{ ...ids, kind: "epic" }}>
@@ -555,6 +679,8 @@ export default async function BreakdownPage({
               </Form>
             )}
           </section>
+          {editable && t.node_count > 0 && <BulkBar targets={[...epics, ...stories]} ids={ids} disabled={active} />}
+          {editable && <RemovedList rows={removedRows} ids={ids} disabled={active} />}
         </div>
 
         <div className="stack-col">
@@ -717,6 +843,7 @@ export default async function BreakdownPage({
                     <Form action={startRun} testId="regenerate" submitLabel="Regenerate" hidden={{ ...ids, action: "regenerate", node_id: node.id }} disabled={active} className="inline" />
                   </div>
                   <Form action={editNode} testId="edit-node" submitLabel="Save" hidden={{ ...ids, node_id: node.id, version: node.version, "was:title": node.title, ...Object.fromEntries(TEXT_FIELDS.map(([k]) => [`was:${k}`, asText(node.fields[k])])), ...Object.fromEntries(LIST_FIELDS.map(([k]) => [`was:${k}`, asLines(node.fields[k])])) }}>
+                    <Conflict reload={`${here}?node=${node.id}`} />
                     <Field name="title" label="Title" fallback={node.title} required maxLength={300} />
                     {TEXT_FIELDS.map(([k, label]) => (
                       <Field key={k} name={`field:${k}`} label={label} fallback={asText(node.fields[k])} rows={3} />
@@ -731,7 +858,15 @@ export default async function BreakdownPage({
                       <Field name="description" label="What it is about (optional)" rows={2} maxLength={20000} />
                     </Form>
                   )}
-                  <RemoveItem node={node} below={belowOf(t.nodes, node.id)} ids={ids} disabled={active} />
+                  <MoveItem
+                    node={node}
+                    parents={node.kind === "story" ? epics : node.kind === "subtask" ? stories : []}
+                    siblings={siblings}
+                    ids={ids}
+                    here={here}
+                    disabled={active}
+                  />
+                  <RemoveItem node={node} below={below} ids={ids} disabled={active} />
                 </>
               )}
             </section>

@@ -60,8 +60,29 @@ flowchart LR
 - **Never while a Jira issue would be left behind.** Each published item's issue is read live. It must be missing or moved. If one is still there, nothing is removed (409 `ISSUE_STILL_LINKED`, naming it). If Jira cannot answer, nothing is removed (503). Items never published, or already unlinked, need no check.
 - **What stays:** the row, its revisions (the last one has the cause `removed`), decisions, publish history and audit events. `GET …/nodes/{node}/revisions` still answers for a removed item.
 - **What changes:** the item leaves the tree, the plan, the next review, the trace, link checks, matching and model context. Its pending suggestions are closed. Any approval from before is stale, and the next review lists the item as removed. A requirement nothing else covers is a gap again.
-- **There is no undo.** Generating or adding it again makes a new item with its own new Jira issue.
+- **It can be restored.** Removal is the archive: see Moving, copying and restoring.
 - **An Epic deleted in Jira whose Stories are still there** cannot be removed. Unlink it, and the next approved review creates it again and moves the Stories under it.
+
+## Moving, copying and restoring
+
+INPROOM-97 ([breakdown_move.py](../../apps/api/app/modules/breakdown_move.py), [breakdown_batch.py](../../apps/api/app/modules/breakdown_batch.py)). Nothing here writes to Jira; refusals are audited (outcome FAILED). Contributors can do all of it.
+
+- **Move:** `POST …/nodes/{node}/move` with `{parent_id, before}` and If-Match. An item keeps its kind: a Story goes under another Epic, a Subtask under another Story, an Epic only reorders. Everything below it moves with it. It keeps its `ref`, so a published item's move is a parent change in the next review, and Jira gets it only through an approved publish. A reorder changes only INPROOM's order and leaves an approval valid. A removed parent is refused (422 `INVALID_PARENT`); a parent that is unknown or in another project is 404.
+- **Copy:** `POST …/nodes/{node}/copy` with `{parent_id, before, children}` and an Idempotency-Key (201). The copy is a new hand-made draft with new refs and no link to the original's Jira issue. It is refused when any copied item was written from a source the person can no longer see (409 `SOURCE_HIDDEN`).
+- **Restore:** `POST …/nodes/{node}/restore` with If-Match. It brings back everything removed together with the item, last among its siblings (revision cause `restored`). Its parent must be in the tree (409 `PARENT_REMOVED`, with `parent_id`: restore that first). A published item was unlinked by its removal, so the next approved review creates a new issue for it. Items removed before migration 0055 come back with what the same person's removal took below them at the time.
+- **On the page:** "Move up", "Move down", "Move to" and "Copy" on the chosen item; "Removed items" lists what can be restored.
+
+## Bulk changes
+
+`POST …/breakdown/batch` with `{operations: [...]}`: up to 200 `move`, `edit`, `remove` and `restore` operations, each naming the item's `version`. They run in one transaction with the single-item code. The first refusal undoes everything; its error names the operation (`operation`, counted from 0) and its detail starts "Operation i (op): ". On the page, tick items and use the bar above the tree to move them under one new parent or remove them. Restoring several removed items uses the same route.
+
+## Large trees
+
+- `GET …/breakdown/nodes` ([breakdown_browse.py](../../apps/api/app/modules/breakdown_browse.py)) returns one page (`limit` up to 500, `after` cursor) of one level (`parent`, Epics when left out), a search (`q`: title, ref or Jira key, never a withheld title) or the removed list (`removed=true`). Rows carry `child_count` and `path`. Each page uses a fixed number of queries. `kind=story|subtask` without a parent lists every item of that kind. A bad cursor is 400 `INVALID_CURSOR`; `parent` with `q` or `removed` is 422 `INVALID_QUERY`.
+- `GET …/breakdown/nodes/{node}` reads one item with its path.
+- `GET …/breakdown?include_nodes=false` returns the tree without its items, with `node_count`.
+- **The page:** a tree of up to 200 items opens fully, as before. A larger one shows Epics first, 100 at a time, opens items on demand, offers "Find an item", and shows only the write plan's count (the review lists each item).
+- **Conflicts:** a 412 on an edit or move shows what the other person changed (field, was, now). "Apply mine on top" retries with the current version; "Keep theirs" discards the change.
 
 ## Matching (MIGRATION projects)
 
@@ -120,6 +141,7 @@ Runs act as the person who asked. A person who loses edit rights mid-run fails t
 | `SUBTREE_CHANGED`, `ISSUE_STILL_LINKED`, `LINK_WITHHELD`, `TOOL_PROVIDER_UNAVAILABLE` | 409, 503 | See Removing an item. Nothing was removed |
 | `PUBLISH_UNSETTLED` | 409 | The item may be in Jira: its last write has no known result. Publish again, or settle it on the Publish page, then remove it |
 | `PARENT_NOT_ACCEPTED`, `SUGGESTION_SETTLED`, `SUGGESTION_STALE`, `SOURCE_HIDDEN`, `UNKNOWN_FIELD`, `NOTHING_TO_CHANGE` | 409, 422 | Accept the parent first, reload, regenerate, or generate again with the current sources |
+| `INVALID_PARENT`, `INVALID_POSITION`, `PARENT_REMOVED`, `NOT_REMOVED`, `INVALID_CURSOR`, `INVALID_QUERY` | 400, 409, 422 | See Moving, copying and restoring, and Large trees. In a bulk change, `operation` names the refused one; nothing was applied |
 | `NOT_A_MIGRATION_PROJECT`, `NOTHING_TO_MATCH`, `CANNOT_MATCH`, `JIRA_KEY_REQUIRED`, `UNKNOWN_JIRA_ISSUE`, `REASON_REQUIRED` | 409, 422 | See Matching |
 | Run `error.code`: `ACCESS_REVOKED`, `PROJECT_ARCHIVED`, `NOTHING_TO_BREAK_DOWN`, `MODEL_*` | on the run | Restore access, restore the project, or follow the [model gateway](model-gateway.md)'s action. Then start the run again: completed steps' suggestions stay |
 
@@ -147,6 +169,7 @@ Runs act as the person who asked. A person who loses edit rights mid-run fails t
 | `tests/test_breakdown_unit.py`, `tests/test_breakdown_match_unit.py` | Refs, validation, plan building, candidate ranking, the title pre-check, the answer checks |
 | `tests/test_breakdown_tree_integration.py` | Nodes, revisions, parents, schema checks, plan blockers |
 | `tests/test_breakdown_remove_integration.py` | Removing an item and what is below it: live Jira checks, the confirmed list, stale approvals, coverage, suggestions, retries |
+| `tests/test_breakdown_move_integration.py`, `tests/test_breakdown_restore_integration.py`, `tests/test_breakdown_browse_integration.py` | Moves, copies, restore, the bulk route, paged reads and search (with 1,530 items and a query count) |
 | `tests/test_breakdown_generation_integration.py` | Generate, expand, regenerate with human edits, failures, retries, hidden sources, roles |
 | `tests/test_breakdown_migration_integration.py` | Matching, decisions, stale inventory, remote changes, paused source, permission, secured issues |
 | `tests/test_breakdown_resilience_integration.py` | Outages, timeouts, malformed answers, a worker stopped mid-run, a step finished by another execution, a source hidden mid-run, concurrent edits, duplicate requests, suggest-missing told what is already proposed |
@@ -154,3 +177,4 @@ Runs act as the person who asked. A person who loses edit rights mid-run fails t
 | `tests/security/test_breakdown_security.py` | Cross-project and cross-tenant parents, runs, baselines and decisions; prompt injection; secrets scrubbed before the model |
 | `tests/security/test_rbac_matrix.py`, `test_tenant_isolation.py` | Every route, every actor, every tenant |
 | `apps/web/e2e/breakdown.spec.ts` | The browser journeys, with axe (WCAG 2.1 AA) in each state |
+| `apps/web/e2e/breakdown-hierarchy.spec.ts` | Move, conflict, restore and bulk move by hand; 1,530 items opened lazily and searched, with axe |
