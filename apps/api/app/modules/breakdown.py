@@ -16,7 +16,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Body, Header, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import Connection, func, insert, select, update
+from sqlalchemy import Connection, func, insert, select, text, update
 
 from app import audit
 from app.api_errors import ApiError, conflict, unprocessable
@@ -36,6 +36,7 @@ from app.db_schema import (
     breakdown_trees,
     jira_schema_snapshots,
     migration_plans,
+    outbox_events,
     project_jira_sources,
 )
 from app.idempotency import request_fingerprint, run_idempotent
@@ -176,6 +177,7 @@ class NodeRevision(BaseModel):
     field_origins: dict[str, str]
     match: dict[str, Any] | None
     cause: str
+    position: int | None = None  # INPROOM-345: its place among its siblings; null before migration 0055
     created_by: str
     created_at: datetime
     withheld: bool = False  # INPROOM-317: the node was written from a source the reader may no longer see
@@ -512,6 +514,10 @@ def ensure_tree(conn: Connection, principal: Principal, project: dict[str, Any])
 
 
 def write_revision(conn: Connection, principal: Principal, node: dict[str, Any], cause: str) -> None:
+    """Call after the node row is written: the revision takes the stored version and position (INPROOM-345),
+    and the change joins the transaction's draft change event."""
+    n = breakdown_nodes.c
+    stored = select(n.version, n.position).where(n.id == node["id"]).subquery()
     conn.execute(
         insert(breakdown_node_revisions).values(
             tenant_id=node["tenant_id"],
@@ -523,9 +529,39 @@ def write_revision(conn: Connection, principal: Principal, node: dict[str, Any],
             field_origins=node["field_origins"],
             match=node["match"],
             cause=cause,
+            node_version=select(stored.c.version).scalar_subquery(),
+            position=select(stored.c.position).scalar_subquery(),
             created_by=principal.user_id,
         )
     )
+    draft_changed(conn, node, cause)
+
+
+CHANGED = "inproom.breakdown_changed"  # transaction-local: this transaction's event
+
+
+def draft_changed(conn: Connection, node: dict[str, Any], cause: str) -> None:
+    """One outbox event `breakdown.changed` {project_id, node_ids, causes} per transaction that changes the
+    tree (INPROOM-345), however many nodes it changes. Nothing consumes it yet; it is the hook for others."""
+    o = outbox_events.c
+    event = conn.execute(text("SELECT current_setting(:k, true)"), {"k": CHANGED}).scalar()
+    payload = conn.execute(select(o.payload).where(o.id == uuid.UUID(event))).scalar() if event else None
+    if payload is not None and payload["project_id"] == str(node["project_id"]):
+        ids = payload["node_ids"] + ([str(node["id"])] if str(node["id"]) not in payload["node_ids"] else [])
+        causes = sorted({*payload["causes"], cause})
+        changed = payload | {"node_ids": ids, "causes": causes}
+        conn.execute(update(outbox_events).where(o.id == uuid.UUID(event)).values(payload=changed))
+        return
+    created = conn.execute(
+        insert(outbox_events)
+        .values(
+            tenant_id=node["tenant_id"],
+            type="breakdown.changed",
+            payload={"project_id": str(node["project_id"]), "node_ids": [str(node["id"])], "causes": [cause]},
+        )
+        .returning(o.id)
+    ).scalar_one()
+    conn.execute(text("SELECT set_config(:k, :v, true)"), {"k": CHANGED, "v": str(created)})
 
 
 def check_parent(

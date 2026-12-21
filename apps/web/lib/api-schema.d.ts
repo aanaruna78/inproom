@@ -655,6 +655,23 @@ export interface paths {
         patch: operations["update_node_v1_projects__project_id__breakdown_nodes__node_id__patch"];
         trace?: never;
     };
+    "/v1/projects/{project_id}/breakdown/nodes/{node_id}/copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Copy an item, with or without everything below it, as new hand-made drafts under a valid parent. Never linked to the original's Jira issue. Contributors */
+        post: operations["copy_node_v1_projects__project_id__breakdown_nodes__node_id__copy_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects/{project_id}/breakdown/nodes/{node_id}/link/decisions": {
         parameters: {
             query?: never;
@@ -700,6 +717,23 @@ export interface paths {
         put?: never;
         /** Decide a node's match with existing Jira issues: reuse, update or create anyway (MIGRATION). Contributors */
         post: operations["decide_match_v1_projects__project_id__breakdown_nodes__node_id__match_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/breakdown/nodes/{node_id}/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Move an item, with everything below it, to another valid parent or place among its siblings. A published item's new parent reaches Jira only through an approved publish. Contributors */
+        post: operations["move_node_v1_projects__project_id__breakdown_nodes__node_id__move_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3767,6 +3801,23 @@ export interface components {
             /** Status Reason */
             status_reason: string | null;
         };
+        /** Copied */
+        Copied: {
+            /** Nodes */
+            nodes: components["schemas"]["app__modules__breakdown__Node"][];
+        };
+        /** Copy */
+        Copy: {
+            /** Before */
+            before?: string | null;
+            /**
+             * Children
+             * @default false
+             */
+            children: boolean;
+            /** Parent Id */
+            parent_id?: string | null;
+        };
         /** Count */
         Count: {
             /** Count */
@@ -5572,6 +5623,13 @@ export interface components {
             /** Vectors */
             vectors: number;
         };
+        /** Move */
+        Move: {
+            /** Before */
+            before?: string | null;
+            /** Parent Id */
+            parent_id?: string | null;
+        };
         /** MyPermissions */
         MyPermissions: {
             /** Approval Scopes */
@@ -5709,6 +5767,8 @@ export interface components {
             n: number;
             /** Parent Id */
             parent_id: string | null;
+            /** Position */
+            position?: number | null;
             /** Title */
             title: string;
             /**
@@ -11202,6 +11262,70 @@ export interface operations {
             };
         };
     };
+    copy_node_v1_projects__project_id__breakdown_nodes__node_id__copy_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                project_id: string;
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Copy"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Copied"];
+                };
+            };
+            /** @description problem+json */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     decide_link_v1_projects__project_id__breakdown_nodes__node_id__link_decisions_post: {
         parameters: {
             query?: never;
@@ -11400,6 +11524,84 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["app__modules__breakdown__Node"];
                 };
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    move_node_v1_projects__project_id__breakdown_nodes__node_id__move_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: string | null;
+            };
+            path: {
+                project_id: string;
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Move"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["app__modules__breakdown__Node"];
+                };
+            };
+            /** @description problem+json */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description problem+json */
             403: {

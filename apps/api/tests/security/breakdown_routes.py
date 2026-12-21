@@ -43,6 +43,10 @@ REMOVE = ("POST", "/v1/projects/{project_id}/breakdown/nodes/{node_id}/remove") 
 ROUTES[REMOVE] = "project.requirements.edit"
 TRACE_CHECK = ("POST", "/v1/projects/{project_id}/breakdown/trace/check")
 ROUTES[TRACE_CHECK] = "project.requirements.edit"
+MOVE = ("POST", "/v1/projects/{project_id}/breakdown/nodes/{node_id}/move")  # INPROOM-345
+COPY = ("POST", "/v1/projects/{project_id}/breakdown/nodes/{node_id}/copy")
+ROUTES[MOVE] = ROUTES[COPY] = "project.requirements.edit"
+CREATED.add(COPY)
 # The shared worlds' projects are NEW projects: authorized callers get 409 NOT_A_MIGRATION_PROJECT. Their Jira
 # write mode is read-only, so a submission's plan is blocked (409 PLAN_BLOCKED) and the tree is never locked.
 # The world's review is closed, so an authorized decision is 409 REVIEW_SETTLED, and publishing is refused by
@@ -50,6 +54,7 @@ ROUTES[TRACE_CHECK] = "project.requirements.edit"
 BUSINESS_RULE = {MATCH: "409", REVIEWS: "409", DECISION: "409", PUBLISH: "409", SETTLE: "404"}
 BUSINESS_RULE |= {LINK_DECISIONS: "404", UNLINK: "404"}  # the world's nodes are not in Jira
 BUSINESS_RULE[REMOVE] = "409"  # the world's Epic has a Story below it, which the body does not name
+BUSINESS_RULE[MOVE] = "422"  # the body names no sibling to go in front of (INVALID_POSITION)
 ACCEPTED = {("POST", "/v1/projects/{project_id}/breakdown/runs"), TRACE_CHECK}
 
 
@@ -60,6 +65,10 @@ def breakdown_body(method: str, path: str, jira_source_id: str) -> dict | None:
         return {"json": {"choice": "keep", "fields": {"summary": "0" * 64}}}
     if path.endswith("/remove"):
         return {"json": {"below": [], "reason": "matrix"}}
+    if path.endswith("/move"):
+        return {"json": {"before": "00000000-0000-0000-0000-000000000009"}}
+    if path.endswith("/copy"):
+        return {"json": {}}  # the world's Epic, alone, last at the top
     if path.endswith("/link/unlink"):
         return {"json": {"reason": "matrix"}}
     if method == "POST" and path.endswith("/nodes"):

@@ -498,7 +498,7 @@ def _request(client, method, path_template, tenant_ids: Tenant, headers):
     ) is not None:
         kwargs.update(body)
         if method in ("PUT", "PATCH") or path_template.endswith(
-            ("/decision", "/match", "/link/decisions", "/link/unlink", "/remove")
+            ("/decision", "/match", "/link/decisions", "/link/unlink", "/remove", "/move")
         ):
             kwargs["headers"]["If-Match"] = '"1"'
     elif path_template == "/v1/connections" and method == "POST":

@@ -2363,6 +2363,58 @@
         "title": "ConnectionSource",
         "type": "object"
       },
+      "Copied": {
+        "properties": {
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/app__modules__breakdown__Node"
+            },
+            "title": "Nodes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "nodes"
+        ],
+        "title": "Copied",
+        "type": "object"
+      },
+      "Copy": {
+        "additionalProperties": false,
+        "properties": {
+          "before": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before"
+          },
+          "children": {
+            "default": false,
+            "title": "Children",
+            "type": "boolean"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          }
+        },
+        "title": "Copy",
+        "type": "object"
+      },
       "Count": {
         "properties": {
           "count": {
@@ -7243,6 +7295,37 @@
         "title": "ModelVectors",
         "type": "object"
       },
+      "Move": {
+        "additionalProperties": false,
+        "properties": {
+          "before": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          }
+        },
+        "title": "Move",
+        "type": "object"
+      },
       "MyPermissions": {
         "properties": {
           "approval_scopes": {
@@ -7745,6 +7828,17 @@
               }
             ],
             "title": "Parent Id"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position"
           },
           "title": {
             "title": "Title",
@@ -19899,6 +19993,95 @@
         ]
       }
     },
+    "/v1/projects/{project_id}/breakdown/nodes/{node_id}/copy": {
+      "post": {
+        "operationId": "copy_node_v1_projects__project_id__breakdown_nodes__node_id__copy_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "node_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Node Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Copy"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Copied"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "problem+json"
+          },
+          "403": {
+            "description": "problem+json"
+          },
+          "404": {
+            "description": "problem+json"
+          },
+          "409": {
+            "description": "problem+json"
+          },
+          "422": {
+            "description": "problem+json"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Copy an item, with or without everything below it, as new hand-made drafts under a valid parent. Never linked to the original's Jira issue. Contributors",
+        "tags": [
+          "breakdown"
+        ]
+      }
+    },
     "/v1/projects/{project_id}/breakdown/nodes/{node_id}/link/decisions": {
       "post": {
         "operationId": "decide_link_v1_projects__project_id__breakdown_nodes__node_id__link_decisions_post",
@@ -20214,6 +20397,101 @@
           }
         ],
         "summary": "Decide a node's match with existing Jira issues: reuse, update or create anyway (MIGRATION). Contributors",
+        "tags": [
+          "breakdown"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/breakdown/nodes/{node_id}/move": {
+      "post": {
+        "operationId": "move_node_v1_projects__project_id__breakdown_nodes__node_id__move_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "node_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Node Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Move"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/app__modules__breakdown__Node"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "problem+json"
+          },
+          "403": {
+            "description": "problem+json"
+          },
+          "404": {
+            "description": "problem+json"
+          },
+          "409": {
+            "description": "problem+json"
+          },
+          "412": {
+            "description": "problem+json"
+          },
+          "422": {
+            "description": "problem+json"
+          },
+          "428": {
+            "description": "problem+json"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Move an item, with everything below it, to another valid parent or place among its siblings. A published item's new parent reaches Jira only through an approved publish. Contributors",
         "tags": [
           "breakdown"
         ]

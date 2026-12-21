@@ -217,6 +217,7 @@ def remove_node(
                 "settle it first",
             )
         now = _confirm_gone(conn, request, principal, transports, project, nodes, seen)
+        removal = uuid.uuid4()  # INPROOM-345: a restore brings back what this removal takes out, together
         for n in nodes:
             if n["id"] in now:
                 conn.execute(
@@ -246,6 +247,7 @@ def remove_node(
                     removed_at=func.clock_timestamp(),
                     removed_by=principal.user_id,
                     removed_reason=payload.reason,
+                    removal_id=removal,
                     published_key=None,
                     published_at=None,
                     published_run_id=None,
