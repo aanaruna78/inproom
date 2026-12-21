@@ -153,3 +153,15 @@ def test_every_emitted_error_code_is_explained():
     emitted = {c for p in patterns for c in re.findall(p, source)} - {"NOT_FOUND"}
     missing = sorted(emitted - set(CATALOG))
     assert not missing, f"add plain-language entries for {missing} to app/sync/errors.py"
+
+
+def test_every_provider_error_code_is_explained():
+    """INPROOM-353: the sprint read stores a provider error's code, and the sprint board explains it."""
+    import app.connectors.http  # noqa: F401  (registers its subclasses)
+    from app.connectors.base import ProviderError
+
+    def codes(cls: type) -> set[str]:
+        return {cls.code} | {c for sub in cls.__subclasses__() for c in codes(sub)}
+
+    missing = sorted(codes(ProviderError) - set(CATALOG))
+    assert not missing, f"add plain-language entries for {missing} to app/sync/errors.py"

@@ -746,6 +746,8 @@ def serve(port: int) -> None:
     GET /_fake/health, GET /_fake/calls (every request so far: [{method, path}], INPROOM-316),
     POST /_fake/fault
     and GET /_fake/writes (INPROOM-333). POST /_fake/delete-issue {"key"} (INPROOM-342).
+    POST /_fake/sprint-scenario adds the SPR sprint project; POST /_fake/agile-fault
+    {"path", "mode", "times"?} fails the next agile reads matching the path regex (INPROOM-353).
     """
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -821,6 +823,15 @@ def serve(port: int) -> None:
                     after=int(data.get("after", 0)),
                 )
                 return self._send(204, b"", {})
+            if self.path == "/_fake/sprint-scenario":  # INPROOM-353: the SPR sprint project (idempotent)
+                if "SPR" not in state["fake"].projects:
+                    sprint_project(state["fake"])
+                return self._send(204, b"", {})
+            if self.path == "/_fake/agile-fault":  # INPROOM-353: {"path" regex, "mode": 403|503|timeout}
+                data = json.loads(body)
+                for _ in range(int(data.get("times", 1))):
+                    state["fake"].agile_faults.append((data["path"], str(data["mode"])))
+                return self._send(204, b"", {})
             if self.path == "/_fake/delete-issue":  # INPROOM-342: {"key"}, a person deletes it in Jira
                 state["fake"].delete(json.loads(body)["key"])
                 return self._send(204, b"", {})
@@ -890,6 +901,98 @@ def legacy_project(
     add(story, "Linked elsewhere", links=[_link("Blocks", "is blocked by", "blocks", outward_key="OTHER-7")])
     fake.projects[key] = project
     fake.users[VALID_TOKEN].access[key] = set(ALL_PERMS)
+    return project
+
+
+WAITING = _status("10010", "Waiting for QA", "indeterminate")  # a team's own status (INPROOM-353)
+
+
+def sprint_project(fake: FakeJira) -> FakeProject:
+    """INPROOM-353: SPR, a team's sprints for the sprint board E2E.
+    Board 40 (scrum): Sprint 1 closed, Sprint 2 active, Sprint 3 future. Sprint 2 has 56 SPR issues (more than
+    one page): three people, unassigned work, missing points, two teams, a custom status, SPR-1 carried over
+    from Sprint 1, and SPR-57 under a security level. Board 42 (scrum): Platform 1 active. Board 41 is kanban
+    (no sprints). ABC-90, another project's issue, is also in Sprint 2. VALID_TOKEN can browse SPR."""
+    story, task, bug = _type("10001", "Story", 0), _type("10002", "Task", 0), _type("10004", "Bug", 0)
+    flow = [TODO, DOING, WAITING, REVIEW, DONE]
+    project = FakeProject(
+        "10300",
+        "SPR",
+        "Sprint team",
+        [story, task, bug],
+        {t["id"]: copy.deepcopy(flow) for t in (story, task, bug)},
+        boards=[
+            {"id": 40, "name": "SPR board", "type": "scrum"},
+            {"id": 41, "name": "SPR kanban", "type": "kanban"},
+            {"id": 42, "name": "SPR platform", "type": "scrum"},
+        ],
+    )
+    people = [("acc-ada", "Ada Lovelace"), ("acc-lin", "Lin Chen"), ("acc-sam", "Sam Okafor"), None]
+    points = [1, 2, 3, 5, 8, None]
+    teams = ["Payments", "Platform", None]
+    statuses = [TODO, DOING, WAITING, REVIEW, DONE]
+    for n in range(1, 57):
+        project.issues.append(
+            _issue(
+                str(30300 + n),
+                f"SPR-{n}",
+                [story, task, bug][n % 3],
+                statuses[n % 5],
+                f"Sprint work {n}",
+                points=points[n % 6],
+                sprints=[401, 402] if n == 1 else [402],
+                assignee=people[n % 4],
+                team=teams[n % 3],
+            )
+        )
+    project.issues.append(
+        _issue("30357", "SPR-57", story, DOING, "Staff only", points=3, sprints=[402], security="Staff")
+    )
+    for n in (58, 59, 60):
+        project.issues.append(
+            _issue(str(30300 + n), f"SPR-{n}", task, DONE, f"Shipped {n}", points=2, sprints=[401])
+        )
+    for n in (61, 62, 63):
+        project.issues.append(_issue(str(30300 + n), f"SPR-{n}", story, TODO, f"Next {n}", sprints=[403]))
+    project.issues.append(
+        _issue("30364", "SPR-64", task, DOING, "Platform work", points=5, sprints=[421], assignee=people[1])
+    )
+    fake.sprints[40] = [
+        {
+            "id": 401,
+            "name": "SPR Sprint 1",
+            "state": "closed",
+            "startDate": "2026-11-23T09:00:00.000Z",
+            "endDate": "2026-12-04T17:00:00.000Z",
+            "completeDate": "2026-12-04T17:30:00.000Z",
+            "originBoardId": 40,
+        },
+        {
+            "id": 402,
+            "name": "SPR Sprint 2",
+            "state": "active",
+            "goal": "Ship invoicing",
+            "startDate": "2026-12-07T09:00:00.000Z",
+            "endDate": "2026-12-18T17:00:00.000Z",
+            "originBoardId": 40,
+        },
+        {"id": 403, "name": "SPR Sprint 3", "state": "future", "originBoardId": 40},
+    ]
+    fake.sprints[42] = [
+        {
+            "id": 421,
+            "name": "Platform 1",
+            "state": "active",
+            "startDate": "2026-12-14T09:00:00.000Z",
+            "endDate": "2026-12-25T17:00:00.000Z",
+            "originBoardId": 42,
+        }
+    ]
+    fake.projects["ABC"].issues.append(
+        _issue("20090", "ABC-90", _type("10002", "Task", 0), TODO, "Shared work", sprints=[402])
+    )
+    fake.projects["SPR"] = project
+    fake.users[VALID_TOKEN].access["SPR"] = set(BROWSE_ONLY)
     return project
 
 

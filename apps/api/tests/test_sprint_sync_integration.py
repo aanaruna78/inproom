@@ -124,6 +124,22 @@ def test_a_full_sync_keeps_sprints_and_facts_with_rollover_outside_issues_and_wi
     assert [b["name"] for b in read[0]["boards"]] == ["ABC board", "ABC kanban"]
 
 
+def test_a_sprint_another_board_shows_first_is_kept_once_under_its_own_board(board):
+    """INPROOM-353 break round: a board listed before the sprint's own board also shows it (Jira lets a
+    board's filter include another board's sprint): the sprint is kept once, under the board that owns it."""
+    e = board
+    e.jira.projects["ABC"].boards.insert(0, {"id": 0, "name": "ABC team view", "type": "scrum"})
+    shown = next(x for x in e.jira.sprints[1] if x["id"] == 12)
+    e.jira.sprints[0] = [shown | {"originBoardId": 1}]
+    result = sync(e)
+    assert result["sprints"]["sprints"] == 3
+    assert {k: (v["board_id"], v["board_name"]) for k, v in sprints(e).items()} == {
+        "11": ("1", "ABC board"),
+        "12": ("1", "ABC board"),
+        "13": ("1", "ABC board"),
+    }
+
+
 def test_more_than_one_page_of_sprints_and_of_sprint_issues(board):
     e = board
     e.jira.sprints[1] += [

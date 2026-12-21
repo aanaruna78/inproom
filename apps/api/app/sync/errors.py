@@ -135,6 +135,16 @@ CATALOG: dict[str, tuple[str, str, str]] = {
         "The space key now points at a different space, so the selection was not synced.",
         "Remove the space and select it again.",
     ),
+    "NOT_FOUND_OR_NO_ACCESS": (  # INPROOM-353: e.g. the sprint read, refused by Jira
+        "Not found or no access",
+        "The provider answered that this is missing, or that the account may not read it.",
+        "Check that the account still has access (for Jira boards: Browse projects), then refresh.",
+    ),
+    "DOWNLOAD_TOO_LARGE": (
+        "Response too large",
+        "The provider's answer was larger than INPROOM accepts, so it was not read.",
+        "Contact support if this persists.",
+    ),
     "PROVIDER_RATE_LIMITED": (
         "Provider rate limit",
         "The provider asked INPROOM to slow down; the sync will retry automatically.",
