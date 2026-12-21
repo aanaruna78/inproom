@@ -645,7 +645,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** One page of the tree: the items under a parent (the Epics by default), a search, or the removed items. Never loads the whole tree */
+        get: operations["list_nodes_v1_projects__project_id__breakdown_nodes_get"];
         put?: never;
         /** Add an Epic, a Story under an Epic, or a Subtask under a Story by hand. Contributors */
         post: operations["create_node_v1_projects__project_id__breakdown_nodes_post"];
@@ -4775,7 +4776,7 @@ export interface components {
              */
             status: "active" | "held" | "completed" | "failed" | "cancelled";
             /** Steps */
-            steps: components["schemas"]["Step"][];
+            steps: components["schemas"]["app__modules__process_instances__Step"][];
             /** Title */
             title: string;
             /**
@@ -5904,6 +5905,13 @@ export interface components {
         NoteCreate: {
             /** Text */
             text: string;
+        };
+        /** Page */
+        Page: {
+            /** Items */
+            items: components["schemas"]["Row"][];
+            /** Next Cursor */
+            next_cursor: string | null;
         };
         /** PageCatalog */
         PageCatalog: {
@@ -7577,6 +7585,105 @@ export interface components {
             /** Stored */
             stored: boolean;
         };
+        /** Row */
+        Row: {
+            /**
+             * Child Count
+             * @default 0
+             */
+            child_count: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By */
+            created_by: string;
+            /** Field Origins */
+            field_origins: {
+                [key: string]: "user" | "ai";
+            };
+            /** Fields */
+            fields: {
+                [key: string]: unknown;
+            };
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Jira Key */
+            jira_key: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "epic" | "story" | "subtask";
+            /** Link State */
+            link_state?: string | null;
+            /** Match */
+            match: {
+                [key: string]: unknown;
+            } | null;
+            /** Model */
+            model: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "user" | "ai" | "imported";
+            /** Original Description */
+            original_description: string;
+            /** Parent Id */
+            parent_id: string | null;
+            /**
+             * Path
+             * @default []
+             */
+            path: components["schemas"]["app__modules__breakdown_browse__Step"][];
+            /** Position */
+            position: number;
+            /** Published At */
+            published_at?: string | null;
+            /** Published Key */
+            published_key?: string | null;
+            /** Ref */
+            ref: string;
+            /** Removed At */
+            removed_at?: string | null;
+            /** Removed By */
+            removed_by?: string | null;
+            /** Removed Reason */
+            removed_reason?: string | null;
+            /** Revision */
+            revision: number;
+            /** Source Refs */
+            source_refs: {
+                [key: string]: unknown;
+            }[];
+            /** Title */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Updated By */
+            updated_by: string;
+            /** Validation */
+            validation: components["schemas"]["Finding"][];
+            /** Version */
+            version: number;
+            /**
+             * Withheld
+             * @default false
+             */
+            withheld: boolean;
+            /** Withheld Reason */
+            withheld_reason?: string | null;
+        };
         /** Run */
         Run: {
             /** Action */
@@ -8322,40 +8429,6 @@ export interface components {
             process: string;
             /** Title */
             title: string;
-        };
-        /** Step */
-        Step: {
-            /** Actor */
-            actor: string;
-            /**
-             * At
-             * Format: date-time
-             */
-            at: string;
-            /** Attempt */
-            attempt: number;
-            /** Detail */
-            detail: {
-                [key: string]: unknown;
-            };
-            /** Entry */
-            entry: number;
-            /** Evidence */
-            evidence: {
-                [key: string]: string;
-            }[];
-            /** From Stage */
-            from_stage: string | null;
-            /** Kind */
-            kind: string;
-            /** Outcome */
-            outcome: string | null;
-            /** Status */
-            status: string;
-            /** System */
-            system: boolean;
-            /** To Stage */
-            to_stage: string;
         };
         /**
          * Suggestion
@@ -9261,6 +9334,18 @@ export interface components {
             /** Withheld Reason */
             withheld_reason?: string | null;
         };
+        /** Step */
+        app__modules__breakdown_browse__Step: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Title */
+            title: string;
+        };
         /** SettleIn */
         app__modules__breakdown_publish__SettleIn: {
             /** Jira Key */
@@ -9353,6 +9438,40 @@ export interface components {
             decision: "send_again" | "fail";
             /** Reason */
             reason: string;
+        };
+        /** Step */
+        app__modules__process_instances__Step: {
+            /** Actor */
+            actor: string;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Attempt */
+            attempt: number;
+            /** Detail */
+            detail: {
+                [key: string]: unknown;
+            };
+            /** Entry */
+            entry: number;
+            /** Evidence */
+            evidence: {
+                [key: string]: string;
+            }[];
+            /** From Stage */
+            from_stage: string | null;
+            /** Kind */
+            kind: string;
+            /** Outcome */
+            outcome: string | null;
+            /** Status */
+            status: string;
+            /** System */
+            system: boolean;
+            /** To Stage */
+            to_stage: string;
         };
     };
     responses: never;
@@ -11339,6 +11458,63 @@ export interface operations {
             };
             /** @description problem+json */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_nodes_v1_projects__project_id__breakdown_nodes_get: {
+        parameters: {
+            query?: {
+                parent?: string | null;
+                q?: string | null;
+                kind?: ("epic" | "story" | "subtask") | null;
+                removed?: boolean;
+                cursor?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page"];
+                };
+            };
+            /** @description problem+json */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

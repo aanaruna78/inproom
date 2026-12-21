@@ -586,14 +586,69 @@ def check_parent(
 
 
 def _stale(row: dict[str, Any], expected: int, target: dict[str, Any] | None, seen: Seen) -> None:
+    """412 with the node as the reader may see it now, and what changed since the reader's version
+    (INPROOM-347): `changed` [{field, was, now}] and `changed_by`; null when that version is not on record."""
     if row["version"] != expected:
+        changed, by = changes_since(seen, row, expected)
         raise ApiError(
             412,
             "PRECONDITION_FAILED",
             "Precondition failed",
             f"The node was changed meanwhile; it is at version {row['version']}. Compare and retry",
             current=node_body(row, target, seen),
+            changed=changed,
+            changed_by=by,
         )
+
+
+def changes_since(
+    seen: Seen, row: dict[str, Any], expected: int
+) -> tuple[list[dict[str, Any]] | None, list[str]]:
+    """The fields that differ between the newest revision at or before `expected` and the node now. Values a
+    reader may not see (a withheld node's title and AI-written fields) are named without their values."""
+    r = breakdown_node_revisions.c
+    revisions = seen.conn.execute(
+        select(breakdown_node_revisions)
+        .where(r.node_id == row["id"], r.node_version.is_not(None), r.node_version <= expected)
+        .order_by(r.n.desc())
+        .limit(1)
+    ).mappings()
+    base = next(iter(revisions), None)
+    if base is None or expected > row["version"]:
+        return None, []
+    by = sorted(
+        set(seen.conn.execute(select(r.created_by).where(r.node_id == row["id"], r.n > base["n"])).scalars())
+    )
+    withheld = bool(seen.why_not(row["source_refs"]))
+    origins = row["field_origins"] or {}
+
+    def shown(field: str, value: Any) -> Any:
+        if not withheld or field in ("parent_id", "position"):
+            return value
+        if field == "title":
+            return value if row["origin"] == "user" else None
+        return value if origins.get(field) == "user" else None
+
+    was = {"title": base["title"], "parent_id": base["parent_id"], "position": base["position"]}
+    now = {"title": row["title"], "parent_id": row["parent_id"], "position": row["position"]}
+    was |= {f"fields.{k}": v for k, v in (base["fields"] or {}).items()}
+    now |= {f"fields.{k}": v for k, v in (row["fields"] or {}).items()}
+    out = []
+    for field in sorted(set(was) | set(now)):
+        if was.get(field) != now.get(field):
+            name = field.removeprefix("fields.")
+            out.append(
+                {
+                    "field": field,
+                    "was": shown(name, jsonable(was.get(field))),
+                    "now": shown(name, jsonable(now.get(field))),
+                }
+            )
+    return out, by
+
+
+def jsonable(value: Any) -> Any:
+    return str(value) if isinstance(value, uuid.UUID) else value
 
 
 # ---------------------------------------------------------------- routes
