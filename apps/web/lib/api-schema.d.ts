@@ -2863,6 +2863,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{project_id}/sprints": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The project's Jira boards and sprints, each board's default sprint, and how fresh the data is */
+        get: operations["list_sprints_v1_projects__project_id__sprints_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/sprints/{sprint_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One sprint: freshness, statuses, allocation per assignee and team, carry-over and hidden counts */
+        get: operations["sprint_board_v1_projects__project_id__sprints__sprint_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/sprints/{sprint_id}/issues": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The sprint's issues, by status category then creation, filtered and paged */
+        get: operations["sprint_issues_v1_projects__project_id__sprints__sprint_id__issues_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenant/audit-retention": {
         parameters: {
             query?: never;
@@ -3285,6 +3336,24 @@ export interface components {
         BatchResult: {
             /** Results */
             results: components["schemas"]["Done"][];
+        };
+        /** Board */
+        Board: {
+            /** Default Sprint Id */
+            default_sprint_id: string | null;
+            /** Id */
+            id: string;
+            /** Jira Key */
+            jira_key: string;
+            /** Name */
+            name: string;
+            /**
+             * Source Id
+             * Format: uuid
+             */
+            source_id: string;
+            /** Sprints */
+            sprints: components["schemas"]["Sprint"][];
         };
         /** Body_replace_document_v1_projects__project_id__requirements__draft_id__documents__document_id__put */
         Body_replace_document_v1_projects__project_id__requirements__draft_id__documents__document_id__put: {
@@ -4644,6 +4713,15 @@ export interface components {
             /** Version */
             version: string;
         };
+        /** Hidden */
+        Hidden: {
+            /** Not Synced */
+            not_synced: number | null;
+            /** Outside Source */
+            outside_source: number | null;
+            /** Withheld */
+            withheld: number;
+        };
         /** Hop */
         Hop: {
             edge: components["schemas"]["Edge"];
@@ -4936,6 +5014,34 @@ export interface components {
             /** Next Cursor */
             next_cursor: string | null;
         };
+        /** Issue */
+        Issue: {
+            /** Assignee Id */
+            assignee_id: string | null;
+            /** Assignee Name */
+            assignee_name: string | null;
+            /** Carried Over From */
+            carried_over_from: string[];
+            /**
+             * Category
+             * @enum {string}
+             */
+            category: "todo" | "in_progress" | "done";
+            /** Issue Id */
+            issue_id: string;
+            /** Issue Type */
+            issue_type: string | null;
+            /** Key */
+            key: string;
+            /** Parent Key */
+            parent_key: string | null;
+            /** Points */
+            points: number | null;
+            /** Status */
+            status: string | null;
+            /** Team */
+            team: string | null;
+        };
         /** IssueLink */
         IssueLink: {
             /**
@@ -4949,6 +5055,13 @@ export interface components {
             target_key: string;
             /** Type */
             type: string;
+        };
+        /** IssuePage */
+        IssuePage: {
+            /** Items */
+            items: components["schemas"]["Issue"][];
+            /** Next Cursor */
+            next_cursor: string | null;
         };
         /** Item */
         "Item-Input": {
@@ -5269,6 +5382,17 @@ export interface components {
             };
             /** Reason */
             reason?: string | null;
+        };
+        /**
+         * Load
+         * @description Issues and points, in total and by status category.
+         */
+        Load: {
+            /** By Category */
+            by_category: {
+                [key: string]: components["schemas"]["Tally"];
+            };
+            total: components["schemas"]["Tally"];
         };
         /**
          * Location
@@ -6139,6 +6263,18 @@ export interface components {
             source_id: string;
             /** Title */
             title: string;
+        };
+        /** Person */
+        Person: {
+            /** Assignee Id */
+            assignee_id: string | null;
+            /** By Category */
+            by_category: {
+                [key: string]: components["schemas"]["Tally"];
+            };
+            /** Name */
+            name: string;
+            total: components["schemas"]["Tally"];
         };
         /** PinnedDocument */
         PinnedDocument: {
@@ -8173,6 +8309,28 @@ export interface components {
             /** Status */
             status: string;
         };
+        /** SourceFreshness */
+        SourceFreshness: {
+            /** Data As Of */
+            data_as_of: string | null;
+            /** Facts Ready */
+            facts_ready: boolean;
+            /**
+             * Health
+             * @enum {string}
+             */
+            health: "fresh" | "stale" | "failing" | "never" | "excluded" | "paused";
+            /** Jira Key */
+            jira_key: string;
+            /** Next Due At */
+            next_due_at: string | null;
+            /**
+             * Source Id
+             * Format: uuid
+             */
+            source_id: string;
+            sprint_read: components["schemas"]["SprintRead"];
+        };
         /** SourceObject */
         SourceObject: {
             /** Acl */
@@ -8387,6 +8545,68 @@ export interface components {
             /** Next Cursor */
             next_cursor: string | null;
         };
+        /** Sprint */
+        Sprint: {
+            /** Complete At */
+            complete_at: string | null;
+            /** End At */
+            end_at: string | null;
+            /** Goal */
+            goal: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Jira Sprint Id */
+            jira_sprint_id: string;
+            /** Name */
+            name: string;
+            /** Start At */
+            start_at: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "future" | "active" | "closed";
+        };
+        /** SprintBoard */
+        SprintBoard: {
+            /** Assignees */
+            assignees: components["schemas"]["Person"][];
+            /** Board Id */
+            board_id: string;
+            /** Board Name */
+            board_name: string;
+            /** Carried Over */
+            carried_over: number;
+            hidden: components["schemas"]["Hidden"];
+            /** Issues Read At */
+            issues_read_at: string | null;
+            source: components["schemas"]["SourceFreshness"];
+            sprint: components["schemas"]["Sprint"];
+            /** Statuses */
+            statuses: components["schemas"]["Status"][];
+            /** Teams */
+            teams: components["schemas"]["Team"][] | null;
+            totals: components["schemas"]["Load"];
+        };
+        /** SprintList */
+        SprintList: {
+            /** Boards */
+            boards: components["schemas"]["Board"][];
+            /** Sources */
+            sources: components["schemas"]["SourceFreshness"][];
+        };
+        /** SprintRead */
+        SprintRead: {
+            /** Error */
+            error: {
+                [key: string]: unknown;
+            } | null;
+            /** Read At */
+            read_at: string | null;
+        };
         /** StageTool */
         StageTool: {
             /** Available */
@@ -8436,6 +8656,18 @@ export interface components {
             process: string;
             /** Title */
             title: string;
+        };
+        /** Status */
+        Status: {
+            /**
+             * Category
+             * @enum {string}
+             */
+            category: "todo" | "in_progress" | "done";
+            /** Issues */
+            issues: number;
+            /** Name */
+            name: string;
         };
         /**
          * Suggestion
@@ -8583,6 +8815,24 @@ export interface components {
             /** Sources */
             sources: components["schemas"]["SourceSyncStatus"][];
         };
+        /** Tally */
+        Tally: {
+            /**
+             * Issues
+             * @default 0
+             */
+            issues: number;
+            /**
+             * Points
+             * @default 0
+             */
+            points: number;
+            /**
+             * Unestimated
+             * @default 0
+             */
+            unestimated: number;
+        };
         /** Target */
         Target: {
             /** Jira Key */
@@ -8667,6 +8917,18 @@ export interface components {
             task: string;
             usage: components["schemas"]["UsageOut"] | null;
             versions: components["schemas"]["VersionsOut"] | null;
+        };
+        /** Team */
+        Team: {
+            /** By Category */
+            by_category: {
+                [key: string]: components["schemas"]["Tally"];
+            };
+            /** Name */
+            name: string;
+            /** Team */
+            team: string | null;
+            total: components["schemas"]["Tally"];
         };
         /** TenantProjectUsage */
         TenantProjectUsage: {
@@ -19302,6 +19564,155 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    list_sprints_v1_projects__project_id__sprints_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SprintList"];
+                };
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sprint_board_v1_projects__project_id__sprints__sprint_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                sprint_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SprintBoard"];
+                };
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sprint_issues_v1_projects__project_id__sprints__sprint_id__issues_get: {
+        parameters: {
+            query?: {
+                category?: ("todo" | "in_progress" | "done") | null;
+                assignee?: string | null;
+                unassigned?: boolean;
+                team?: string | null;
+                cursor?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+                sprint_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuePage"];
+                };
+            };
+            /** @description problem+json */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

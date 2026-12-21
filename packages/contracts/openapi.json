@@ -817,6 +817,56 @@
         "title": "BatchResult",
         "type": "object"
       },
+      "Board": {
+        "properties": {
+          "default_sprint_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Sprint Id"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "jira_key": {
+            "title": "Jira Key",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source_id": {
+            "format": "uuid",
+            "title": "Source Id",
+            "type": "string"
+          },
+          "sprints": {
+            "items": {
+              "$ref": "#/components/schemas/Sprint"
+            },
+            "title": "Sprints",
+            "type": "array"
+          }
+        },
+        "required": [
+          "source_id",
+          "jira_key",
+          "id",
+          "name",
+          "sprints",
+          "default_sprint_id"
+        ],
+        "title": "Board",
+        "type": "object"
+      },
       "Body_replace_document_v1_projects__project_id__requirements__draft_id__documents__document_id__put": {
         "properties": {
           "file": {
@@ -4540,6 +4590,43 @@
         "title": "Health",
         "type": "object"
       },
+      "Hidden": {
+        "properties": {
+          "not_synced": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Not Synced"
+          },
+          "outside_source": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outside Source"
+          },
+          "withheld": {
+            "title": "Withheld",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "withheld",
+          "outside_source",
+          "not_synced"
+        ],
+        "title": "Hidden",
+        "type": "object"
+      },
       "Hop": {
         "properties": {
           "edge": {
@@ -5330,6 +5417,126 @@
         "title": "InventoryPage",
         "type": "object"
       },
+      "Issue": {
+        "properties": {
+          "assignee_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assignee Id"
+          },
+          "assignee_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assignee Name"
+          },
+          "carried_over_from": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Carried Over From",
+            "type": "array"
+          },
+          "category": {
+            "enum": [
+              "todo",
+              "in_progress",
+              "done"
+            ],
+            "title": "Category",
+            "type": "string"
+          },
+          "issue_id": {
+            "title": "Issue Id",
+            "type": "string"
+          },
+          "issue_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue Type"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "parent_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Key"
+          },
+          "points": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Points"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "team": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Team"
+          }
+        },
+        "required": [
+          "issue_id",
+          "key",
+          "issue_type",
+          "parent_key",
+          "status",
+          "category",
+          "assignee_id",
+          "assignee_name",
+          "points",
+          "team",
+          "carried_over_from"
+        ],
+        "title": "Issue",
+        "type": "object"
+      },
       "IssueLink": {
         "properties": {
           "direction": {
@@ -5360,6 +5567,34 @@
           "target_key"
         ],
         "title": "IssueLink",
+        "type": "object"
+      },
+      "IssuePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Issue"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "IssuePage",
         "type": "object"
       },
       "Item-Input": {
@@ -6230,6 +6465,34 @@
           "fields"
         ],
         "title": "LinkDecision",
+        "type": "object"
+      },
+      "Load": {
+        "description": "Issues and points, in total and by status category.",
+        "properties": {
+          "by_category": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Tally"
+            },
+            "propertyNames": {
+              "enum": [
+                "todo",
+                "in_progress",
+                "done"
+              ]
+            },
+            "title": "By Category",
+            "type": "object"
+          },
+          "total": {
+            "$ref": "#/components/schemas/Tally"
+          }
+        },
+        "required": [
+          "total",
+          "by_category"
+        ],
+        "title": "Load",
         "type": "object"
       },
       "Location": {
@@ -8907,6 +9170,50 @@
           "document"
         ],
         "title": "ParsedDocument",
+        "type": "object"
+      },
+      "Person": {
+        "properties": {
+          "assignee_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assignee Id"
+          },
+          "by_category": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Tally"
+            },
+            "propertyNames": {
+              "enum": [
+                "todo",
+                "in_progress",
+                "done"
+              ]
+            },
+            "title": "By Category",
+            "type": "object"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "total": {
+            "$ref": "#/components/schemas/Tally"
+          }
+        },
+        "required": [
+          "total",
+          "by_category",
+          "assignee_id",
+          "name"
+        ],
+        "title": "Person",
         "type": "object"
       },
       "PinnedDocument": {
@@ -14090,6 +14397,73 @@
         "title": "SourceExclusion",
         "type": "object"
       },
+      "SourceFreshness": {
+        "properties": {
+          "data_as_of": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data As Of"
+          },
+          "facts_ready": {
+            "title": "Facts Ready",
+            "type": "boolean"
+          },
+          "health": {
+            "enum": [
+              "fresh",
+              "stale",
+              "failing",
+              "never",
+              "excluded",
+              "paused"
+            ],
+            "title": "Health",
+            "type": "string"
+          },
+          "jira_key": {
+            "title": "Jira Key",
+            "type": "string"
+          },
+          "next_due_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Due At"
+          },
+          "source_id": {
+            "format": "uuid",
+            "title": "Source Id",
+            "type": "string"
+          },
+          "sprint_read": {
+            "$ref": "#/components/schemas/SprintRead"
+          }
+        },
+        "required": [
+          "source_id",
+          "jira_key",
+          "health",
+          "data_as_of",
+          "next_due_at",
+          "sprint_read",
+          "facts_ready"
+        ],
+        "title": "SourceFreshness",
+        "type": "object"
+      },
       "SourceObject": {
         "properties": {
           "acl": {
@@ -14702,6 +15076,232 @@
         "title": "SpaceOptions",
         "type": "object"
       },
+      "Sprint": {
+        "properties": {
+          "complete_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Complete At"
+          },
+          "end_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End At"
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Goal"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "jira_sprint_id": {
+            "title": "Jira Sprint Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "start_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start At"
+          },
+          "state": {
+            "enum": [
+              "future",
+              "active",
+              "closed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "jira_sprint_id",
+          "name",
+          "state",
+          "goal",
+          "start_at",
+          "end_at",
+          "complete_at"
+        ],
+        "title": "Sprint",
+        "type": "object"
+      },
+      "SprintBoard": {
+        "properties": {
+          "assignees": {
+            "items": {
+              "$ref": "#/components/schemas/Person"
+            },
+            "title": "Assignees",
+            "type": "array"
+          },
+          "board_id": {
+            "title": "Board Id",
+            "type": "string"
+          },
+          "board_name": {
+            "title": "Board Name",
+            "type": "string"
+          },
+          "carried_over": {
+            "title": "Carried Over",
+            "type": "integer"
+          },
+          "hidden": {
+            "$ref": "#/components/schemas/Hidden"
+          },
+          "issues_read_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issues Read At"
+          },
+          "source": {
+            "$ref": "#/components/schemas/SourceFreshness"
+          },
+          "sprint": {
+            "$ref": "#/components/schemas/Sprint"
+          },
+          "statuses": {
+            "items": {
+              "$ref": "#/components/schemas/Status"
+            },
+            "title": "Statuses",
+            "type": "array"
+          },
+          "teams": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Team"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Teams"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/Load"
+          }
+        },
+        "required": [
+          "sprint",
+          "board_id",
+          "board_name",
+          "source",
+          "issues_read_at",
+          "totals",
+          "statuses",
+          "assignees",
+          "teams",
+          "carried_over",
+          "hidden"
+        ],
+        "title": "SprintBoard",
+        "type": "object"
+      },
+      "SprintList": {
+        "properties": {
+          "boards": {
+            "items": {
+              "$ref": "#/components/schemas/Board"
+            },
+            "title": "Boards",
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SourceFreshness"
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "sources",
+          "boards"
+        ],
+        "title": "SprintList",
+        "type": "object"
+      },
+      "SprintRead": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "read_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Read At"
+          }
+        },
+        "required": [
+          "read_at",
+          "error"
+        ],
+        "title": "SprintRead",
+        "type": "object"
+      },
       "StageTool": {
         "properties": {
           "available": {
@@ -14806,6 +15406,34 @@
           "title"
         ],
         "title": "StartIn",
+        "type": "object"
+      },
+      "Status": {
+        "properties": {
+          "category": {
+            "enum": [
+              "todo",
+              "in_progress",
+              "done"
+            ],
+            "title": "Category",
+            "type": "string"
+          },
+          "issues": {
+            "title": "Issues",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "category",
+          "name",
+          "issues"
+        ],
+        "title": "Status",
         "type": "object"
       },
       "Suggestion": {
@@ -15169,6 +15797,27 @@
         "title": "SyncStatus",
         "type": "object"
       },
+      "Tally": {
+        "properties": {
+          "issues": {
+            "default": 0,
+            "title": "Issues",
+            "type": "integer"
+          },
+          "points": {
+            "default": 0,
+            "title": "Points",
+            "type": "number"
+          },
+          "unestimated": {
+            "default": 0,
+            "title": "Unestimated",
+            "type": "integer"
+          }
+        },
+        "title": "Tally",
+        "type": "object"
+      },
       "Target": {
         "properties": {
           "jira_key": {
@@ -15456,6 +16105,50 @@
           "versions"
         ],
         "title": "TaskResult",
+        "type": "object"
+      },
+      "Team": {
+        "properties": {
+          "by_category": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Tally"
+            },
+            "propertyNames": {
+              "enum": [
+                "todo",
+                "in_progress",
+                "done"
+              ]
+            },
+            "title": "By Category",
+            "type": "object"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "team": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Team"
+          },
+          "total": {
+            "$ref": "#/components/schemas/Tally"
+          }
+        },
+        "required": [
+          "total",
+          "by_category",
+          "team",
+          "name"
+        ],
+        "title": "Team",
         "type": "object"
       },
       "TenantProjectUsage": {
@@ -32563,6 +33256,280 @@
         "summary": "Reconcile one source now (coalesced with a job already queued for it)",
         "tags": [
           "sync"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/sprints": {
+      "get": {
+        "operationId": "list_sprints_v1_projects__project_id__sprints_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SprintList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "problem+json"
+          },
+          "404": {
+            "description": "problem+json"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "The project's Jira boards and sprints, each board's default sprint, and how fresh the data is",
+        "tags": [
+          "sprints"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/sprints/{sprint_id}": {
+      "get": {
+        "operationId": "sprint_board_v1_projects__project_id__sprints__sprint_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "sprint_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Sprint Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SprintBoard"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "problem+json"
+          },
+          "404": {
+            "description": "problem+json"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "One sprint: freshness, statuses, allocation per assignee and team, carry-over and hidden counts",
+        "tags": [
+          "sprints"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/sprints/{sprint_id}/issues": {
+      "get": {
+        "operationId": "sprint_issues_v1_projects__project_id__sprints__sprint_id__issues_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "sprint_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Sprint Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "todo",
+                    "in_progress",
+                    "done"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          },
+          {
+            "in": "query",
+            "name": "assignee",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Assignee"
+            }
+          },
+          {
+            "in": "query",
+            "name": "unassigned",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Unassigned",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "team",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Team"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuePage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "problem+json"
+          },
+          "403": {
+            "description": "problem+json"
+          },
+          "404": {
+            "description": "problem+json"
+          },
+          "422": {
+            "description": "problem+json"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "The sprint's issues, by status category then creation, filtered and paged",
+        "tags": [
+          "sprints"
         ]
       }
     },

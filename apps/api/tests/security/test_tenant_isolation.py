@@ -22,7 +22,7 @@ from tests.fakes import confluence as fc
 from tests.fakes import jira as fj
 from tests.fakes.github import VALID_TOKEN
 from tests.model_key_helpers import KEY_BODY, seed_key
-from tests.security import breakdown_routes, process_routes
+from tests.security import breakdown_routes, process_routes, sprint_routes
 from tests.security.conftest import record
 from tests.security.requirement_routes import requirements_body
 
@@ -179,6 +179,7 @@ ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/v1/projects/{project_id}/requirements/{draft_id}/baselines"): "project_scoped",
     ("GET", "/v1/projects/{project_id}/requirements/{draft_id}/baseline"): "project_scoped",
     **dict.fromkeys(breakdown_routes.ROUTES, "project_scoped"),  # INPROOM-313
+    **dict.fromkeys(sprint_routes.ROUTES, "project_scoped"),  # INPROOM-352
     ("GET", "/v1/projects/{project_id}/content/{kind}/{source_id}/{external_id}"): "project_scoped",
     ("GET", "/v1/projects/{project_id}/content/{kind}/{source_id}/{external_id}/revisions/{seq}/raw"): (
         "project_scoped"
@@ -468,6 +469,7 @@ def _request(client, method, path_template, tenant_ids: Tenant, headers):
         suggestion_id=tenant_ids.project["id"],
         review_id=tenant_ids.project["id"],
         publish_run_id=tenant_ids.project["id"],
+        sprint_id=tenant_ids.project["id"],
         item_ref="E-matrix",
     )
     if path_template.endswith("/export"):  # INPROOM-300: an export needs a bounded range

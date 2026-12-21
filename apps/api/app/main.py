@@ -52,6 +52,7 @@ from app.modules.sources import router as sources_router
 from app.modules.sync_status import router as sync_status_router
 from app.modules.webhooks import router as webhooks_router
 from app.modules.workspaces import router as workspaces_router
+from app.sprints.board import router as sprint_board_router
 
 TRACE_HEADER = "X-Trace-Id"
 _SAFE_TRACE = re.compile(r"^[A-Za-z0-9._-]{8,64}$")
@@ -118,6 +119,7 @@ def create_app() -> FastAPI:
     app.include_router(breakdown_move_router)
     app.include_router(breakdown_batch_router)
     app.include_router(breakdown_browse_router)
+    app.include_router(sprint_board_router)
     app.include_router(breakdown_trace_router)
     app.include_router(model_policy_router)
     app.include_router(webhooks_router)

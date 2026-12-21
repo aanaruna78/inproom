@@ -22,7 +22,7 @@ from tests.fakes import confluence as fc
 from tests.fakes import jira as fj
 from tests.fakes.github import OTHER_TOKEN, VALID_TOKEN
 from tests.model_key_helpers import KEY_BODY, seed_key
-from tests.security import breakdown_routes, process_routes
+from tests.security import breakdown_routes, process_routes, sprint_routes
 from tests.security.conftest import record_rbac
 from tests.security.requirement_routes import DRAFT_DOCUMENT, requirements_body, seed_analysis
 from tests.security.test_tenant_isolation import app_routes
@@ -370,6 +370,7 @@ ROUTE_RULES: dict[tuple[str, str], tuple[str, str | None]] = {
     ("GET", "/v1/projects/{project_id}/requirements/{draft_id}/baseline"): ("project", "project.read"),
     # INPROOM-313: the breakdown tree
     **{route: ("project", permission) for route, permission in breakdown_routes.ROUTES.items()},
+    **{route: ("project", permission) for route, permission in sprint_routes.ROUTES.items()},  # INPROOM-352
 }
 # Audit action recorded for a denial when it differs from the permission (listing projects of a workspace
 # the caller cannot see is audited as a project read).
@@ -507,6 +508,7 @@ class World:
     run: tuple[str, str] = ("", "")  # INPROOM-314: a finished run and its pending suggestion
     review: str = ""  # INPROOM-324: a closed breakdown review of that tree
     publish: str = ""  # INPROOM-331: a finished publish run of that review
+    sprint: str = ""  # INPROOM-352: an active sprint of the Jira source
 
 
 WORLD_DOCUMENT = ("world.md", b"# World document")  # PUT re-sends these bytes: same seq, repeatable
@@ -649,6 +651,7 @@ def _build_world(db_client, tokens) -> World:
         breakdown_routes.seed_run(tenant, project["id"]) if node else ("", ""),
         (review := breakdown_routes.seed_review(tenant, project["id"]) if node else ""),
         breakdown_routes.seed_publish(tenant, project["id"], review) if review else "",
+        sprint_routes.seed_sprint(tenant, project["id"], jira_source["id"]),
     )
 
 
@@ -757,6 +760,7 @@ def _call(client, method, path, world: World, headers):
         suggestion_id=world.run[1],
         review_id=world.review,
         publish_run_id=world.publish,
+        sprint_id=world.sprint,
         item_ref="E-matrix",
     )
     if path.endswith("/export"):  # INPROOM-300: an export needs a bounded range
