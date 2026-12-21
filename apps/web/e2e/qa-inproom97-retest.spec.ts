@@ -72,7 +72,7 @@ test("QA retest: parent choices, siblings and descendants work beyond500 rows", 
   test.setTimeout(240_000);
   const e = await setup(request, "over500");
   const epic = await e.add("epic", "Wide Epic");
-  const stories = [];
+  const stories: { id: string }[] = [];
   for (let i = 0; i < 501; i++) stories.push(await e.add("story", `Story ${String(i).padStart(3, "0")}`, epic.id));
   const task = await e.add("subtask", "Move this task", stories[0].id);
   await login(page, e.id);
