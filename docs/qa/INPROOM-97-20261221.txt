@@ -1,0 +1,117 @@
+INPROOM-97 QA — 21 December 2026 (Asia/Kolkata)
+
+Disposition: FAIL — QA completed, story returned to In Progress.
+New Medium defects INPROOM-349 and INPROOM-350 block INPROOM-97.
+All four implementation subtasks345–348 were Done at hand-off; their status is
+preserved, with QA notes and defects linked to the affected subtasks.
+
+Baseline/setup
+- Read docs/AGENTS.md again, story97/hand-off and all four subtask descriptions.
+- Exact main76cf603956c5008125c457286c343afd658e1c72 in isolated checkout
+  build/qa-97-20261221/worktree. Includes ad98da0,0c8411d,d665af0,76cf603.
+- CI50796320303 independently verified successful at this SHA, API and web.
+  https://github.com/aanaruna78/inproom/actions/runs/50796320303
+  CI full-suite and browser jobs were skipped; local QA below was executed.
+- New dedicated DB inproom_qa_97_20261221, empty ->0055. Local PostgreSQL,
+  object store and Keycloak; real API/worker and production web builds.
+  Publishing/matching/generation use fake Jira and fake model only.
+
+Executed results
+-46 passed in52.99s: move/copy/reorder, restore/batch, browse/conflicts/1530-item
+  performance, prior remove/tree/generation and publishing integration suites.
+-3 passed,11 deselected in3.41s: migration upgrade/downgrade/upgrade,
+  schema consistency and forced tenant RLS/policy checks.
+-338 passed,4746 deselected in349.69s: functional role/tenant route tests with
+  INPROOM_FULL_MATRIX=1 (full actor expansion, selected breakdown nodes/move/
+  copy/restore/batch routes only, not the whole repository suite).
+-3 delivered browser scenarios passed in1.4min: hierarchy hand-create/edit/move,
+  conflict/apply-on-top, remove/restore, bulk move;1530-item lazy expansion/search;
+  previous generate/accept/expand/regenerate/match journey. First1530-item page
+  measured326ms, within the delivered10-second browser bound.
+-Independent reorder/copy browser control passed in2.4s (17.4s with startup).
+-Three independently added browser scenarios fail with product behavior below.
+  The first run also had a QA assertion error in the reorder control: it waited
+  for a success message inside the Move up form, which disappears when the item
+  becomes first. Corrected to check persisted order; the control passed. That
+  observer error is not filed as an application defect.
+-Lint/format, web typecheck/build, OpenAPI/RBAC docs and generated API types pass.
+-Axe serious/critical checks pass in the delivered browser states; this is not
+  exhaustive manual accessibility certification. Thirteen delivered screenshots
+  and four independent screenshots retained.
+
+INPROOM-349 — selecting multiple members of a removal cannot restore them
+-Create Accounts Epic -> Register Story -> Email check Subtask. Remove Register
+  with its Subtask. In Removed items tick BOTH rows and Restore the selected.
+-Expected: removal group restored once; Story and Subtask return under Accounts.
+-Actual: page says Someone changed this while you were working on it; nothing
+  returns. API tree contains only Accounts, both rows remain removed, without
+  another user changing anything. Screenshot qa97-restore-group-selection.png
+  was visually inspected and shows this refusal.
+-Cause: restoreNodes emits one restore per selected row. First restores the
+  entire removal_id group and increments its versions. The next operation uses
+  an old version and fails the precondition; batch correctly rolls everything
+  back. Normalize UI selections by group/dependencies; do not weaken versioning.
+-Relates346 and348; Blocks97. AC6 and the multi-select Restore UI fail.
+
+INPROOM-350 — UI loses child and removed-list continuation
+-Wide tree: one Epic,205 Stories (206 total, within story's1500 scope).
+  GET nodes?parent=<epic>&limit=200 returns200 plus next_cursor. Expanding the
+  Epic displays200; no Next/More children control; Story204 is not reachable by
+  expansion. Independent log: api_total205,shown200,api_has_nexttrue,
+  continuation_controls0. Search is a separate route, not list continuation.
+-Archive: create51 draft Epics, remove all via one successful batch. GET nodes
+  removed=true&limit=50 returns50 plus next_cursor. Removed items UI displays50,
+  no links/load-more. One stored item cannot be selected for Restore here.
+  Independent log: api_total51,shown50,api_has_nexttrue,links[].
+-Expected: follow pages/load more so every item is reachable, retaining lazy
+  loading. Actual page.tsx discards next_cursor for children and removedRows.
+  Similar caps in other consumers warrant review; only these two examples are
+  independently demonstrated here. No API pagination defect claimed.
+-Relates348; Blocks97. AC8 and archived-item reachability fail.
+-Screenshots qa97-child-page-truncated.png,qa97-removed-page-truncated.png.
+
+Acceptance assessment
+AC1: exact hand-made hierarchy and revisions pass.
+AC2: existing generation/regeneration and manual-field preservation pass.
+AC3: legal/illegal moves, revisions/audit and concurrent versions pass.
+AC4: published move stays local until approved publish; copy has new refs/no
+  original Jira link; targeted integration and independent copy UI pass.
+AC5: API conflict body and browser Apply mine on top pass. Keep theirs was not
+  independently exercised through the browser in this run.
+AC6: single removal-group restore passes; multi-select349 fails.
+AC7: functional role/tenant/source refusal regressions run; no intrusive testing.
+AC8: balanced1530 tree passes (API query/time assertions and browser326ms), but
+  wide child list350 fails within206 items. Scope not signed off.
+AC9: API batch atomicity/idempotency/limits pass;349 is UI group planning failure.
+AC10: delivered browser axe checks/docs reviewed, no exhaustive keyboard audit.
+
+Evidence/reproduction
+-Report and standalone probe: docs/qa/INPROOM-97-20261221.txt and
+  docs/qa/INPROOM-97.browser.spec.ts. Copy the probe to the isolated apps/web/e2e
+  as qa-inproom97.spec.ts to run with its existing Playwright configuration.
+-build/qa-97-20261221/{migrate,tests,roles,schema,checks,browser,independent,
+  independent-first-run,controls}.txt; screenshots/; independent-first-results/
+  includes Playwright traces/screenshots and failure contexts.
+-run.py loads local .env without printing credentials, uses the dedicated DB,
+  clears real model routes and sets the local object store.
+  From root: apps/api/.venv/bin/python build/qa-97-20261221/run.py <task>
+  Tasks: tests,roles,schema,checks,browser,independent,controls.
+  Browser needs installed dependencies and local Keycloak19080 forwarded18080.
+-No binary Jira upload claimed: prior upload endpoint was unavailable. Full
+  results/repros are in Jira comments and the local evidence bundle, per user's
+  instruction allowing unavailable transfers to be skipped.
+
+Changes/limits/next steps
+-Added this report, standalone browser probe and ignored build evidence. No app
+  edits, commit, push or deployment; existing root files left untouched.
+-Focused QA, not full daily API suite/all browser specs, real Jira sandbox, paid
+  model evaluation or offensive/intrusive assessment.
+-Existing deprecation/Node/CSS/Alembic computed-column warnings are recorded in
+  logs; no passing result inferred for any skipped or unexecuted test.
+-Fix349 and350, rerun all three failing scenarios, then the surrounding hierarchy
+  browser/functional regressions before story closure. No failed ticket closed.
+-Final totals:387 API/role/schema cases pass;4 browser cases pass;3 additional
+  browser cases demonstrate the two filed product defects. Initial fourth
+  observer-only failure was corrected and rechecked, as described above.
+-Temporary Playwright services and Keycloak forward stopped, dependency symlink
+  removed; dedicated QA DB/isolated checkout and evidence retained for review.
