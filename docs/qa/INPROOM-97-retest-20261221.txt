@@ -1,0 +1,96 @@
+INPROOM-97 / INPROOM-349 / INPROOM-350 QA retest — 21 December 2026
+
+Outcome: PASS for the focused story/defect retest; close349,350 and97.
+Today's full daily repository suite has not been run. This is not a claim that
+the full daily suite passed; the story's targeted-test workflow was followed.
+
+Baseline / setup
+- Read docs/AGENTS.md again and latest story/bug hand-off comments10629–10631.
+- Main273a2445c11b268cccce203295e938be52545797, isolated checkout
+  build/qa-97-retest-20261221/worktree; fixes2f45019 and273a244 included.
+- CI50806312370 independently verified successful for this exact SHA.
+  https://github.com/aanaruna78/inproom/actions/runs/50806312370
+- No migration: reused dedicated DB inproom_qa_97_20261221, verified current
+  alembic_version0055_breakdown_move. Synthetic fixtures create fresh projects.
+- API and production web started fresh from this checkout (no old server was
+  listening), including the added removal_id response field. Keycloak/object
+  store/PostgreSQL local; real API/worker; Jira/model calls use local fakes.
+
+Results on fixed SHA
+-46 passed in53.81s: move/copy/reorder, restore/batch, browse/conflict/1530-item
+  performance, previous removal/tree/generation and publishing integration.
+-78 passed,5006 unrelated deselected in82.01s: functional role/tenant checks,
+  full actor expansion for GET breakdown/nodes routes. The earlier338-case
+  selection was not repeated in full; mutation routes were unchanged by fixes.
+-9 browser cases passed in2.0min: all four original QA probes, all four current
+  hierarchy scenarios and previous generation/accept/expand/regenerate/match.
+-2 additional independent browser cases passed in38.5s: legacy removals and
+  beyond500 parent/sibling/descendant lists, described below.
+-124 API/permission cases plus11 browser cases passed; no failure or expected
+  failure marker in the executed retest cases.
+-Ruff lint/format, web typecheck/production builds, OpenAPI/RBAC docs and
+  generated API-type consistency passed. Existing Node/Starlette/CSS warnings
+  recorded in logs; no new blocking warning found.
+-Axe serious/critical checks passed in the hierarchy/generation browser states,
+  including second archive/search pages. Not exhaustive manual accessibility.
+-1530-item initial page363ms (delivered10-second browser bound passed).
+-20 screenshots saved; original probe filenames are retained, even where their
+  earlier names say truncated. Current execution/results are in browser.txt.
+
+INPROOM-349 verification
+-Original reproduction: remove Register Story with Email check Subtask, tick
+  both rows, Restore the selected. Now2 items return; tree titles are Accounts,
+  Register,Email check; no false concurrent-change error and no rows left removed.
+-Separate removals: Subtask removed first, Story and another Subtask removed
+  afterwards; selecting Story and early Subtask now restores parents first and
+  brings all3 back, once per removal. Current hierarchy browser case passes.
+-Added independent legacy case: same pattern with all3 removed rows' removal_id
+  setNULL in the dedicated QA DB to simulate pre0055 rows. Tick all3; all3 return
+  under the correct parent and removed list empties. Controlled fixture update
+  scoped to this new synthetic project only; not a migration/app code change.
+-Per-operation version checks, batch rollback/idempotency and restore integration
+  regressions remain passing.349 resolved in executed scope.
+
+INPROOM-350 verification
+-Original205 Stories under one Epic: Next Stories link exists and is followed;
+  Story204 is visible on the next page. No requirement to load all siblings at once.
+-Original51 removed items: all51 visible now that first-page size is100.
+-Actual archive overflow:101 removed items ->100 then1 via Next removed items;
+  restore that last item, then First removed items returns to the remaining100.
+-Search overflow:55 hits ->50 then5 via Next results; Live54 reachable. Axe passes
+  on second pages. Existing1530-item lazy tree/reverse use remains passing.
+-Added independent503-node wide-tree case:501 Stories and one Subtask under
+  one Epic. Removal confirmation lists all502 descendants, with Remove503 items.
+  Story500's Move up works beyond the first500 siblings (position499 afterward).
+  Subtask parent chooser has all501 Story options; moving it to Story500 succeeds
+  and API parent_id confirms it. No Jira writes in this manual hierarchy case.
+-350 resolved in executed scope, including the >500 hand-off gap.
+
+Evidence / reproduction
+-Exact logs in build/qa-97-retest-20261221/{tests,roles,checks,browser,extra}.txt.
+-Original committed probes in isolated apps/web/e2e/qa-inproom97.spec.ts; no
+  expected-failure marker. Committed URL wait correction used for Copy form.
+-New standalone probe docs/qa/INPROOM-97-retest.browser.spec.ts; copy to isolated
+  apps/web/e2e/qa-inproom97-retest.spec.ts for its Playwright configuration.
+-run.py loads root.env without printing secrets, selects dedicated QA database
+  and local object store, clears real model routes. From root:
+  apps/api/.venv/bin/python build/qa-97-retest-20261221/run.py tests
+  apps/api/.venv/bin/python build/qa-97-retest-20261221/run.py roles
+  apps/api/.venv/bin/python build/qa-97-retest-20261221/run.py checks
+  apps/api/.venv/bin/python build/qa-97-retest-20261221/run.py browser
+  apps/api/.venv/bin/python build/qa-97-retest-20261221/run.py extra
+  Browser needs dependencies and local Keycloak19080 forwarded18080.
+
+Changes / limits
+-Added this report, standalone retest probe and ignored build evidence. Existing
+  root untracked QA files unchanged. No app edits/commit/push/deployment.
+-Temporary Playwright API/web/fake services/worker and Keycloak forward stopped,
+  dependency symlink removed. Dedicated DB/isolated checkout retained for review.
+-Full daily suite/all browser specs, real Jira sandbox and paid model evaluation
+  not executed; no offensive/intrusive assessment. Keep theirs not independently
+  added in this retest. No exhaustive manual accessibility sign-off.
+-Prior binary-upload endpoint was unavailable; user allowed unavailable transfer
+  skipped. No binary Jira attachment claimed; report/logs/screenshots/probes in
+  local ZIP and findings/results recorded in Jira comments.
+-Both original defects pass; no new defect identified. Close349 and350, then97;
+  implementation subtasks345–348 remain Done. Full daily run remains separate.
