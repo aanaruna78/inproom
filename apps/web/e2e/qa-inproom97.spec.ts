@@ -56,7 +56,6 @@ test("QA: restore selection of a Story and the Subtask removed with it succeeds"
 });
 
 test("QA: all 205 Stories under one Epic remain reachable when opened", async ({ page, request }) => {
-  test.fail(true, "INPROOM-350: fixed in its own commit");
   test.setTimeout(180_000);
   const e = await setup(request, "wide");
   const epic = await e.add("epic", "Wide Epic");
@@ -78,7 +77,6 @@ test("QA: all 205 Stories under one Epic remain reachable when opened", async ({
 });
 
 test("QA: the 51st removed item remains available for restore", async ({ page, request }) => {
-  test.fail(true, "INPROOM-350: fixed in its own commit");
   test.setTimeout(120_000);
   const e = await setup(request, "removed");
   const items = [];

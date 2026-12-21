@@ -222,3 +222,43 @@ test("a Story and a Subtask removed before it come back together when both are t
   await expect(list).toContainText("Nothing has been removed.");
   await accessible(page, "restored from two removals");
 });
+
+test("every removed item and every search hit is reachable past the first page", async ({ browser, request }) => {
+  // INPROOM-350: the page follows the API's next pages instead of dropping them
+  test.setTimeout(180_000);
+  const alice = await auth(request, "alice");
+  const p = await project(request, alice, "P");
+  const base = `${API}/v1/projects/${p.id}/breakdown`;
+  const post = async (title: string) => {
+    const r = await request.post(`${base}/nodes`, { headers: alice, data: { kind: "epic", title } });
+    expect(r.status(), await r.text()).toBe(201);
+    return r.json();
+  };
+  const old = [];
+  for (let i = 0; i < 101; i++) old.push(await post(`Old ${String(i).padStart(3, "0")}`));
+  for (let i = 0; i < 55; i++) await post(`Live ${String(i).padStart(2, "0")}`);
+  const r = await request.post(`${base}/batch`, {
+    headers: { ...alice, "Idempotency-Key": crypto.randomUUID() },
+    data: { operations: old.map((n) => ({ op: "remove", node_id: n.id, version: n.version, below: [] })) },
+  });
+  expect(r.status(), await r.text()).toBe(200);
+  const page = await signedInPage(browser, `/projects/${p.id}/breakdown`, "alice");
+  const list = page.getByTestId("removed-list");
+  await expect(list.getByTestId("removed-item")).toHaveCount(100);
+  await list.getByRole("link", { name: "Next removed items" }).click();
+  await expect(list.getByTestId("removed-item")).toHaveCount(1);
+  await list.getByTestId("removed-item").getByRole("checkbox").check();
+  await list.getByRole("button", { name: "Restore the selected" }).click();
+  await expect(page.getByText("1 item is back in the tree")).toBeVisible();
+  await accessible(page, "removed items, second page");
+  await page.getByRole("link", { name: "First removed items" }).click();
+  await expect(list.getByTestId("removed-item")).toHaveCount(100);
+  await page.getByRole("search").getByLabel("Find an item").fill("Live");
+  await page.getByRole("search").getByRole("button", { name: "Find" }).click();
+  await expect(page.getByTestId("search-hit")).toHaveCount(50);
+  await page.getByTestId("search-results").getByRole("link", { name: "Next results" }).click();
+  await expect(page.getByTestId("search-hit")).toHaveCount(5);
+  await expect(page.getByTestId("search-results")).toContainText("Live 54");
+  await accessible(page, "search, second page");
+  await shot(page, "hierarchy-7-pages");
+});

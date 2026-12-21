@@ -62,13 +62,13 @@ export function MoveItem({
 }
 
 /** Items taken out of the tree, newest first, to bring back with what was removed together with them. */
-export function RemovedList({ rows, ids, disabled }: { rows: Row[]; ids: Ids; disabled: boolean }) {
+export function RemovedList({ rows, ids, disabled, here, next, later }: { rows: Row[]; ids: Ids; disabled: boolean; here: string; next?: string | null; later?: boolean }) {
   // stays on the page when the list empties, so the outcome of the last restore is still announced
   return (
     <section className="card" aria-labelledby="removed-items" data-testid="removed-list">
       <h2 id="removed-items">Removed items</h2>
       <Form action={restoreNodes} testId="restore" submitLabel="Restore the selected" hidden={ids} disabled={disabled || !rows.length}>
-        {!rows.length && <p className="hint" data-testid="nothing-removed">Nothing has been removed.</p>}
+        {!rows.length && !later && <p className="hint" data-testid="nothing-removed">Nothing has been removed.</p>}
         <p className="hint">Each comes back with everything removed together with it, last among its siblings. Published ones come back as new drafts.</p>
         <ul className="plain">
           {rows.map((r) => (
@@ -85,6 +85,12 @@ export function RemovedList({ rows, ids, disabled }: { rows: Row[]; ids: Ids; di
           ))}
         </ul>
       </Form>
+      {(next || later) && (
+        <p className="row" data-testid="removed-pages">
+          {later && <Link href={here}>First removed items</Link>}{" "}
+          {next && <Link href={`${here}?removed_after=${encodeURIComponent(next)}`}>Next removed items</Link>}
+        </p>
+      )}
     </section>
   );
 }
@@ -106,11 +112,12 @@ export function BulkBar({ targets, ids, disabled }: { targets: Row[]; ids: Ids; 
 }
 
 /** Search results across the whole tree, each with its path. */
-export function SearchResults({ q, rows, here }: { q: string; rows: Row[]; here: string }) {
+export function SearchResults({ q, rows, here, next, later }: { q: string; rows: Row[]; here: string; next?: string | null; later?: boolean }) {
+  const search = `${here}?q=${encodeURIComponent(q)}`;
   return (
     <section aria-labelledby="results" data-testid="search-results">
       <h3 id="results">
-        {rows.length ? `Found ${rows.length}${rows.length === 50 ? "+" : ""}` : "Nothing found"} for “{q}”
+        {rows.length ? `${later ? "More results" : "Found"}: ${rows.length}${next ? "+" : ""}` : later ? "No more results" : "Nothing found"} for “{q}”
       </h3>
       <ul className="links">
         {rows.map((r) => (
@@ -123,7 +130,9 @@ export function SearchResults({ q, rows, here }: { q: string; rows: Row[]; here:
           </li>
         ))}
       </ul>
-      <p>
+      <p className="row">
+        {later && <Link href={search}>First results</Link>}{" "}
+        {next && <Link href={`${search}&q_after=${encodeURIComponent(next)}`}>Next results</Link>}{" "}
         <Link href={here}>Clear the search</Link>
       </p>
     </section>

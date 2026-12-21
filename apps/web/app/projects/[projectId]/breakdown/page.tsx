@@ -194,6 +194,8 @@ function Proposed({
 }
 
 type TreeItem = BreakdownNode & { child_count?: number };
+type ChildPages = Map<string, { from: string | null; next: string | null }>;
+const CHILD_KINDS: Record<string, string> = { epic: "Stories", story: "Subtasks", subtask: "items" };
 
 /** The tree. `open` null: everything is shown (a small tree); otherwise only the items opened (INPROOM-348). */
 function Nodes({
@@ -208,6 +210,7 @@ function Nodes({
   busyRun,
   open,
   query,
+  pages,
 }: {
   rows: TreeItem[];
   byParent: Map<string | null, TreeItem[]>;
@@ -221,7 +224,11 @@ function Nodes({
   open: string[] | null;
   /** The page's other parameters, kept when an item is opened or closed. */
   query: string;
+  /** Opened items shown from a later page of their children (INPROOM-350): where that page starts, and where the next one does. */
+  pages?: ChildPages;
 }) {
+  const pagesParam = (m: Map<string, string>) => (m.size ? `pages=${encodeURIComponent([...m].map(([id, c]) => `${id}~${c}`).join(","))}&` : "");
+  const at = new Map([...(pages ?? new Map<string, { from: string | null }>())].filter(([, v]) => v.from).map(([id, v]) => [id, v.from!]));
   return (
     <ul className="tree">
       {rows.map((n) => {
@@ -236,7 +243,7 @@ function Nodes({
             )}{" "}
             {open !== null && (count > 0 || proposed.length > 0) && (
               <Link
-                href={`${here}?${query}open=${toggled(open, n.id)}`}
+                href={`${here}?${query}${pagesParam(at)}open=${toggled(open, n.id)}`}
                 aria-expanded={shown}
                 aria-label={`${shown ? "Close" : "Open"} ${n.title} (${count} below)`}
                 className="chip"
@@ -285,7 +292,22 @@ function Nodes({
                   busyRun={busyRun}
                   open={open}
                   query={query}
+                  pages={pages}
                 />
+                {open !== null && open.length > 0 && (pages?.get(n.id)?.next || pages?.get(n.id)?.from) && (
+                  <p className="row" data-testid="child-pages">
+                    {pages.get(n.id)!.from && (
+                      <Link href={`${here}?${query}${pagesParam(new Map([...at].filter(([id]) => id !== n.id)))}open=${open.join(",")}`}>
+                        First {CHILD_KINDS[n.kind]} under {n.title}
+                      </Link>
+                    )}{" "}
+                    {pages.get(n.id)!.next && (
+                      <Link href={`${here}?${query}${pagesParam(new Map([...at, [n.id, pages.get(n.id)!.next!]]))}open=${open.join(",")}`}>
+                        Next {CHILD_KINDS[n.kind]} under {n.title}
+                      </Link>
+                    )}
+                  </p>
+                )}
                 <Proposed rows={proposed} byParent={byProposed} ids={ids} editable={editable} busyRun={busyRun} />
               </>
             )}
@@ -401,10 +423,10 @@ export default async function BreakdownPage({
   searchParams,
 }: {
   params: Promise<{ projectId: string }>;
-  searchParams: Promise<{ node?: string; baseline?: string; removed?: string; open?: string; q?: string; after?: string; copied?: string }>;
+  searchParams: Promise<{ node?: string; baseline?: string; removed?: string; open?: string; q?: string; after?: string; copied?: string; pages?: string; removed_after?: string; q_after?: string }>;
 }) {
   const { projectId } = await params;
-  const { node: selected, baseline: wanted, removed, q, after, copied } = await searchParams;
+  const { node: selected, baseline: wanted, removed, q, after, copied, pages: pagesParam, removed_after: removedAfter, q_after: qAfter } = await searchParams;
   const here = `/projects/${projectId}/breakdown`;
   const api = await apiClient(here);
   const path = { params: { path: { project_id: projectId } } };
@@ -436,6 +458,17 @@ export default async function BreakdownPage({
   }
   const nodes = (query: { parent?: string; q?: string; kind?: "epic" | "story" | "subtask"; removed?: boolean; cursor?: string; limit?: number }) =>
     read(api.GET("/v1/projects/{project_id}/breakdown/nodes", { params: { path: { project_id: projectId }, query } })).then((r) => r.data ?? { items: [], next_cursor: null });
+  /** Every page of a list (INPROOM-350: never only the first). */
+  const every = async (query: { parent?: string; kind?: "epic" | "story" | "subtask" }) => {
+    const out: Row[] = [];
+    let cursor: string | undefined;
+    do {
+      const r = await nodes({ ...query, limit: 500, ...(cursor ? { cursor } : {}) });
+      out.push(...r.items);
+      cursor = r.next_cursor ?? undefined;
+    } while (cursor);
+    return out;
+  };
   const one = (id: string) =>
     read(api.GET("/v1/projects/{project_id}/breakdown/nodes/{node_id}", { params: { path: { project_id: projectId, node_id: id } } })).then((r) => r.data ?? null);
   const can = (perm: string) => !!perms.data?.permissions.includes(perm);
@@ -462,6 +495,7 @@ export default async function BreakdownPage({
   let byParent = childrenOf<TreeItem>(t.nodes);
   let open: string[] | null = null;
   let nextTop: string | null = null;
+  const childPages: ChildPages = new Map();
   let picked: TreeItem | undefined = selected ? t.nodes.find((n) => n.id === selected) : undefined;
   if (lazy) {
     const wantedOpen = new Set((await searchParams).open?.split(",").filter(Boolean).slice(0, 50) ?? []);
@@ -477,14 +511,21 @@ export default async function BreakdownPage({
     const top = await nodes({ limit: 100, ...(after ? { cursor: after } : {}) });
     nextTop = top.next_cursor;
     byParent = new Map([[null, top.items]]);
-    for (const id of wantedOpen) byParent.set(id, (await nodes({ parent: id, limit: 200 })).items);
+    const from = new Map(
+      (pagesParam ?? "").split(",").filter(Boolean).slice(0, 50).map((x) => x.split("~") as [string, string]).filter(([id, c]) => id && c && wantedOpen.has(id)),
+    );
+    for (const id of wantedOpen) {
+      const kids = await nodes({ parent: id, limit: 200, ...(from.get(id) ? { cursor: from.get(id) } : {}) });
+      byParent.set(id, kids.items);
+      if (kids.next_cursor || from.get(id)) childPages.set(id, { from: from.get(id) ?? null, next: kids.next_cursor });
+    }
     open = [...wantedOpen];
   }
   const query = [selected ? `node=${selected}` : "", after ? `after=${encodeURIComponent(after)}` : ""].filter(Boolean).map((x) => `${x}&`).join("");
-  const hits = q ? (await nodes({ q, limit: 50 })).items : null;
-  const removedRows = editable ? (await nodes({ removed: true, limit: 50 })).items : [];
-  const epics = editable ? (await nodes({ limit: 500 })).items : [];
-  const stories = editable ? (await nodes({ kind: "story", limit: 500 })).items : [];
+  const found = q ? await nodes({ q, limit: 50, ...(qAfter ? { cursor: qAfter } : {}) }) : null;
+  const gone = editable ? await nodes({ removed: true, limit: 100, ...(removedAfter ? { cursor: removedAfter } : {}) }) : null;
+  const epics = editable ? await every({}) : [];
+  const stories = editable ? await every({ kind: "story" }) : [];
   const children = t.suggestions.filter((s) => s.kind === "child");
   const proposedUnder = new Map<string | null, Suggestion[]>();
   const byProposed = new Map<string | null, Suggestion[]>();
@@ -504,11 +545,11 @@ export default async function BreakdownPage({
       let level = [node.id];
       while (level.length) {
         const next: TreeItem[] = [];
-        for (const id of level) next.push(...(await nodes({ parent: id, limit: 500 })).items);
+        for (const id of level) next.push(...(await every({ parent: id })));
         below.push(...next);
         level = next.filter((n) => (n.child_count ?? 0) > 0).map((n) => n.id);
       }
-      siblings = (await nodes({ ...(node.parent_id ? { parent: node.parent_id } : {}), limit: 500 })).items;
+      siblings = await every(node.parent_id ? { parent: node.parent_id } : {});
     }
   }
   const patches = node ? t.suggestions.filter((s) => s.kind === "patch" && s.node_id === node.id) : [];
@@ -645,7 +686,7 @@ export default async function BreakdownPage({
                 <button type="submit">Find</button>
               </form>
             )}
-            {hits && <SearchResults q={q!} rows={hits} here={here} />}
+            {found && <SearchResults q={q!} rows={found.items} here={here} next={found.next_cursor} later={!!qAfter} />}
             {lazy && (
               <p className="hint" data-testid="lazy">
                 {t.node_count} items: open an item to see what is below it, or find it by name or Jira key.
@@ -664,6 +705,7 @@ export default async function BreakdownPage({
               ids={ids}
               editable={editable}
               busyRun={busyRun}
+              pages={childPages}
             />
             {(nextTop || after) && (
               <p className="row" data-testid="top-pages">
@@ -680,7 +722,7 @@ export default async function BreakdownPage({
             )}
           </section>
           {editable && t.node_count > 0 && <BulkBar targets={[...epics, ...stories]} ids={ids} disabled={active} />}
-          {editable && <RemovedList rows={removedRows} ids={ids} disabled={active} />}
+          {editable && gone && <RemovedList rows={gone.items} ids={ids} disabled={active} here={here} next={gone.next_cursor} later={!!removedAfter} />}
         </div>
 
         <div className="stack-col">
