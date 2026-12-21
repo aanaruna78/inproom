@@ -11,7 +11,6 @@ from tests.test_breakdown_link_decisions_integration import env, selected  # noq
 pytestmark = pytest.mark.integration
 
 
-@pytest.mark.xfail(strict=True, reason="INPROOM-343: a decision is checked against the cached link only")
 @pytest.mark.parametrize("choice", ["take", "keep"])
 def test_a_decision_rechecks_jira_since_the_last_link_check(selected, choice):  # noqa: F811
     e = selected

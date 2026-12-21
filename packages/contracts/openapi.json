@@ -19997,6 +19997,9 @@
           },
           "428": {
             "description": "problem+json"
+          },
+          "503": {
+            "description": "problem+json"
           }
         },
         "security": [
@@ -20004,7 +20007,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Decide about changes made in Jira to a published node's issue, field by field: take Jira's value, or keep ours (proposed by the next review). Each field names the Jira value seen by its seen_sha256. Never writes to Jira. Contributors",
+        "summary": "Decide about changes made in Jira to a published node's issue, field by field: take Jira's value, or keep ours (proposed by the next review). Each field names the Jira value seen by its seen_sha256, which must be what Jira holds now: Jira is read first. Never writes to Jira. Contributors",
         "tags": [
           "breakdown"
         ]

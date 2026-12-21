@@ -47,7 +47,7 @@ flowchart LR
 
 ## Decisions
 
-Each decision names the Jira value that was seen by its hash (`seen_sha256`), so it cannot apply to a value nobody looked at. Nothing is sent to Jira. Any approval from before a decision is stale.
+Each decision names the Jira value that was seen by its hash (`seen_sha256`), so it cannot apply to a value nobody looked at. The issue is read from Jira first: if it changed since the last check, nothing is decided, and the page shows the newer value (INPROOM-343). Nothing is sent to Jira. Any approval from before a decision is stale.
 
 - **Take Jira's value:** the item gets it as a human edit, with a revision (`jira_taken`), and there is nothing to send.
   - **Description:** Jira's text cannot be split back into our sections. Jira's description stands and the sections stay as they are. Editing any section later proposes our description again.
@@ -74,14 +74,14 @@ Everything follows what the reader may see at that moment. A requirement citing 
 
 | Code | What to do |
 |---|---|
-| `REMOTE_CHANGED_AGAIN` (409) | Jira changed since the value was shown. The answer has the newer value: compare and decide again |
+| `REMOTE_CHANGED_AGAIN` (409) | Jira changed since the value was shown. The answer has the newer value, and a reload shows it: compare and decide again |
 | `NO_DIFFERENCE` (409) | Someone decided already, or Jira matches again. Reload |
 | `ISSUE_STILL_LINKED` (409) | The issue is in Jira, so unlinking would create a second one. Check again |
 | `LINK_WITHHELD` (409) | The reader may not see this issue's values now |
 | `TREE_IN_REVIEW`, `PUBLISH_IN_PROGRESS` (409) | Decide once the review is settled or the run has ended |
 | `VALUE_NOT_SUPPORTED` (422) | Jira's value is not plain text that fits the item. Keep ours, or change it in Jira |
 | `FIX_IN_JIRA` (422) | Change the issue type back in Jira |
-| `TOOL_PROVIDER_UNAVAILABLE` (503) | Jira could not confirm. Nothing was unlinked. Try again |
+| `TOOL_PROVIDER_UNAVAILABLE` (503) | Jira could not be read. Nothing was decided or unlinked. Try again |
 
 ## When checks do not arrive
 

@@ -240,3 +240,37 @@ def again_unchanged(e):
     sub = rv.submit(e, member(e, "dave", "developer"))
     assert sub.status_code == 201, sub.text
     return sub.json(), None
+
+
+def test_a_decision_reads_jira_first_and_a_refusal_shows_the_newer_value(selected):
+    """INPROOM-343: an edit in Jira after the last check, and before the decision, is never decided unseen."""
+    e = selected
+    keys, key = edited(e, summary="Pay by card")
+    n, sha = node(e, "Pay an invoice"), live_sha(e, key, "summary")
+    e.jira.edit(key, summary="Pay by card or transfer")  # no sync: nothing but the decision can notice
+    r = decide(e, n, "take", summary=sha)
+    assert r.status_code == 409 and r.json()["code"] == "REMOTE_CHANGED_AGAIN", r.text
+    assert r.json()["jira"] == "Pay by card or transfer"
+    assert node(e, "Pay an invoice")["version"] == n["version"]
+    assert e.q("SELECT count(*) FROM breakdown_link_decisions WHERE tenant_id=:t") == 0
+    # what the page reads next is the newer value, so the person decides on what Jira holds
+    assert tl.links(e)[key]["live"]["summary"] == "Pay by card or transfer"
+    r = decide(e, n, "take", summary=r.json()["seen_sha256"])
+    assert r.status_code == 200 and r.json()["state"] == "in_sync", r.text
+    assert node(e, "Pay by card or transfer")["id"] == n["id"] and puts(e) == []
+
+
+def test_jira_unreachable_or_put_back_decides_nothing(selected):
+    e = selected
+    keys, key = edited(e, summary="Pay by card")
+    n, sha = node(e, "Pay an invoice"), live_sha(e, key, "summary")
+    e.jira.fault("GET", f"/issue/{key}", "503", times=10)
+    r = decide(e, n, "keep", summary=sha)
+    assert r.status_code == 503 and r.json()["code"] == "TOOL_PROVIDER_UNAVAILABLE", r.text
+    assert tl.links(e)[key]["state"] == "changed"  # the last known state, kept
+    e.jira.faults.clear()
+    e.jira.edit(key, summary="Pay an invoice")  # a person put it back by hand
+    r = decide(e, n, "keep", summary=sha)
+    assert r.status_code == 409 and r.json()["code"] == "NO_DIFFERENCE", r.text
+    assert tl.links(e)[key]["state"] == "in_sync"
+    assert e.q("SELECT count(*) FROM breakdown_link_decisions WHERE tenant_id=:t") == 0

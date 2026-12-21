@@ -664,7 +664,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Decide about changes made in Jira to a published node's issue, field by field: take Jira's value, or keep ours (proposed by the next review). Each field names the Jira value seen by its seen_sha256. Never writes to Jira. Contributors */
+        /** Decide about changes made in Jira to a published node's issue, field by field: take Jira's value, or keep ours (proposed by the next review). Each field names the Jira value seen by its seen_sha256, which must be what Jira holds now: Jira is read first. Never writes to Jira. Contributors */
         post: operations["decide_link_v1_projects__project_id__breakdown_nodes__node_id__link_decisions_post"];
         delete?: never;
         options?: never;
@@ -11274,6 +11274,13 @@ export interface operations {
             };
             /** @description problem+json */
             428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

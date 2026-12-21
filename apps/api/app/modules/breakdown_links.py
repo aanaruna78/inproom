@@ -7,6 +7,9 @@ decides field by field, naming the exact Jira value they saw by its hash:
   exception: Jira's text cannot be split back into the node's sections, so the node keeps its own and Jira's
   stands until a section is edited. A parent moves the node when that issue is a node of this tree; otherwise
   Jira's parent stands and the node stays where it is.
+Every decision reads the issue from Jira first (INPROOM-343): the value named must be the one Jira holds now,
+not only the one the last check saw. A refusal keeps the newer read, so the page shows it.
+
 - **keep**: the node stays as it is. The next review proposes our value, with the value seen as the current
   one, so a further Jira edit is still a conflict when publishing.
 - **unlink**: only for an issue that a live read confirms is missing or moved. The next review creates one.
@@ -271,12 +274,13 @@ def _relink(conn: Connection, node: dict[str, Any], link: dict[str, Any]) -> dic
     response_model=Link,
     summary="Decide about changes made in Jira to a published node's issue, field by field: take Jira's "
     "value, or keep ours (proposed by the next review). Each field names the Jira value seen by its "
-    "seen_sha256. Never writes to Jira. Contributors",
-    responses={s: PROBLEM for s in (400, 403, 404, 409, 412, 422, 428)},
+    "seen_sha256, which must be what Jira holds now: Jira is read first. Never writes to Jira. Contributors",
+    responses={s: PROBLEM for s in (400, 403, 404, 409, 412, 422, 428, 503)},
 )
 def decide_link(
     request: Request,
     principal: CurrentPrincipal,
+    transports: Transports,
     project_id: uuid.UUID,
     node_id: uuid.UUID,
     payload: Annotated[LinkDecision, Body()],
@@ -286,7 +290,27 @@ def decide_link(
     expected = parse_if_match(if_match, "node")
 
     def handler(conn: Connection) -> tuple[int, dict[str, Any]]:
-        _, node, link, target = _load(conn, request, principal, project_id, node_id, expected)
+        _, node, cached, target = _load(conn, request, principal, project_id, node_id, expected)
+        # INPROOM-343: what Jira holds now, not what the last check saw. Any doubt is 503: nothing is decided
+        known = published.issued(conn, [node])[node_id]
+        with jira_reader(request, principal, transports, project_id, cached["source_id"]) as read:
+            now = read(cached, known)
+        link = cached | now
+        try:
+            return _decide(conn, node, link, target, payload)
+        except ApiError as exc:
+            if any(link[k] != cached[k] for k in now):  # keep what Jira holds now, for the page to show
+                raise Refreshed(cached, now, exc) from None
+            raise
+
+    def _decide(
+        conn: Connection, node: dict[str, Any], link: dict[str, Any], target: Any, payload: LinkDecision
+    ) -> tuple[int, dict[str, Any]]:
+        conn.execute(
+            update(breakdown_links)
+            .where(breakdown_links.c.id == link["id"])
+            .values(**{k: link[k] for k in LINK_VALUES if k in link}, checked_at=func.now())
+        )
         if link["state"] != "changed":
             raise conflict("NO_DIFFERENCE", f"{link['jira_key']} is {link['state']}: nothing to decide")
         if "issuetype" in payload.fields:
@@ -359,7 +383,38 @@ def decide_link(
 
     path = (BASE + "/nodes/{node_id}/link/decisions").format(project_id=project_id, node_id=node_id)
     fingerprint = request_fingerprint("POST", path, payload.model_dump(mode="json") | {"v": expected})
-    return run_idempotent(principal.tenant_id, idempotency_key, fingerprint, handler)
+    try:
+        return run_idempotent(principal.tenant_id, idempotency_key, fingerprint, handler)
+    except Refreshed as refreshed:  # the refusal rolled back: record the newer read on its own
+        refreshed.record(principal.tenant_id)
+        raise refreshed.error from None
+
+
+LINK_VALUES = ("state", "issue_id", "baseline", "live", "differences", "live_updated", "live_status")
+LINK_VALUES += ("moved_to", "reason")
+
+
+class Refreshed(Exception):
+    """A decision refused because Jira changed since the last check, with what Jira holds now."""
+
+    def __init__(self, cached: dict[str, Any], now: dict[str, Any], error: ApiError):
+        self.cached, self.now, self.error = cached, now, error
+
+    def record(self, tenant_id: uuid.UUID) -> None:
+        from app.db import tenant_session
+
+        li = breakdown_links.c
+        with tenant_session(tenant_id) as conn:
+            conn.execute(
+                update(breakdown_links)
+                # unless someone else changed the link meanwhile (a check, a decision, publishing)
+                .where(li.id == self.cached["id"], li.updated_at == self.cached["updated_at"])
+                .values(
+                    **{k: self.now[k] for k in LINK_VALUES if k in self.now},
+                    checked_at=func.now(),
+                    updated_at=func.clock_timestamp(),
+                )
+            )
 
 
 @router.post(
