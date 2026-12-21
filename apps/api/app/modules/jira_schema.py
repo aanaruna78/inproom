@@ -17,7 +17,7 @@ from app.connectors.jira import READ_PERMISSION, WRITE_PERMISSIONS, IssueType, J
 
 ISSUE_TYPES = ("epic", "story", "task", "subtask", "bug", "other")
 STATUSES = ("todo", "in_progress", "done")
-CANONICAL_FIELDS = ("story_points", "sprint", "epic_link", "acceptance_criteria")
+CANONICAL_FIELDS = ("story_points", "sprint", "epic_link", "acceptance_criteria", "team")
 SECTIONS = ("issue_types", "statuses", "fields", "link_types", "boards", "sprints", "create_fields")
 MAX_CREATE_TYPES = 30  # issue types whose create screen is read (INPROOM-313)
 
@@ -25,6 +25,7 @@ STORY_POINT_TYPES = {"com.pyxis.greenhopper.jira:jsw-story-points"}
 STORY_POINT_NAMES = {"story points", "story point estimate"}
 SPRINT_TYPE = "com.pyxis.greenhopper.jira:gh-sprint"
 EPIC_LINK_TYPE = "com.pyxis.greenhopper.jira:gh-epic-link"
+TEAM_TYPE_SUFFIX = ":atlassian-team"  # INPROOM-351: Atlassian's Team field
 CATEGORY = {"new": "todo", "indeterminate": "in_progress", "done": "done"}
 
 
@@ -187,6 +188,9 @@ def _detect_fields(fields: list[dict[str, Any]]) -> dict[str, dict[str, str] | N
             and f["schema_type"] == "string"
             and f["name"].lower() == "acceptance criteria"
         ),
+        # INPROOM-351: the sprint board's team view
+        "team": first(lambda f: (f["custom_type"] or "").endswith(TEAM_TYPE_SUFFIX))
+        or first(lambda f: f["custom"] and f["name"].lower() == "team"),
     }
 
 

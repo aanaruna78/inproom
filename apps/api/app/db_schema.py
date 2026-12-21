@@ -2210,3 +2210,100 @@ Index(
     breakdown_link_decisions.c.node_id,
     breakdown_link_decisions.c.created_at,
 )
+
+
+# ---------------------------------------------------------------- sprints (INPROOM-351 / story INPROOM-51)
+
+
+def _sprint_scope() -> list[Column]:
+    return [
+        Column("tenant_id", UUID(as_uuid=True), ForeignKey("tenants.id"), nullable=False),
+        Column("project_id", UUID(as_uuid=True), ForeignKey("projects.id"), nullable=False),
+        Column("source_id", UUID(as_uuid=True), nullable=False),  # the project's Jira source
+    ]
+
+
+def _sprint_times() -> list[Column]:
+    return [
+        Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+        Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    ]
+
+
+jira_sprints = Table(  # the sprints of a Jira source's boards, as the last sync read them
+    "jira_sprints",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")),
+    *_sprint_scope(),
+    Column("sprint_id", Text, nullable=False),
+    Column("board_id", Text, nullable=False),
+    Column("board_name", Text, nullable=False),
+    Column("name", Text, nullable=False),
+    Column("state", Text, nullable=False),
+    Column("goal", Text),
+    Column("start_at", DateTime(timezone=True)),
+    Column("end_at", DateTime(timezone=True)),
+    Column("complete_at", DateTime(timezone=True)),
+    Column("issue_ids", JSONB),  # this project's issues in the sprint, read for active and future sprints
+    Column("outside_count", Integer),  # issues of other projects in the sprint (never their ids or keys)
+    Column("issues_read_at", DateTime(timezone=True)),
+    Column("deleted_at", DateTime(timezone=True)),  # gone from Jira
+    *_sprint_times(),
+    UniqueConstraint("source_id", "sprint_id", name="uq_jira_sprints_source_sprint"),
+    CheckConstraint("state IN ('future','active','closed')", name="ck_jira_sprints_state"),
+)
+Index(
+    "ix_jira_sprints_project", jira_sprints.c.tenant_id, jira_sprints.c.project_id, jira_sprints.c.source_id
+)
+
+jira_issue_facts = Table(  # what the sprint board needs of each synced issue; a withheld one only counts
+    "jira_issue_facts",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")),
+    *_sprint_scope(),
+    Column("issue_id", Text, nullable=False),
+    Column("key", Text),
+    Column("issue_type", Text),
+    Column("parent_key", Text),
+    Column("status", Text),  # Jira's own status name
+    Column("category", Text),  # todo | in_progress | done, from the source's status mapping
+    Column("assignee_id", Text),
+    Column("assignee_name", Text),
+    Column("points", Float),
+    Column("team", Text),
+    _jsonb("sprint_ids", "[]"),  # every sprint the issue has been in
+    Column("withheld", Boolean, nullable=False, server_default=text("false")),
+    Column("updated", Text),
+    *_sprint_times(),
+    UniqueConstraint("source_id", "issue_id", name="uq_jira_issue_facts_source_issue"),
+    CheckConstraint(
+        "category IS NULL OR category IN ('todo','in_progress','done')", name="ck_jira_issue_facts_category"
+    ),
+    CheckConstraint(
+        "NOT withheld OR (key IS NULL AND issue_type IS NULL AND parent_key IS NULL AND status IS NULL "
+        "AND category IS NULL AND assignee_id IS NULL AND assignee_name IS NULL AND points IS NULL "
+        "AND team IS NULL)",
+        name="ck_jira_issue_facts_withheld",
+    ),
+)
+Index(
+    "ix_jira_issue_facts_project",
+    jira_issue_facts.c.tenant_id,
+    jira_issue_facts.c.project_id,
+    jira_issue_facts.c.source_id,
+)
+Index("ix_jira_issue_facts_sprints", jira_issue_facts.c.sprint_ids, postgresql_using="gin")
+
+jira_sprint_reads = Table(  # per source: the last sprint read, and when a full sync last built the facts
+    "jira_sprint_reads",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")),
+    *_sprint_scope(),
+    _jsonb("boards", "[]"),  # [{id, name, type}]
+    Column("read_at", DateTime(timezone=True)),
+    Column("error_code", Text),  # the last read failed: why (the issue sync still succeeded)
+    Column("error_message", Text),
+    Column("facts_full_at", DateTime(timezone=True)),
+    *_sprint_times(),
+    UniqueConstraint("source_id", name="uq_jira_sprint_reads_source"),
+)

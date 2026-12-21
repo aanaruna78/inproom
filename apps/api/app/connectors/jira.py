@@ -89,6 +89,9 @@ class Sprint:
     board_id: str
     start: str | None = None
     end: str | None = None
+    complete: str | None = None  # INPROOM-351: when a closed sprint was completed
+    goal: str | None = None
+    origin_board_id: str | None = None  # the board that owns it (a board may also show other boards' sprints)
 
 
 @dataclass(frozen=True)
@@ -272,10 +275,38 @@ class JiraProvider:
                 board_id=board.id,
                 start=s.get("startDate"),
                 end=s.get("endDate"),
+                complete=s.get("completeDate"),
+                goal=s.get("goal") or None,
+                origin_board_id=str(s["originBoardId"]) if s.get("originBoardId") is not None else None,
             )
             for values, _ in self._offset_pages(f"/rest/agile/1.0/board/{int(board.id)}/sprint", {})
             for s in values
         ]
+
+    def sprint_issues(self, sprint_id: str, limit: int = MAX_PAGES) -> list[tuple[str, str | None]]:
+        """(issue id, its project id) of every issue in a sprint, whichever project it belongs to
+        (INPROOM-351). Jira's sprint issue list pages by startAt/maxResults/total under `issues`."""
+        out: list[tuple[str, str | None]] = []
+        start_at = 0
+        for _ in range(limit):
+            data = self._get(
+                f"/rest/agile/1.0/sprint/{int(sprint_id)}/issue",
+                fields="project",
+                startAt=start_at,
+                maxResults=PAGE_SIZE,
+            )
+            issues = data.get("issues", [])
+            for i in issues:
+                out.append(
+                    (
+                        str(i["id"]),
+                        str(((i.get("fields") or {}).get("project") or {}).get("id") or "") or None,
+                    )
+                )
+            start_at += len(issues)
+            if not issues or start_at >= data.get("total", 0):
+                break
+        return out
 
     # ------------------------------------------------------------ issues
 

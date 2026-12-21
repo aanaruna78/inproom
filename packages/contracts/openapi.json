@@ -6307,7 +6307,8 @@
                 "story_points",
                 "sprint",
                 "epic_link",
-                "acceptance_criteria"
+                "acceptance_criteria",
+                "team"
               ]
             },
             "title": "Fields",

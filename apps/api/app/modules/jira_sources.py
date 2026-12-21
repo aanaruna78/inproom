@@ -116,7 +116,7 @@ class SchemaSnapshot(BaseModel):
     model_config = {"populate_by_name": True}
 
 
-CanonicalField = Literal["story_points", "sprint", "epic_link", "acceptance_criteria"]
+CanonicalField = Literal["story_points", "sprint", "epic_link", "acceptance_criteria", "team"]
 IssueTypeKind = Literal["epic", "story", "task", "subtask", "bug", "other"]
 StatusKind = Literal["todo", "in_progress", "done"]
 SOURCE_ID = Annotated[str, Field(min_length=1, max_length=40, pattern=r"^[A-Za-z0-9_\-]+$")]

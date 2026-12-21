@@ -88,6 +88,8 @@ class FakeJira:
         self.faults: list[dict[str, Any]] = []
         self.moved: dict[str, str] = {}  # old key -> new key (Jira answers a moved issue under its new key)
         self._next_id = 30000
+        # INPROOM-351: (path regex, "403" | "503" | "timeout") for the next matching agile requests
+        self.agile_faults: list[tuple[str, str]] = []
         self._minute = 0
 
     # ---- writes (INPROOM-330)
@@ -345,6 +347,13 @@ class FakeJira:
         api = re.fullmatch(r"/rest/api/[23](/.*)", path)
         if api:
             return self._api(request, api.group(1), user, browsable, params)
+        if path.startswith("/rest/agile/"):
+            hit = next((f for f in self.agile_faults if re.fullmatch(f[0], path)), None)
+            if hit:
+                self.agile_faults.remove(hit)
+                if hit[1] == "timeout":
+                    raise httpx.ReadTimeout("fake timeout", request=request)
+                return self._json(int(hit[1]), {"errorMessages": ["agile fault"]})
         if path == "/rest/agile/1.0/board":
             key = params.get("projectKeyOrId", "")
             if key and key not in browsable:
@@ -360,6 +369,24 @@ class FakeJira:
             if board["type"] != "scrum":
                 return self._json(400, {"errorMessages": ["The board does not support sprints"]})
             return self._json(200, self._page(self.sprints.get(board_id, []), params))
+        m = re.fullmatch(r"/rest/agile/1.0/sprint/(\d+)/issue", path)
+        if m:  # INPROOM-351: every visible issue in the sprint, whichever project, paged under "issues"
+            sprint = int(m.group(1))
+            if not any(s["id"] == sprint for sprints in self.sprints.values() for s in sprints):
+                return self._json(404, {"errorMessages": ["sprint not found"]})
+            found = [
+                {"id": i["id"], "key": i["key"], "fields": {"project": {"id": p.id}}}
+                for p in browsable.values()
+                for i in p.issues
+                if any(
+                    (x.get("id") if isinstance(x, dict) else None) == sprint
+                    for x in i["fields"].get(SPRINT) or []
+                )
+            ]
+            start, size = int(params.get("startAt", "0")), int(params.get("maxResults", "50"))
+            return self._json(
+                200, {"issues": found[start : start + size], "startAt": start, "total": len(found)}
+            )
         return self._json(404, {"errorMessages": ["not found"]})
 
     def _api(
@@ -537,6 +564,9 @@ def _issue(
     acceptance: str | None = None,
     links: list[dict[str, Any]] | None = None,
     updated: str = "2026-11-20T10:00:00.000+0000",
+    assignee: tuple[str, str] | None = None,
+    team: str | None = None,
+    security: str | None = None,
 ) -> dict[str, Any]:
     fields: dict[str, Any] = {
         "summary": summary,
@@ -554,6 +584,12 @@ def _issue(
     }
     if parent:
         fields["parent"] = {"key": parent}
+    if assignee:  # INPROOM-351: (account id, display name)
+        fields["assignee"] = {"accountId": assignee[0], "displayName": assignee[1]}
+    if team:
+        fields[TEAM] = {"value": team}
+    if security:
+        fields["security"] = {"id": "10900", "name": security}
     return {"id": iid, "key": key, "fields": fields}
 
 

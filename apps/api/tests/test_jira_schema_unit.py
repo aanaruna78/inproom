@@ -64,8 +64,16 @@ def test_auto_mapping_detects_fields_by_schema(abc):
         "sprint": {"field_id": fj.SPRINT, "source": "auto"},
         "epic_link": {"field_id": fj.EPIC_LINK, "source": "auto"},
         "acceptance_criteria": {"field_id": fj.ACCEPTANCE, "source": "auto"},
+        "team": {"field_id": fj.TEAM, "source": "auto"},  # INPROOM-351: by its name
     }
     assert warnings == []
+    atlassian = copy.deepcopy(schema)  # Atlassian's Team field: found by its type, whatever its name
+    team = next(f for f in atlassian["fields"] if f["id"] == fj.TEAM)
+    team |= {
+        "name": "Squad",
+        "custom_type": "com.atlassian.jira.plugin.system.customfieldtypes:atlassian-team",
+    }
+    assert js.build_mapping(atlassian)[0]["fields"]["team"]["field_id"] == fj.TEAM
     renamed = copy.deepcopy(schema)  # renamed story points field: still found through its custom type
     next(f for f in renamed["fields"] if f["id"] == fj.STORY_POINTS)["name"] = "Effort"
     assert js.build_mapping(renamed)[0]["fields"]["story_points"]["field_id"] == fj.STORY_POINTS

@@ -102,6 +102,9 @@ def reevaluate_security(conn: Connection, source: dict[str, Any]) -> dict[str, i
             restore.append(r["external_id"])
     for level, ids in withhold.items():
         mark(conn, source["project_id"], "jira", source["id"], ids, "RESTRICTED", security_reason(level))
+        from app.sprints import sync as sprint_sync  # the sprint board's facts keep only id and sprints
+
+        sprint_sync.withhold(conn, source["id"], ids)
     if restore:
         conn.execute(
             update(o)

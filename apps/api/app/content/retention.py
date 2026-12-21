@@ -148,6 +148,13 @@ def purge_project(tenant: uuid.UUID, project_id: uuid.UUID, store: blobs.BlobSto
             raise SkipJob("project is gone")
         policy = settings_module.current_settings(conn, tenant, dict(project)).settings.sources.retention
         marked_deleted = _orphan_source_items(conn, project_id, now)
+        from app.sprints import sync as sprint_sync  # INPROOM-351: a removed source's sprints and facts go
+
+        sprint_rows = sprint_sync.forget(
+            conn,
+            project_id,
+            select(project_jira_sources.c.id).where(project_jira_sources.c.project_id == project_id),
+        )
         objects = {
             o.id: o
             for o in conn.execute(
@@ -210,6 +217,7 @@ def purge_project(tenant: uuid.UUID, project_id: uuid.UUID, store: blobs.BlobSto
         keys.discard(None)
         counts = {
             "items_marked_deleted": marked_deleted,
+            "sprint_rows_deleted": sprint_rows,
             "revisions_purged": len(ids),
             "vectors_deleted": _orphan_vectors(conn),
             "memory_lines_deleted": snapshot_lines,

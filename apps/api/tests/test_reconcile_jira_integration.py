@@ -35,6 +35,8 @@ def jira_selected_env(env):
 def test_jira_updates_deletions_and_schema_once(jira_selected_env):
     e = jira_selected_env
     first = _run_jira(e)
+    sprints = first["result"].pop("sprints")  # INPROOM-351: covered in test_sprint_sync_integration
+    assert sprints["facts"] == 5 and sprints["sprint_read"] == "ok"
     assert first["result"] == {
         "changed": 5,
         "deleted": 0,

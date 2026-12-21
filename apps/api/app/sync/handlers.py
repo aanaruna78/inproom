@@ -27,6 +27,7 @@ from app.modules import connections as connections_module
 from app.modules import jira_schema, jira_sources
 from app.modules import settings as settings_module
 from app.modules.confluence_sources import apply_sync, sources
+from app.sprints import sync as sprint_sync
 from app.sync import queue
 from app.sync.worker import JobContext, PermanentFailure, SkipJob, handler
 
@@ -233,6 +234,7 @@ def jira(ctx: JobContext) -> dict[str, Any]:
     schema = capabilities = None
     if full:
         schema, capabilities = jira_schema.discover(provider, source["jira_project_id"])
+    sprint_read = sprint_sync.read(provider, source)  # INPROOM-351: a refusal is kept, never raised
     with tenant_session(ctx.tenant) as conn:
         write_mode = lock_project(conn, ctx, "jira")
         changed, deleted, watermark = plan_jira(known, issues, full)
@@ -252,6 +254,18 @@ def jira(ctx: JobContext) -> dict[str, Any]:
         for issue_id in deleted:
             _event(conn, ctx, "source.jira.issue.deleted", base | {"issue_id": issue_id})
         content = ingest.jira(conn, get_store(), ctx.tenant, source, issues, deleted, fields, ctx.job["id"])
+        policy = source.get("security")
+        issue_facts = [
+            sprint_sync.facts(
+                i,
+                source.get("mapping"),
+                not ingest.security_allows(
+                    policy, ((i.get("fields") or {}).get("security") or {}).get("name")
+                ),
+            )
+            for i in issues
+        ]
+        sprints = sprint_sync.store(conn, ctx.tenant, source, sprint_read, issue_facts, deleted, full)
         # INPROOM-339: issues published from the breakdown are compared with what was published
         from app.breakdown import links
 
@@ -279,6 +293,7 @@ def jira(ctx: JobContext) -> dict[str, Any]:
             "full": full,
             "ids_tracked": watermark["ids"] is not None,
             "content": content,
+            "sprints": sprints,
         }
         queue.succeed(conn, ctx.job, result, watermark)
     return result
