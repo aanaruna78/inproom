@@ -1,0 +1,93 @@
+INPROOM-50 / INPROOM-343 QA re-test — 21 December 2026 (Asia/Kolkata)
+
+Baseline and scope
+- Main 62d06effae27a49c003846b7f88b7d7a69c8a2d0; isolated checkout under
+  build/qa-50-retest-20261221/worktree. Read docs/AGENTS.md again.
+- Independently verified CI 50750272765 succeeded for this exact SHA, including
+  API and web jobs. Its full-suite and browser steps were skipped; local results
+  below are the QA execution, not an inference from the green CI badge.
+- Re-test original blocker343 and story50, including new removal subtask344.
+  Subtasks339,340,341,342,344 are all Done in Jira.
+- Dedicated DB inproom_qa_50_retest_20261221 created empty and migrated to0054.
+  Local PostgreSQL/object store/Keycloak, real API/worker and production web build.
+  All publishing goes to synthetic fake Jira; model generation uses the fake.
+
+Results
+- 42 passed in100.30s: original independent take/keep freshness probe plus link
+  rules, link integration, decisions, trace reads and removal integration.
+- 3 passed,11 deselected in4.28s: migration up/down/up, schema consistency,
+  forced tenant RLS and policy presence.
+- 156 passed,4772 deselected in196.61s: role/tenant route verification with
+  INPROOM_FULL_MATRIX=1, selected trace/link/removal routes (including related
+  trace routes). This is the full actor expansion for selected routes, not the
+  entire repository security suite.
+- Unmodified browser trace journey: passed. Includes take/keep/publish,
+  reverse Jira-key lookup, citations, deleted issue/unlink, viewer controls,
+  removal refusal, removal success and requirement coverage gap.
+- Independent extended browser journey: passed in29.3s (47.3s including startup).
+  Between Check now and each decision, edit fake Jira a second time, with no
+  intervening sync. Both take and keep show an error; reload shows the newer
+  remote value; both node titles stay unchanged and no Jira write occurs.
+  Deciding on the refreshed values then succeeds. The subsequent publish sends
+  exactly the kept summary; the taken summary is not sent.
+- Axe serious/critical checks passed for the exercised states, including stale
+  take/keep errors and removal. Twelve screenshots include both refusals.
+- Ruff lint/format, web typecheck, OpenAPI and RBAC docs checks, generated API
+  types consistency and production web builds passed.
+- Existing warnings: Starlette/anyio deprecation, Alembic computed-column
+  comparison warnings, Node punycode and CSS autoprefixer warning. No test skipped
+  in the focused42-case suite. Unrelated cases deselected explicitly.
+
+Verified behavior / acceptance
+- Original343: take/keep now read Jira before deciding; a second edit is409
+  REMOTE_CHANGED_AGAIN instead of accepting the cached value. The response has
+  the new value/hash, the refreshed link is readable, and a new decision works.
+  No decision/node mutation on refusal. An unavailable read returns503 and keeps
+  the last known state; a manually restored value is409 NO_DIFFERENCE/in_sync.
+- Normal take/keep, description and parent decisions, approval freshness,
+  publish-time conflict, idempotent retries/concurrent requests and unlink/recreate
+  pass in the focused integration suites.
+- Removal344: draft subtree removed with history; live descendant prevents the
+  entire removal; outage refuses; exact confirmed list required; missing/moved/
+  unlinked items removed; old approvals stale; next review lists removals;
+  coverage/suggestions/regeneration and concurrent/idempotent calls pass.
+- Traceability links/citations/reverse lookup/gaps, changed fields, own-publish
+  readback and no-loop, source withholding and ordinary permission boundaries
+  remain covered by the focused regressions and browser journey.
+
+Evidence and reproduction
+- build/qa-50-retest-20261221/{tests,roles,schema,checks,migrate,browser,
+  browser-baseline}.txt; screenshots/; browser-freshness.patch and
+  breakdown-trace-freshness.spec.ts contain the independent browser assertions.
+- run.py loads the root local .env without printing it and sets the dedicated
+  QA database/object store. From repo root:
+  apps/api/.venv/bin/python build/qa-50-retest-20261221/run.py tests
+  apps/api/.venv/bin/python build/qa-50-retest-20261221/run.py roles
+  apps/api/.venv/bin/python build/qa-50-retest-20261221/run.py schema
+  apps/api/.venv/bin/python build/qa-50-retest-20261221/run.py checks
+  apps/api/.venv/bin/python build/qa-50-retest-20261221/run.py browser
+  Browser needs the local Keycloak19080 forwarded to18080 (forward.py).
+- Original API reproduction: from isolated apps/api with local test settings,
+  python -m pytest -q tests/qa_inproom50.py --tb=short.
+
+Changes and limits
+- Added this report and ignored local QA evidence/browser-only assertions.
+  No application source edits, commit, push or deployment. Existing root
+  untracked files remain untouched; tests use the isolated exact main snapshot.
+- Focused retest, not the full daily suite/all browser specs or exhaustive manual
+  accessibility certification. No real Jira sandbox or paid model evaluation.
+- Functional authorization regressions only; no offensive/intrusive assessment.
+- Existing declared MIGRATION scan/rematch workflow and seen_sha256 interface
+  remain as documented. Previously missing removal is now delivered and tested.
+- Evidence recorded in Jira comments and local bundle. No new binary Jira
+  upload claimed; the prior endpoint was unavailable and the user allowed
+  unavailable transfers/verification to be skipped.
+
+Disposition
+- PASS: INPROOM-343 resolved and moved to Done after its original and extended
+  re-tests passed. INPROOM-50 passes the focused story re-test and is ready for
+  Done. All five subtasks remain Done; no new QA bug identified in this scope.
+- Total:201 passing API/role/schema cases plus two passing browser executions
+  (unmodified baseline and independent freshness extension), no failures.
+- Temporary browser services/worker and Keycloak forward stopped; dependency
+  symlink removed. Dedicated QA DB/isolated checkout/evidence retained locally.
