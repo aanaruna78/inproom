@@ -28,6 +28,34 @@ export const OPEN_FULLY_UP_TO = 200;
 /** One step of a path: "Epic › Story". */
 export const pathText = (row: { path?: { title: string }[] }) => (row.path ?? []).map((p) => p.title).join(" › ");
 
+/**
+ * The restores to send for the ticked removed items (INPROOM-349): parents first, and one per removal, because
+ * restoring any item brings back everything removed together with it (and raises their versions). An item
+ * removed before migration 0055 has no removal id: it comes back with a ticked item above it when every item
+ * between them was removed by the same person, at or after that item's removal (as the API restores them).
+ */
+export function restoreOps(picked: { id: string; version: number }[], removed: Row[]): { id: string; version: number }[] {
+  const row = new Map(removed.map((r) => [r.id, r]));
+  const depth = (id: string) => row.get(id)?.path?.length ?? 0;
+  const kept: { id: string; version: number }[] = [];
+  const withIt = (k: Row, r: Row) => {
+    if (r.removal_id || k.removal_id) return !!r.removal_id && r.removal_id === k.removal_id;
+    const steps = (r.path ?? []).map((s) => s.id);
+    const at = steps.indexOf(k.id);
+    if (at < 0) return false;
+    return [...steps.slice(at + 1), r.id].every((id) => {
+      const b = row.get(id);
+      return !!b?.removed_at && !b.removal_id && b.removed_by === k.removed_by && b.removed_at >= k.removed_at!;
+    });
+  };
+  for (const p of [...picked].sort((a, b) => depth(a.id) - depth(b.id))) {
+    const r = row.get(p.id);
+    if (r && kept.some((k) => row.has(k.id) && withIt(row.get(k.id)!, r))) continue;
+    kept.push(p);
+  }
+  return kept;
+}
+
 /** The `open` list of the page's address with one id added or taken out. */
 export function toggled(open: string[], id: string): string {
   return (open.includes(id) ? open.filter((o) => o !== id) : [...open, id]).join(",");

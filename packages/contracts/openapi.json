@@ -12765,6 +12765,18 @@
             "title": "Ref",
             "type": "string"
           },
+          "removal_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Removal Id"
+          },
           "removed_at": {
             "anyOf": [
               {

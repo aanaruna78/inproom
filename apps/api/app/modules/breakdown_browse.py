@@ -49,6 +49,7 @@ class Row(Node):
     removed_at: datetime | None = None
     removed_by: str | None = None
     removed_reason: str | None = None
+    removal_id: uuid.UUID | None = None  # items removed together share it, and are restored together
 
 
 class Page(BaseModel):
@@ -148,6 +149,7 @@ def bodies(
                 "removed_at": r["removed_at"],
                 "removed_by": r["removed_by"],
                 "removed_reason": r["removed_reason"],
+                "removal_id": r["removal_id"],
             }
         )
     return items

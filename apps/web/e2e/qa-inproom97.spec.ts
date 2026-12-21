@@ -35,7 +35,6 @@ async function shot(page: Page, name: string) {
 }
 
 test("QA: restore selection of a Story and the Subtask removed with it succeeds", async ({ page, request }) => {
-  test.fail(true, "INPROOM-349: fixed in its own commit");
   const e = await setup(request, "restore");
   const epic = await e.add("epic", "Accounts");
   const story = await e.add("story", "Register", epic.id);

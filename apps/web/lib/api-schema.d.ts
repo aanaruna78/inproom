@@ -7656,6 +7656,8 @@ export interface components {
             published_key?: string | null;
             /** Ref */
             ref: string;
+            /** Removal Id */
+            removal_id?: string | null;
             /** Removed At */
             removed_at?: string | null;
             /** Removed By */

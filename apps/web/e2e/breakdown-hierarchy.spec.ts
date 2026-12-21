@@ -188,3 +188,37 @@ test("a tree of 1,530 items opens with its Epics and finds a Subtask by name", a
   console.log(`first load of 1,530 items: ${firstLoad} ms`);
   expect(firstLoad).toBeLessThan(10_000);
 });
+
+test("a Story and a Subtask removed before it come back together when both are ticked", async ({ browser, request }) => {
+  // INPROOM-349: one restore per removal, parents first (the Subtask's own restore needs its Story back)
+  const alice = await auth(request, "alice");
+  const p = await project(request, alice, "R");
+  const base = `${API}/v1/projects/${p.id}/breakdown`;
+  const post = async (data: object) => {
+    const r = await request.post(`${base}/nodes`, { headers: alice, data });
+    expect(r.status(), await r.text()).toBe(201);
+    return r.json();
+  };
+  const remove = async (n: { id: string; version: number }, below: string[]) => {
+    const r = await request.post(`${base}/nodes/${n.id}/remove`, { headers: { ...alice, "If-Match": `"${n.version}"` }, data: { below, reason: "not now" } });
+    expect(r.status(), await r.text()).toBe(200);
+  };
+  const epic = await post({ kind: "epic", title: "Accounts" });
+  const story = await post({ kind: "story", title: "Register", parent_id: epic.id });
+  const first = await post({ kind: "subtask", title: "Email check", parent_id: story.id });
+  const second = await post({ kind: "subtask", title: "Password rules", parent_id: story.id });
+  await remove(first, []); // removed on its own, before its Story
+  await remove(story, [second.id]); // the Story with the Subtask still under it
+  const page = await signedInPage(browser, `/projects/${p.id}/breakdown`, "alice");
+  const list = page.getByTestId("removed-list");
+  await expect(list.getByTestId("removed-item")).toHaveCount(3);
+  const item = list.getByTestId("removed-item");
+  await item.filter({ hasText: "Register" }).filter({ hasNotText: "Email check" }).filter({ hasNotText: "Password rules" }).getByRole("checkbox").check();
+  await item.filter({ hasText: "Email check" }).getByRole("checkbox").check();
+  await list.getByRole("button", { name: "Restore the selected" }).click();
+  await expect(page.getByText("3 items are back in the tree")).toBeVisible(); // Password rules came back with its Story
+  const tree = await (await request.get(base, { headers: alice })).json();
+  expect(tree.nodes.map((n: { title: string }) => n.title).sort()).toEqual(["Accounts", "Email check", "Password rules", "Register"]);
+  await expect(list).toContainText("Nothing has been removed.");
+  await accessible(page, "restored from two removals");
+});

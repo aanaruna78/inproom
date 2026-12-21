@@ -178,6 +178,7 @@ def test_a_search_never_matches_a_withheld_title_and_removed_items_are_listed(se
     gone = page(e, removed="true")["items"]
     assert {n["title"] for n in gone} == {"Pay an invoice", "Card form", "3-D Secure"}
     assert all(n["removed_at"] and n["removed_reason"] == "not needed" for n in gone)
+    assert len({n["removal_id"] for n in gone}) == 1 and gone[0]["removal_id"]  # removed together
     sub = next(n for n in gone if n["title"] == "3-D Secure")
     assert [p["title"] for p in sub["path"]] == ["Billing portal", "Pay an invoice"]
     assert {n["title"] for n in page(e)["items"]} == {"Billing portal"}

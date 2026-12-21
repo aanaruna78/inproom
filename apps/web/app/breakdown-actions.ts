@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
 import { apiClient, asProblem } from "@/lib/api";
-import { nextStep } from "@/lib/breakdown";
+import { nextStep, restoreOps, type Row } from "@/lib/breakdown";
 import type { FormState } from "@/lib/form-state";
 
 /** Server actions of the Breakdown page (INPROOM-316). The API decides everything; nothing here writes to
@@ -399,12 +399,26 @@ async function descendants(api: Api, projectId: string, id: string): Promise<str
 /** Restore one or more removed items, each with what was removed together with it (INPROOM-346). */
 export async function restoreNodes(_prev: FormState, form: FormData): Promise<FormState> {
   const projectId = str(form, "project_id");
-  const picked = form.getAll("restore").map((v) => String(v).split(":"));
+  const picked = form.getAll("restore").map((v) => {
+    const [id, version] = String(v).split(":");
+    return { id, version: Number(version) };
+  });
   if (!picked.length) return { status: "error", message: "Choose at least one item to restore." };
   const api = await apiClient(page(projectId));
+  // INPROOM-349: items removed together come back together, so ask once per removal, parents first
+  const wanted = new Set(picked.map((p) => p.id));
+  const removed: Row[] = [];
+  let cursor: string | undefined;
+  do {
+    const { data } = await api.GET("/v1/projects/{project_id}/breakdown/nodes", {
+      params: { path: { project_id: projectId }, query: { removed: true, limit: 500, ...(cursor ? { cursor } : {}) } },
+    });
+    removed.push(...(data?.items ?? []));
+    cursor = data?.next_cursor ?? undefined;
+  } while (cursor && removed.filter((r) => wanted.has(r.id)).length < wanted.size);
   const { data, error, response } = await api.POST("/v1/projects/{project_id}/breakdown/batch", {
     params: { path: { project_id: projectId }, header: { "Idempotency-Key": str(form, "idempotency_key") } },
-    body: { operations: picked.map(([id, version]) => ({ op: "restore" as const, node_id: id, version: Number(version) })) },
+    body: { operations: restoreOps(picked, removed).map((p) => ({ op: "restore" as const, node_id: p.id, version: p.version })) },
   });
   if (error || !data) return failed(error, response.status);
   revalidatePath(page(projectId));
