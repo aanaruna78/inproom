@@ -11297,6 +11297,10 @@
             "title": "Issue Id",
             "type": "string"
           },
+          "jira_base_url": {
+            "title": "Jira Base Url",
+            "type": "string"
+          },
           "key": {
             "title": "Key",
             "type": "string"
@@ -11362,6 +11366,7 @@
           "dependencies",
           "hidden",
           "source_id",
+          "jira_base_url",
           "run"
         ],
         "title": "ReadinessStoryDetail",
@@ -30080,6 +30085,60 @@
               "title": "Limit",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "sprint",
+                    "backlog"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Scope"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sprint_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sprint Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source Id"
+            }
           }
         ],
         "responses": {
@@ -30111,7 +30170,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "The project's readiness runs, newest first (paged)",
+        "summary": "The project's readiness runs, newest first (paged; filtered by scope, sprint or source)",
         "tags": [
           "readiness"
         ]

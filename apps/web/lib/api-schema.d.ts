@@ -2163,7 +2163,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The project's readiness runs, newest first (paged) */
+        /** The project's readiness runs, newest first (paged; filtered by scope, sprint or source) */
         get: operations["list_runs_v1_projects__project_id__readiness_runs_get"];
         put?: never;
         /** Analyse the readiness of a sprint's or the backlog's stories (queued: poll the run) */
@@ -7206,6 +7206,8 @@ export interface components {
             hidden: components["schemas"]["ReadinessHidden"];
             /** Issue Id */
             issue_id: string;
+            /** Jira Base Url */
+            jira_base_url: string;
             /** Key */
             key: string;
             override: components["schemas"]["ReadinessOverride"] | null;
@@ -17209,6 +17211,9 @@ export interface operations {
             query?: {
                 cursor?: string | null;
                 limit?: number;
+                scope?: ("sprint" | "backlog") | null;
+                sprint_id?: string | null;
+                source_id?: string | null;
             };
             header?: never;
             path: {

@@ -39,6 +39,7 @@ from app.db_schema import (
     readiness_overrides,
     readiness_results,
     readiness_runs,
+    source_connections,
     sync_jobs,
 )
 from app.idempotency import request_fingerprint, run_idempotent
@@ -147,6 +148,7 @@ class ReadinessStoryRun(BaseModel):
 
 class ReadinessStoryDetail(ReadinessStory):
     source_id: uuid.UUID
+    jira_base_url: str  # issues are at {jira_base_url}/browse/{key} (INPROOM-358)
     run: ReadinessStoryRun
 
 
@@ -392,7 +394,15 @@ def _latest(conn: Connection, project_id: uuid.UUID, issue_id: str) -> tuple[dic
 def _detail(conn: Connection, project_id: uuid.UUID, issue_id: str) -> ReadinessStoryDetail:
     row, run = _latest(conn, project_id, issue_id)
     (story,) = _stories(conn, project_id, row["source_id"], [row])
-    return ReadinessStoryDetail(**story, source_id=row["source_id"], run=ReadinessStoryRun(**run))
+    ps, sc = project_jira_sources.c, source_connections.c
+    jira = conn.execute(
+        select(sc.base_url)
+        .select_from(project_jira_sources.join(source_connections, sc.id == ps.connection_id))
+        .where(ps.id == row["source_id"])
+    ).scalar_one()
+    return ReadinessStoryDetail(
+        **story, source_id=row["source_id"], jira_base_url=jira.rstrip("/"), run=ReadinessStoryRun(**run)
+    )
 
 
 def _override_audit(
@@ -490,7 +500,7 @@ def queue_run(
 @router.get(
     BASE + "/runs",
     response_model=ReadinessRunPage,
-    summary="The project's readiness runs, newest first (paged)",
+    summary="The project's readiness runs, newest first (paged; filtered by scope, sprint or source)",
     responses={s: PROBLEM for s in (400, 403, 404, 422)},
 )
 def list_runs(
@@ -499,6 +509,9 @@ def list_runs(
     project_id: uuid.UUID,
     cursor: str | None = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    scope: Literal["sprint", "backlog"] | None = None,
+    sprint_id: uuid.UUID | None = None,
+    source_id: uuid.UUID | None = None,
 ) -> ReadinessRunPage:
     with tenant_session(principal.tenant_id, consistent=True) as conn:
         authorize(conn, principal, request, "project.read", project_id)
@@ -508,6 +521,12 @@ def list_runs(
             .join(project_jira_sources, project_jira_sources.c.id == r.source_id)
             .where(r.project_id == project_id, project_jira_sources.c.project_id == project_id)
         )
+        if scope is not None:  # INPROOM-358: the runs of one sprint, or of one source's backlog
+            query = query.where(r.scope == scope)
+        if sprint_id is not None:
+            query = query.where(r.sprint_id == sprint_id)
+        if source_id is not None:
+            query = query.where(r.source_id == source_id)
         if cursor:
             at, rid = _decode(cursor, 2)
             try:

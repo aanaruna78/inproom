@@ -767,7 +767,8 @@ def serve(port: int) -> None:
     GET /_fake/health, GET /_fake/calls (every request so far: [{method, path}], INPROOM-316),
     POST /_fake/fault
     and GET /_fake/writes (INPROOM-333). POST /_fake/delete-issue {"key"} (INPROOM-342).
-    POST /_fake/sprint-scenario adds the SPR sprint project; POST /_fake/agile-fault
+    POST /_fake/sprint-scenario adds the SPR sprint project (/_fake/readiness-scenario the RDY readiness one,
+    INPROOM-358); POST /_fake/agile-fault
     {"path", "mode", "times"?} fails the next agile reads matching the path regex (INPROOM-353).
     """
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -847,6 +848,10 @@ def serve(port: int) -> None:
             if self.path == "/_fake/sprint-scenario":  # INPROOM-353: the SPR sprint project (idempotent)
                 if "SPR" not in state["fake"].projects:
                     sprint_project(state["fake"])
+                return self._send(204, b"", {})
+            if self.path == "/_fake/readiness-scenario":  # INPROOM-358: the RDY project (idempotent)
+                if "RDY" not in state["fake"].projects:
+                    readiness_project(state["fake"])
                 return self._send(204, b"", {})
             if self.path == "/_fake/agile-fault":  # INPROOM-353: {"path" regex, "mode": 403|503|timeout}
                 data = json.loads(body)
@@ -1069,7 +1074,7 @@ def readiness_project(fake: FakeJira) -> FakeProject:
             points=points,
             sprints=list(sprints),
             acceptance=ac,
-            updated=f"2026-12-{10 + n % 15:02d}T10:00:00.000+0000",
+            updated=f"2026-12-{1 + n % 14:02d}T10:00:00.000+0000",  # before the fake clock (16 Dec)
             **extra,
         )
         issue["fields"]["description"] = _described(ABOUT)

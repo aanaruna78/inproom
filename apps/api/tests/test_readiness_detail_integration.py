@@ -50,13 +50,6 @@ def withdraw(e, issue_id, headers=None):
     return e.client.delete(f"{base(e)}/stories/{issue_id}/override", headers=headers or e.h())
 
 
-def change(e, key, **fields):
-    """A person edits the issue in Jira, later than every issue of the fixture (its own clock lags behind)."""
-    e.jira.edit(key, **fields)
-    _, issue = e.jira.find(key)
-    issue["fields"]["updated"] = "2026-12-27T10:00:00.000+0000"
-
-
 def resync(e):
     due(e.tenant)
     out = run_sync({"jira": e.jira.transport()}, e.tenant)
@@ -83,6 +76,7 @@ def test_a_story_reads_with_its_findings_citations_and_dependencies(rdy):
     s = story(e, OWNER["RDY-7"])
     assert (s["key"], s["status"], s["effective_status"]) == ("RDY-7", "review", "review")
     assert s["run"]["id"] == run_id and s["run"]["scope"] == "sprint" and s["source_id"] == e.sid
+    assert s["jira_base_url"] and not s["jira_base_url"].endswith("/")
     assert s["revision_sha256"] and s["revision_sha256"] == s["current_revision_sha256"]
     assert s["stale"] == {"story": False, "documents": 0, "any": False}
     assert s["override"] is None and s["hidden"] == {"findings": 0, "dependencies": 0}
@@ -101,7 +95,7 @@ def test_a_story_reads_with_its_findings_citations_and_dependencies(rdy):
 def test_a_story_changed_in_jira_reads_stale(rdy):
     e = rdy
     run(e)
-    change(e, "RDY-1", summary="Email the invoice, and a copy to the accountant")
+    e.jira.edit("RDY-1", summary="Email the invoice, and a copy to the accountant")
     resync(e)
     s = story(e, OWNER["RDY-1"])
     assert s["stale"] == {"story": True, "documents": 0, "any": True}
@@ -149,7 +143,7 @@ def test_an_override_is_bound_to_the_revision_lapses_on_a_change_and_is_withdraw
     listed = {i["key"]: i for i in ri.every(e, s["run"]["id"])[0]}
     assert listed["RDY-7"]["effective_status"] == "ready" and listed["RDY-1"]["override"] is None
 
-    change(e, "RDY-7", summary="Needs the ledger export first")
+    e.jira.edit("RDY-7", summary="Needs the ledger export first")
     resync(e)
     s = story(e, OWNER["RDY-7"])
     assert s["override"]["lapsed"] is True and s["effective_status"] == "review"

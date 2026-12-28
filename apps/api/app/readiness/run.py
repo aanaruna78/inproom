@@ -350,7 +350,29 @@ def fail(conn: Connection, job: dict, run: dict, code: str, message: str, trace:
     )
     _event(conn, run, "readiness.run.failed", trace, {"code": code}, outcome="FAILED")
     queue.finish(conn, job, {"failed": code})
+    _log(run, "failed", run.get("counts") or {}, code=code)
     return {"failed": code}
+
+
+def _log(run: dict[str, Any], status: str, counts: dict[str, Any], **extra: Any) -> None:
+    """The telemetry line of a settled run (INPROOM-358): its outcome, stories by status, model calls,
+    findings dropped, stories whose context was not checked, the model mode and how long it took. Never any
+    story text."""
+    model = run.get("model") or {}
+    mode = "rules_only" if model.get("rules_only") else "degraded" if model.get("degraded") else "model"
+    started = run.get("started_at")
+    line = {
+        "event": "readiness.run",
+        "run_id": str(run["id"]),
+        "tenant_id": str(run["tenant_id"]),
+        "project_id": str(run["project_id"]),
+        "scope": run["scope"],
+        "status": status,
+        "model_mode": mode,
+        "model_code": (model.get("rules_only") or model.get("degraded") or {}).get("code"),
+        "seconds": round((datetime.now(UTC) - started).total_seconds(), 3) if started else None,
+    }
+    log.info(json.dumps(line | {k: v for k, v in counts.items() if isinstance(v, int)} | extra))
 
 
 def _source(conn: Connection, run: dict[str, Any]) -> dict[str, Any] | None:
@@ -582,6 +604,7 @@ def run_readiness(ctx: JobContext) -> dict[str, Any]:
         status = "partial" if counts.get("context_not_checked") else "succeeded"
         _set(conn, run, status=status, counts=counts, finished_at=datetime.now(UTC))
         _event(conn, run, f"readiness.run.{status}", trace, {"counts": counts, "model": run["model"]})
-        queue.finish(conn, job, {"stories": len(run["pinned"]), "written": written})
-    log.info(json.dumps({"event": "readiness.run", "run_id": str(run["id"]), "status": status} | counts))
-    return {"stories": len(run["pinned"]), "written": written}
+        result = {"stories": len(run["pinned"]), "written": written, "status": status}
+        queue.finish(conn, job, result)
+    _log(run, status, counts)
+    return result

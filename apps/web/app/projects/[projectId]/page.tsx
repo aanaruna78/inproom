@@ -73,6 +73,10 @@ export default async function ProjectPage({ params }: { params: Promise<{ projec
               Sprints
             </Link>
             {" · "}
+            <Link href={`/projects/${p.id}/readiness`} data-testid="readiness-link">
+              Readiness
+            </Link>
+            {" · "}
             <Link href={`/projects/${p.id}/breakdown/review`} data-testid="breakdown-review-link">
               Breakdown review
             </Link>

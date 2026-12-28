@@ -353,6 +353,12 @@ def test_stories_and_runs_page_and_filter_and_a_story_withheld_since_is_only_cou
         seen += [x["id"] for x in runs["items"]]
     assert len(seen) == 3 and seen[-1] == run_id  # newest first: two backlog runs, then the sprint run
 
+    def only(**q):
+        return [x["id"] for x in e.client.get(f"{base(e)}/runs", params=q, headers=e.h()).json()["items"]]
+
+    assert only(scope="sprint") == only(sprint_id=sprint(e)) == [run_id]
+    assert len(only(scope="backlog", source_id=e.sid)) == 2 and only(sprint_id=sprint(e, "502")) == []
+
 
 def test_a_source_removed_from_the_project_takes_its_readiness_rows_with_it(rdy):
     e = rdy

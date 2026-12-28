@@ -229,6 +229,11 @@ export default async function SprintsPage({
           {b.board_name} · {dates(b.sprint)}
           {b.sprint.state === "closed" && b.sprint.complete_at && <> · completed {when(b.sprint.complete_at)}</>}
         </p>
+        <p>
+          <Link href={`/projects/${projectId}/readiness?scope=sprint:${b.sprint.id}`} data-testid="sprint-readiness-link">
+            Story readiness for this sprint
+          </Link>
+        </p>
         <p className="hint" data-testid="issues-read-at">
           Which issues are in this sprint was last read from Jira {when(b.issues_read_at)}.
         </p>
