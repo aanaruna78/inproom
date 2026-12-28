@@ -41,6 +41,10 @@ class SprintRead:
     error_code: str | None = None
     error_message: str | None = None
     seconds: float = 0.0
+    # INPROOM-354: every sprint each board listed (before keeping one per sprint), for schema discovery, and
+    # whether the boards and their sprints were all listed (a later member read may still fail)
+    listed: list[Sprint] = field(default_factory=list)
+    listed_ok: bool = False
 
 
 def read(provider: JiraProvider, source: dict[str, Any]) -> SprintRead:
@@ -52,6 +56,7 @@ def read(provider: JiraProvider, source: dict[str, Any]) -> SprintRead:
         seen: set[str] = set()
         for board in out.boards:
             for sprint in provider.sprints(board):
+                out.listed.append(sprint)
                 if sprint.id in seen:  # a board may show another board's sprint: its own board keeps it
                     continue
                 if sprint.origin_board_id and sprint.origin_board_id != board.id:
@@ -59,6 +64,7 @@ def read(provider: JiraProvider, source: dict[str, Any]) -> SprintRead:
                         continue
                 seen.add(sprint.id)
                 out.sprints.append(sprint)
+        out.listed_ok = True
         for sprint in out.sprints:
             if sprint.state in READ_STATES:
                 out.members[sprint.id] = provider.sprint_issues(sprint.id)

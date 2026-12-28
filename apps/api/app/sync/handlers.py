@@ -231,10 +231,13 @@ def jira(ctx: JobContext) -> dict[str, Any]:
         jql += f' AND updated >= "{since.strftime("%Y-%m-%d %H:%M")}"'
     fields = ingest.jira_fields(source.get("mapping"))  # the record is stored (INPROOM-158)
     issues = list(provider.iter_issues(jql + " ORDER BY updated ASC", fields, limit=JIRA_MAX_SEARCH_PAGES))
-    schema = capabilities = None
-    if full:
-        schema, capabilities = jira_schema.discover(provider, source["jira_project_id"])
     sprint_read = sprint_sync.read(provider, source)  # INPROOM-351: a refusal is kept, never raised
+    schema = capabilities = None
+    if full:  # INPROOM-354: boards and sprints come from the sprint read: a refusal never fails the sync
+        listed = (sprint_read.boards, sprint_read.listed) if sprint_read.listed_ok else None
+        schema, capabilities = jira_schema.discover(
+            provider, source["jira_project_id"], agile=listed, read_agile=False
+        )
     with tenant_session(ctx.tenant) as conn:
         write_mode = lock_project(conn, ctx, "jira")
         changed, deleted, watermark = plan_jira(known, issues, full)

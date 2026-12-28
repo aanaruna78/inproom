@@ -119,3 +119,15 @@ def test_fingerprint_is_stable_and_diff_names_changes(abc):
         "statuses": {"added": [{"id": "999", "name": "Blocked"}]},
         "boards": {"changed": [{"id": "1", "name": "Renamed board"}]},
     }
+
+
+def test_boards_and_sprints_not_read_keep_the_last_snapshot():
+    """INPROOM-354: a refused board read is never a schema change."""
+    from app.modules.jira_schema import keep_unread_agile
+
+    last = {"boards": [{"id": "1", "name": "B", "type": "scrum"}], "sprints": [{"id": "9", "name": "S"}]}
+    unread = {"project": {"id": "1"}, "boards": None, "sprints": None}
+    assert keep_unread_agile(unread, last) == {"project": {"id": "1"}} | last
+    assert keep_unread_agile(unread, None) == {"project": {"id": "1"}, "boards": [], "sprints": []}
+    read = {"project": {"id": "1"}, "boards": [], "sprints": []}  # read, and none now: that is a change
+    assert keep_unread_agile(read, last) == read

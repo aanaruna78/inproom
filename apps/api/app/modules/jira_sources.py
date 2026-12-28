@@ -262,6 +262,7 @@ def _apply_discovery(
 ) -> tuple[bool, dict[str, Any]]:
     """Store a new snapshot if the schema changed; always refresh mapping, capabilities and warnings."""
     latest = _snapshot(conn, principal.tenant_id, source["id"], source["snapshot_version"])
+    schema = jira_schema.keep_unread_agile(schema, latest["schema"] if latest else None)
     print_ = jira_schema.fingerprint(schema)
     changed = latest is None or latest["fingerprint"] != print_
     change = jira_schema.diff(latest["schema"] if latest else None, schema)

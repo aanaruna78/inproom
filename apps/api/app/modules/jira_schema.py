@@ -13,7 +13,7 @@ import json
 from typing import Any
 
 from app.connectors.base import NotFoundOrNoAccess, ProviderUnavailable, RateLimited
-from app.connectors.jira import READ_PERMISSION, WRITE_PERMISSIONS, IssueType, JiraProvider
+from app.connectors.jira import READ_PERMISSION, WRITE_PERMISSIONS, Board, IssueType, JiraProvider, Sprint
 
 ISSUE_TYPES = ("epic", "story", "task", "subtask", "bug", "other")
 STATUSES = ("todo", "in_progress", "done")
@@ -68,8 +68,26 @@ def create_fields(provider: JiraProvider, key: str, types: list[IssueType]) -> l
     return out
 
 
-def discover(provider: JiraProvider, key: str) -> tuple[dict[str, Any], dict[str, Any]]:
-    """(normalised schema, capabilities) for one Jira project. Raises adapter errors untouched."""
+def keep_unread_agile(schema: dict[str, Any], previous: dict[str, Any] | None) -> dict[str, Any]:
+    """INPROOM-354: boards and sprints that were not read this time stay as last discovered (none before the
+    first read), so a refused board read is never a schema change."""
+    kept = previous or {}
+    return schema | {k: kept.get(k) or [] for k in ("boards", "sprints") if schema.get(k) is None}
+
+
+def discover(
+    provider: JiraProvider,
+    key: str,
+    *,
+    agile: tuple[list[Board], list[Sprint]] | None = None,
+    read_agile: bool = True,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """(normalised schema, capabilities) for one Jira project. Raises adapter errors untouched, except for
+    boards and sprints, which are optional (INPROOM-354):
+    - `agile`: the boards, and every sprint each board listed, when the caller already read them (the sync's
+      sprint read); `read_agile=False` with no `agile`: that read was refused;
+    - boards and sprints not read, or refused here, are None in the schema, and storing it keeps the last
+      snapshot's (`keep_unread_agile`)."""
     project, types = provider.get_project(key)
     permissions = provider.my_permissions(project.key)
     statuses: dict[str, dict[str, Any]] = {}
@@ -86,8 +104,16 @@ def discover(provider: JiraProvider, key: str) -> tuple[dict[str, Any], dict[str
                 },
             )
             entry["issue_type_ids"].append(type_id)
-    boards = provider.boards(project.key)
-    sprints = [s for b in boards for s in provider.sprints(b)]
+    boards: list[Board] | None = None
+    sprints: list[Sprint] | None = None
+    if agile is not None:
+        boards, sprints = agile
+    elif read_agile:
+        try:
+            boards = provider.boards(project.key)
+            sprints = [s for b in boards for s in provider.sprints(b)]
+        except (NotFoundOrNoAccess, ProviderUnavailable, RateLimited):
+            boards = sprints = None
     schema = {
         "project": {"id": project.id, "key": project.key, "name": project.name},
         "issue_types": sorted(
@@ -127,10 +153,12 @@ def discover(provider: JiraProvider, key: str) -> tuple[dict[str, Any], dict[str
             ),
             key=lambda lt: lt["id"],
         ),
-        "boards": sorted(
-            ({"id": b.id, "name": b.name, "type": b.type} for b in boards), key=lambda b: b["id"]
-        ),
-        "sprints": sorted(
+        "boards": None
+        if boards is None
+        else sorted(({"id": b.id, "name": b.name, "type": b.type} for b in boards), key=lambda b: b["id"]),
+        "sprints": None
+        if sprints is None
+        else sorted(
             ({"id": s.id, "name": s.name, "board_id": s.board_id} for s in sprints), key=lambda s: s["id"]
         ),
         "create_fields": create_fields(provider, project.key, types),

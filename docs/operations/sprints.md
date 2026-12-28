@@ -36,7 +36,8 @@ flowchart LR
   - for each active and future sprint, it reads which issues are in it, from every Jira project.
   - Issues in this project's Jira source are stored on the sprint (`issue_ids`). Issues of other projects are only counted (`outside_count`).
   - Closed sprints are not re-read; their members come from the issue facts.
-  - If the read fails, the error is recorded (`error_code`, `error_message`), and the sprints from the last successful read stay. The sync itself does not fail.
+  - If the read fails, the error is recorded (`error_code`, `error_message`), and the sprints from the last successful read stay. The sync itself does not fail, on incremental and full runs alike (INPROOM-354).
+  - Boards are read once per run, here. A full sync's schema discovery reuses what this read listed. When the read was refused, the schema keeps its last boards and sprints, so a refusal is never a schema change. Selecting a source while boards are refused also succeeds: its boards are recorded at the next full sync that can read them. Failures reading the project, permissions, statuses or issues still fail the sync.
   - A sprint no longer in Jira is marked deleted and not shown.
 - **Issue facts** are written in the same transaction as the synced issues.
   - An incremental sync updates the issues it read; a full sync rebuilds them all and stamps `facts_full_at`.

@@ -45,7 +45,6 @@ def test_a_real_rollover_changes_default_and_preserves_closed_current_status(boa
 
 
 @pytest.mark.parametrize("already_synced", [False, True], ids=["first_full_sync", "later_full_sync"])
-@pytest.mark.xfail(strict=True, reason="INPROOM-354: fixed in its own commit")
 def test_first_sprint_read_failure_recovers_without_losing_issue_facts(board, already_synced):
     e = board
     if already_synced:

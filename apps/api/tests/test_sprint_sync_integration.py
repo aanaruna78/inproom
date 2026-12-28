@@ -211,6 +211,42 @@ def test_a_refused_or_failed_sprint_read_never_fails_the_issue_sync(board, fault
     )
 
 
+LATEST_SNAPSHOT = "SELECT {} FROM jira_schema_snapshots WHERE tenant_id=:t ORDER BY version DESC LIMIT 1"
+
+
+def test_a_full_sync_with_boards_refused_imports_issues_and_keeps_the_schema(board):
+    """INPROOM-354: a full sync reads the boards once, in the sprint read; refused, the issues and facts still
+    sync and the schema keeps its last boards and sprints (no schema change)."""
+    e = board
+    sync(e)
+    version = e.q("SELECT snapshot_version FROM project_jira_sources WHERE tenant_id=:t")
+    e.jira.projects["ABC"].issues[2]["fields"] |= {"status": fj.DONE, "updated": LATER}
+    e.jira.agile_faults.append((r"/rest/agile/1.0/board", "403"))
+    calls = len(e.jira.calls)
+    result = sync(e, full=True)
+    assert result["full"] is True and result["sprints"]["sprint_read"] == "NOT_FOUND_OR_NO_ACCESS"
+    assert facts(e)["20003"]["category"] == "done"
+    assert [p for _, p in e.jira.calls[calls:]].count("/rest/agile/1.0/board") == 1  # read once
+    assert e.q("SELECT snapshot_version FROM project_jira_sources WHERE tenant_id=:t") == version
+    assert [b["name"] for b in e.q(LATEST_SNAPSHOT.format("schema->'boards'"))] == ["ABC board", "ABC kanban"]
+    assert {x["id"] for x in e.q(LATEST_SNAPSHOT.format("schema->'sprints'"))} == {"11", "12", "13"}
+
+
+def test_a_source_selected_while_boards_are_refused_gets_them_at_the_next_full_sync(env):
+    """INPROOM-354: boards are optional at selection too; the next full sync that reads them records them."""
+    e = env
+    e.cid = e.connect().json()["id"]
+    e.jira.agile_faults.append((r"/rest/agile/1.0/board", "403"))
+    r = e.select()
+    assert r.status_code == 200, r.text
+    e.sid = r.json()["id"]
+    assert e.q(LATEST_SNAPSHOT.format("schema->'boards'")) == []
+    result = sync(e)
+    assert result["full"] is True and result["sprints"]["sprint_read"] == "ok"
+    assert [b["name"] for b in e.q(LATEST_SNAPSHOT.format("schema->'boards'"))] == ["ABC board", "ABC kanban"]
+    assert set(sprints(e)) == {"11", "12"}
+
+
 def test_a_stricter_security_policy_withholds_facts_at_once(board):
     e = board
     sync(e)
