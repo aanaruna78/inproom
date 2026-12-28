@@ -44,6 +44,7 @@ from app.modules.process_tools import router as process_tools_router
 from app.modules.processes import router as processes_router
 from app.modules.projects import router as projects_router
 from app.modules.provenance import router as provenance_router
+from app.modules.readiness import router as readiness_router
 from app.modules.requirement_analysis import router as requirement_analysis_router
 from app.modules.requirements import router as requirements_router
 from app.modules.settings import router as settings_router
@@ -120,6 +121,7 @@ def create_app() -> FastAPI:
     app.include_router(breakdown_batch_router)
     app.include_router(breakdown_browse_router)
     app.include_router(sprint_board_router)
+    app.include_router(readiness_router)
     app.include_router(breakdown_trace_router)
     app.include_router(model_policy_router)
     app.include_router(webhooks_router)

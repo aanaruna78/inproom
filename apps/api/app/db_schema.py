@@ -592,7 +592,7 @@ sync_jobs = Table(
     CheckConstraint(
         "source_kind IN ('git','jira','confluence','connection','migration','derive','purge','sweep','code',"
         "'embed', 'graph', 'process', 'audit_purge', 'requirements', 'breakdown', 'breakdown_publish',"
-        "'breakdown_links')",
+        "'breakdown_links', 'readiness')",
         name="ck_sync_jobs_kind",
     ),
     CheckConstraint("reason IN ('webhook','schedule','manual','recovery')", name="ck_sync_jobs_reason"),
@@ -621,7 +621,7 @@ source_sync_state = Table(
     CheckConstraint(
         "source_kind IN ('git','jira','confluence','connection','migration','derive','purge','sweep','code',"
         "'embed', 'graph', 'process', 'audit_purge', 'requirements', 'breakdown', 'breakdown_publish',"
-        "'breakdown_links')",
+        "'breakdown_links', 'readiness')",
         name="ck_source_sync_state_kind",
     ),
 )
@@ -2274,6 +2274,10 @@ jira_issue_facts = Table(  # what the sprint board needs of each synced issue; a
     _jsonb("sprint_ids", "[]"),  # every sprint the issue has been in
     Column("withheld", Boolean, nullable=False, server_default=text("false")),
     Column("updated", Text),
+    Column(
+        "kind", Text
+    ),  # INPROOM-355: canonical type from the mapping (epic, story, task, subtask, bug, other)
+    _jsonb("links", "[]"),  # INPROOM-355: [{type, direction, target_id, target_key}], Jira's issue links
     *_sprint_times(),
     UniqueConstraint("source_id", "issue_id", name="uq_jira_issue_facts_source_issue"),
     CheckConstraint(
@@ -2284,6 +2288,9 @@ jira_issue_facts = Table(  # what the sprint board needs of each synced issue; a
         "AND category IS NULL AND assignee_id IS NULL AND assignee_name IS NULL AND points IS NULL "
         "AND team IS NULL)",
         name="ck_jira_issue_facts_withheld",
+    ),
+    CheckConstraint(
+        "NOT withheld OR (kind IS NULL AND links = '[]'::jsonb)", name="ck_jira_issue_facts_withheld_links"
     ),
 )
 Index(
@@ -2304,6 +2311,116 @@ jira_sprint_reads = Table(  # per source: the last sprint read, and when a full 
     Column("error_code", Text),  # the last read failed: why (the issue sync still succeeded)
     Column("error_message", Text),
     Column("facts_full_at", DateTime(timezone=True)),
+    Column("links_full_at", DateTime(timezone=True)),  # INPROOM-355: a full sync built kinds and links
     *_sprint_times(),
     UniqueConstraint("source_id", name="uq_jira_sprint_reads_source"),
+)
+
+
+# ---------------------------------------------------------------- readiness (INPROOM-355 / story INPROOM-52)
+
+READINESS_ACTIVE = "status IN ('queued','running')"
+
+readiness_runs = Table(  # one analysis of a sprint or the backlog of one Jira source (a `readiness` job)
+    "readiness_runs",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")),
+    *_sprint_scope(),
+    Column("scope", Text, nullable=False),  # sprint | backlog
+    Column("sprint_id", UUID(as_uuid=True)),  # jira_sprints.id; NULL for the backlog
+    Column("status", Text, nullable=False, server_default=text("'queued'")),
+    Column("requested_by", Text, nullable=False),
+    _jsonb("requester_roles", "[]"),
+    Column("fingerprint", Text),  # sha256 over the pinned (issue id, revision sha256), once started
+    Column("pinned", JSONB),  # [{issue_id, key, revision_id, sha256}]: the stories, fixed when the run starts
+    _jsonb("counts", "{}"),
+    _jsonb("model", "{}"),  # the model route used, or {"rules_only": reason}
+    Column("error", JSONB),
+    Column("attempts", Integer, nullable=False, server_default=text("0")),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("started_at", DateTime(timezone=True)),
+    Column("finished_at", DateTime(timezone=True)),
+    CheckConstraint("scope IN ('sprint','backlog')", name="ck_readiness_runs_scope"),
+    CheckConstraint("(scope = 'sprint') = (sprint_id IS NOT NULL)", name="ck_readiness_runs_sprint"),
+    CheckConstraint(
+        "status IN ('queued','running','succeeded','partial','failed')", name="ck_readiness_runs_status"
+    ),
+)
+Index(
+    "ix_readiness_runs_project",
+    readiness_runs.c.tenant_id,
+    readiness_runs.c.project_id,
+    readiness_runs.c.created_at,
+    readiness_runs.c.id,
+)
+Index(
+    "ix_readiness_runs_active",
+    readiness_runs.c.source_id,
+    readiness_runs.c.scope,
+    readiness_runs.c.sprint_id,
+    postgresql_where=text(READINESS_ACTIVE),
+)
+
+readiness_results = Table(  # one story of one run, pinned to its record revision
+    "readiness_results",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")),
+    *_sprint_scope(),
+    Column("run_id", UUID(as_uuid=True), ForeignKey("readiness_runs.id"), nullable=False),
+    Column("issue_id", Text, nullable=False),
+    Column("key", Text, nullable=False),
+    Column("summary", Text, nullable=False),
+    Column("revision_id", UUID(as_uuid=True)),  # source_revisions.id (no FK: revisions are purged by policy)
+    Column("revision_sha256", Text),
+    Column("status", Text, nullable=False),  # ready | clarification | review
+    _jsonb("checks", "[]"),  # [{check, outcome: passed|failed|not_checked, reason}]
+    _jsonb("dependencies", "{}"),  # blockers, blocking, related, parent, cycle, hidden counts
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    UniqueConstraint("run_id", "issue_id", name="uq_readiness_results_run_issue"),
+    CheckConstraint("status IN ('ready','clarification','review')", name="ck_readiness_results_status"),
+)
+Index(
+    "ix_readiness_results_issue",
+    readiness_results.c.tenant_id,
+    readiness_results.c.source_id,
+    readiness_results.c.issue_id,
+    readiness_results.c.created_at,
+)
+
+readiness_findings = Table(  # why a story is not ready; written with its result, never changed
+    "readiness_findings",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")),
+    Column("tenant_id", UUID(as_uuid=True), ForeignKey("tenants.id"), nullable=False),
+    Column("result_id", UUID(as_uuid=True), ForeignKey("readiness_results.id"), nullable=False),
+    Column("n", Integer, nullable=False),
+    Column("check", Text, nullable=False),  # criteria | description | estimate | dependencies | context
+    Column("kind", Text, nullable=False),
+    Column("leads_to", Text, nullable=False),  # clarification | review
+    Column("detail", Text, nullable=False),
+    _jsonb("citations", "[]"),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    UniqueConstraint("result_id", "n", name="uq_readiness_findings_result_n"),
+    CheckConstraint("leads_to IN ('clarification','review')", name="ck_readiness_findings_leads_to"),
+)
+
+readiness_overrides = Table(  # a story marked ready by a product owner or admin, bound to one revision
+    "readiness_overrides",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")),
+    *_sprint_scope(),
+    Column("issue_id", Text, nullable=False),
+    Column("revision_sha256", Text, nullable=False),
+    Column("reason", Text, nullable=False),
+    Column("set_by", Text, nullable=False),
+    Column("set_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("withdrawn_by", Text),
+    Column("withdrawn_at", DateTime(timezone=True)),
+)
+Index(
+    "uq_readiness_overrides_current",
+    readiness_overrides.c.source_id,
+    readiness_overrides.c.issue_id,
+    unique=True,
+    postgresql_where=text("withdrawn_at IS NULL"),
 )

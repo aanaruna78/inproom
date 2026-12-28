@@ -20,12 +20,20 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import Connection, delete, func, update
+from sqlalchemy import Connection, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.connectors.base import ProviderError
 from app.connectors.jira import Board, JiraProvider, Sprint
-from app.db_schema import jira_issue_facts, jira_sprint_reads, jira_sprints
+from app.db_schema import (
+    jira_issue_facts,
+    jira_sprint_reads,
+    jira_sprints,
+    readiness_findings,
+    readiness_overrides,
+    readiness_results,
+    readiness_runs,
+)
 from app.modules.jira_issues import _field_id, _sprint_ids
 from app.modules.jira_schema import CATEGORY
 
@@ -106,6 +114,20 @@ def _team(value: Any) -> str | None:
     return None
 
 
+BLANK = (  # what a withheld issue's fact row never holds
+    "key",
+    "issue_type",
+    "parent_key",
+    "status",
+    "category",
+    "assignee_id",
+    "assignee_name",
+    "points",
+    "team",
+    "kind",
+)
+
+
 def facts(issue: dict[str, Any], mapping: dict[str, Any] | None, withheld: bool) -> dict[str, Any]:
     """The board's view of one issue. Pure: unit-tested. A withheld issue keeps only its sprints."""
     mapping = mapping or {}
@@ -117,21 +139,8 @@ def facts(issue: dict[str, Any], mapping: dict[str, Any] | None, withheld: bool)
         "withheld": withheld,
         "updated": raw.get("updated"),
     }
-    blank = dict.fromkeys(
-        (
-            "key",
-            "issue_type",
-            "parent_key",
-            "status",
-            "category",
-            "assignee_id",
-            "assignee_name",
-            "points",
-            "team",
-        )
-    )
     if withheld:
-        return row | blank
+        return row | dict.fromkeys(BLANK) | {"links": []}
     status = raw.get("status") or {}
     category_key = (status.get("statusCategory") or {}).get("key", "indeterminate")
     assignee = raw.get("assignee") or {}
@@ -150,7 +159,31 @@ def facts(issue: dict[str, Any], mapping: dict[str, Any] | None, withheld: bool)
         "assignee_name": assignee.get("displayName"),
         "points": float(points) if isinstance(points, int | float) and not isinstance(points, bool) else None,
         "team": _team(raw.get(team_field)) if team_field else None,
+        "kind": (mapping.get("issue_types") or {}).get(str((raw.get("issuetype") or {}).get("id")), "other"),
+        "links": links(raw.get("issuelinks")),
     }
+
+
+def links(value: Any) -> list[dict[str, Any]]:
+    """INPROOM-355: an issue's Jira links, each from this issue's side: the link type's name, the direction
+    ("outward": this issue `blocks` the target; "inward": the target blocks this one) and the target."""
+    out = []
+    for link in value or []:
+        if not isinstance(link, dict):
+            continue
+        name = str((link.get("type") or {}).get("name") or "")[:100]
+        for side, direction in (("outwardIssue", "outward"), ("inwardIssue", "inward")):
+            target = link.get(side)
+            if isinstance(target, dict) and target.get("id") is not None:
+                out.append(
+                    {
+                        "type": name,
+                        "direction": direction,
+                        "target_id": str(target["id"]),
+                        "target_key": target.get("key"),
+                    }
+                )
+    return out
 
 
 def store(
@@ -183,7 +216,7 @@ def store(
         "error_message": got.error_message,
     }
     if full:
-        read_row["facts_full_at"] = now
+        read_row["facts_full_at"] = read_row["links_full_at"] = now
     if got.error_code is None:
         read_row["boards"] = [{"id": b.id, "name": b.name, "type": b.type} for b in got.boards]
         counts |= _store_sprints(conn, scope, source, got, now)
@@ -249,23 +282,10 @@ def withhold(conn: Connection, source_id: uuid.UUID, issue_ids: list[str]) -> in
     if not issue_ids:
         return 0
     f = jira_issue_facts
-    blank = dict.fromkeys(
-        (
-            "key",
-            "issue_type",
-            "parent_key",
-            "status",
-            "category",
-            "assignee_id",
-            "assignee_name",
-            "points",
-            "team",
-        )
-    )
     return conn.execute(
         update(f)
         .where(f.c.source_id == source_id, f.c.issue_id.in_(issue_ids))
-        .values(**blank, withheld=True, updated_at=func.now())
+        .values(**dict.fromkeys(BLANK), links=[], withheld=True, updated_at=func.now())
     ).rowcount
 
 
@@ -273,6 +293,17 @@ def forget(conn: Connection, project_id: uuid.UUID, live_sources: Any) -> int:
     """Sprint data of sources no longer in the project (the purge job)."""
     removed = 0
     for table in (jira_issue_facts, jira_sprints, jira_sprint_reads):
+        removed += conn.execute(
+            delete(table).where(table.c.project_id == project_id, table.c.source_id.not_in(live_sources))
+        ).rowcount
+    # INPROOM-355: the source's readiness runs, results, findings and overrides go with it
+    gone_results = select(readiness_results.c.id).where(
+        readiness_results.c.project_id == project_id, readiness_results.c.source_id.not_in(live_sources)
+    )
+    removed += conn.execute(
+        delete(readiness_findings).where(readiness_findings.c.result_id.in_(gone_results))
+    ).rowcount
+    for table in (readiness_results, readiness_overrides, readiness_runs):
         removed += conn.execute(
             delete(table).where(table.c.project_id == project_id, table.c.source_id.not_in(live_sources))
         ).rowcount

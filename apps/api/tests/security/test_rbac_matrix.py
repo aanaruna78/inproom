@@ -22,7 +22,7 @@ from tests.fakes import confluence as fc
 from tests.fakes import jira as fj
 from tests.fakes.github import OTHER_TOKEN, VALID_TOKEN
 from tests.model_key_helpers import KEY_BODY, seed_key
-from tests.security import breakdown_routes, process_routes, sprint_routes
+from tests.security import breakdown_routes, process_routes, readiness_routes, sprint_routes
 from tests.security.conftest import record_rbac
 from tests.security.requirement_routes import DRAFT_DOCUMENT, requirements_body, seed_analysis
 from tests.security.test_tenant_isolation import app_routes
@@ -371,6 +371,9 @@ ROUTE_RULES: dict[tuple[str, str], tuple[str, str | None]] = {
     # INPROOM-313: the breakdown tree
     **{route: ("project", permission) for route, permission in breakdown_routes.ROUTES.items()},
     **{route: ("project", permission) for route, permission in sprint_routes.ROUTES.items()},  # INPROOM-352
+    **{
+        route: ("project", permission) for route, permission in readiness_routes.ROUTES.items()
+    },  # INPROOM-355
 }
 # Audit action recorded for a denial when it differs from the permission (listing projects of a workspace
 # the caller cannot see is audited as a project read).
@@ -398,6 +401,7 @@ CREATED = {
     *breakdown_routes.CREATED,  # INPROOM-313
 }
 ACCEPTED |= breakdown_routes.ACCEPTED  # INPROOM-314: a generation run queued
+ACCEPTED |= readiness_routes.ACCEPTED  # INPROOM-355: a readiness run queued
 # Tenant POSTs that create nothing: success is 200 (INPROOM-274 validation).
 CHECKS = {("POST", "/v1/process-definitions/validate")}
 # Idempotent creates (INPROOM-225): once created, an identical repeat returns 200 with the existing resource.
@@ -509,6 +513,7 @@ class World:
     review: str = ""  # INPROOM-324: a closed breakdown review of that tree
     publish: str = ""  # INPROOM-331: a finished publish run of that review
     sprint: str = ""  # INPROOM-352: an active sprint of the Jira source
+    readiness_run: str = ""  # INPROOM-355: a settled readiness run of that sprint
 
 
 WORLD_DOCUMENT = ("world.md", b"# World document")  # PUT re-sends these bytes: same seq, repeatable
@@ -651,7 +656,8 @@ def _build_world(db_client, tokens) -> World:
         breakdown_routes.seed_run(tenant, project["id"]) if node else ("", ""),
         (review := breakdown_routes.seed_review(tenant, project["id"]) if node else ""),
         breakdown_routes.seed_publish(tenant, project["id"], review) if review else "",
-        sprint_routes.seed_sprint(tenant, project["id"], jira_source["id"]),
+        (sprint := sprint_routes.seed_sprint(tenant, project["id"], jira_source["id"])),
+        readiness_routes.seed_run(tenant, project["id"], jira_source["id"], sprint),
     )
 
 
@@ -723,6 +729,8 @@ def _call(client, method, path, world: World, headers):
     requirements = "/requirements/{draft_id}" in path
     draft = _draft_ready(client, world) if requirements else {}
     template = path.replace("{document_id}", world.draft_document) if requirements else path
+    if readiness_routes.is_readiness(path):  # INPROOM-355: {run_id} is a readiness run here
+        template = template.replace("{run_id}", world.readiness_run)
     url = template.format(
         workspace_id=world.workspace["id"],
         project_id=world.project["id"],
@@ -793,6 +801,8 @@ def _call(client, method, path, world: World, headers):
             kwargs["headers"]["If-Match"] = f'"{draft["version"]}"'
         elif method == "PUT":
             kwargs["headers"]["If-Match"] = '"1"'
+    elif (body := readiness_routes.body(method, path, world.sprint)) is not None:
+        kwargs.update(body)
     elif (body := breakdown_routes.breakdown_body(method, path, world.jira_source["id"])) is not None:
         kwargs.update(body)
         if path.endswith("/runs"):

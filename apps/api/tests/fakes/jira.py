@@ -10,6 +10,7 @@ import base64
 import copy
 import json
 import re
+import zlib
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -500,6 +501,22 @@ class FakeJira:
         name = "fields" if path.startswith("/rest/api/3/") else "values"
         return self._json(200, {name: page["values"], **{k: v for k, v in page.items() if k != "values"}})
 
+    def _with_link_ids(self, links: Any) -> Any:
+        """Jira names each linked issue by id and key (INPROOM-355): the id of a known issue, else a stable
+        made-up one (an issue of a project this site does not hold)."""
+        ids = {i["key"]: i["id"] for p in self.projects.values() for i in p.issues}
+        out = []
+        for link in links or []:
+            link = dict(link)
+            for side in ("inwardIssue", "outwardIssue"):
+                if isinstance(link.get(side), dict) and "id" not in link[side]:
+                    key = link[side]["key"]
+                    link[side] = {
+                        "id": ids.get(key) or str(90000000 + zlib.crc32(key.encode()) % 1000000)
+                    } | link[side]
+            out.append(link)
+        return out
+
     def _search(self, rest: str, body: dict[str, Any], browsable: dict[str, FakeProject]) -> httpx.Response:
         self.search_calls += 1
         if self.fail_searches_from is not None and self.search_calls >= self.fail_searches_from:
@@ -531,7 +548,11 @@ class FakeJira:
             {
                 "id": i["id"],
                 "key": i["key"],
-                "fields": {k: v for k, v in i["fields"].items() if "*all" in wanted or k in wanted},
+                "fields": {
+                    k: self._with_link_ids(v) if k == "issuelinks" else v
+                    for k, v in i["fields"].items()
+                    if "*all" in wanted or k in wanted
+                },
             }
             for i in issues[start : start + size]
         ]
@@ -993,6 +1014,103 @@ def sprint_project(fake: FakeJira) -> FakeProject:
     )
     fake.projects["SPR"] = project
     fake.users[VALID_TOKEN].access["SPR"] = set(BROWSE_ONLY)
+    return project
+
+
+def _described(text: str, criteria: str | None = None) -> dict[str, Any]:
+    """A Jira Cloud description (ADF), optionally with an "Acceptance criteria" heading and bullets."""
+    content: list[dict[str, Any]] = [{"type": "paragraph", "content": [{"type": "text", "text": text}]}]
+    if criteria is not None:
+        content.append({"type": "heading", "content": [{"type": "text", "text": "Acceptance criteria"}]})
+        items = [
+            {
+                "type": "listItem",
+                "content": [{"type": "paragraph", "content": [{"type": "text", "text": line}]}],
+            }
+            for line in criteria.splitlines()
+        ]
+        content.append({"type": "bulletList", "content": items})
+    return {"type": "doc", "version": 1, "content": content}
+
+
+ABOUT = "Customers on the monthly plan receive their invoice by email as soon as the billing run completes."
+GOOD_AC = (
+    "Given a paid order, when the billing run completes, then the customer receives a PDF within 5 minutes"
+)
+
+
+def readiness_project(fake: FakeJira) -> FakeProject:
+    """INPROOM-355: RDY, stories for readiness analysis. Board 50 (scrum): RDY Sprint 1 active, RDY Sprint 2
+    future. In Sprint 1:
+    - RDY-1 ready; RDY-13 ready, its criteria in the description;
+    - RDY-2 vague criteria; RDY-3 no points; RDY-14 no criteria and a one-line description (clarification);
+    - RDY-4 -> RDY-5 -> RDY-6 -> RDY-4, a cycle (review);
+    - RDY-7 blocked by RDY-8, not done and in Sprint 2 (review); RDY-9 blocked by RDY-10, withheld (review);
+    - RDY-11 a task and RDY-12 a bug (not analysed).
+    The backlog: RDY-20..24 stories in no sprint, RDY-25 done. VALID_TOKEN can browse RDY."""
+    story, task, bug = _type("10001", "Story", 0), _type("10002", "Task", 0), _type("10004", "Bug", 0)
+    flow = [TODO, DOING, REVIEW, DONE]
+    project = FakeProject(
+        "10400",
+        "RDY",
+        "Readiness team",
+        [story, task, bug],
+        {t["id"]: copy.deepcopy(flow) for t in (story, task, bug)},
+        boards=[{"id": 50, "name": "RDY board", "type": "scrum"}],
+    )
+
+    def add(n: int, summary: str, *, itype=story, status=TODO, sprints=(501,), points=3, ac=GOOD_AC, **extra):
+        issue = _issue(
+            str(30400 + n),
+            f"RDY-{n}",
+            itype,
+            status,
+            summary,
+            points=points,
+            sprints=list(sprints),
+            acceptance=ac,
+            updated=f"2026-12-{10 + n % 15:02d}T10:00:00.000+0000",
+            **extra,
+        )
+        issue["fields"]["description"] = _described(ABOUT)
+        project.issues.append(issue)
+        return issue
+
+    block = lambda **k: _link("Blocks", "is blocked by", "blocks", **k)  # noqa: E731
+    add(1, "Email the invoice")
+    add(2, "Fast invoice page", ac="The page is fast and easy to use")
+    add(3, "Invoice reminders", points=None)
+    add(4, "Cycle A", links=[block(outward_key="RDY-5")])
+    add(5, "Cycle B", links=[block(outward_key="RDY-6")])
+    add(6, "Cycle C", links=[block(outward_key="RDY-4")])
+    add(7, "Needs the ledger", links=[block(inward_key="RDY-8")])
+    add(8, "Ledger export", sprints=(502,))
+    add(9, "Needs the secret", links=[block(inward_key="RDY-10")])
+    add(10, "Secret work", security="Staff")
+    add(11, "A task", itype=task)
+    add(12, "A bug", itype=bug)
+    thirteen = add(13, "Criteria in the description", ac=None)
+    thirteen["fields"]["description"] = _described(
+        ABOUT, "Given a refund, when issued, then a credit note is sent"
+    )
+    fourteen = add(14, "Thin story", ac=None)
+    fourteen["fields"]["description"] = _described("Do invoices")
+    for n in range(20, 25):
+        add(n, f"Backlog story {n}", sprints=())
+    add(25, "Done backlog story", sprints=(), status=DONE)
+    fake.sprints[50] = [
+        {
+            "id": 501,
+            "name": "RDY Sprint 1",
+            "state": "active",
+            "startDate": "2026-12-21T09:00:00.000Z",
+            "endDate": "2027-01-01T17:00:00.000Z",
+            "originBoardId": 50,
+        },
+        {"id": 502, "name": "RDY Sprint 2", "state": "future", "originBoardId": 50},
+    ]
+    fake.projects["RDY"] = project
+    fake.users[VALID_TOKEN].access["RDY"] = set(BROWSE_ONLY)
     return project
 
 

@@ -49,6 +49,8 @@ def test_cloud_issue_with_custom_status_team_and_points():
         "sprint_ids": ["11", "12"],
         "withheld": False,
         "updated": "2026-12-01T10:00:00.000+0000",
+        "kind": "other",  # INPROOM-355: the mapping names no type for an issue type without an id
+        "links": [],
     }
 
 
@@ -96,6 +98,7 @@ def test_a_withheld_issue_keeps_only_its_id_and_sprints():
         "sprint_ids": ["12"],
         "withheld": True,
         "updated": "2026-12-01T10:00:00.000+0000",
+        "links": [],  # INPROOM-355: no links kept either
     }
 
 

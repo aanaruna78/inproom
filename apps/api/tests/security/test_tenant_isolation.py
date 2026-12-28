@@ -22,7 +22,7 @@ from tests.fakes import confluence as fc
 from tests.fakes import jira as fj
 from tests.fakes.github import VALID_TOKEN
 from tests.model_key_helpers import KEY_BODY, seed_key
-from tests.security import breakdown_routes, process_routes, sprint_routes
+from tests.security import breakdown_routes, process_routes, readiness_routes, sprint_routes
 from tests.security.conftest import record
 from tests.security.requirement_routes import requirements_body
 
@@ -180,6 +180,7 @@ ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/v1/projects/{project_id}/requirements/{draft_id}/baseline"): "project_scoped",
     **dict.fromkeys(breakdown_routes.ROUTES, "project_scoped"),  # INPROOM-313
     **dict.fromkeys(sprint_routes.ROUTES, "project_scoped"),  # INPROOM-352
+    **dict.fromkeys(readiness_routes.ROUTES, "project_scoped"),  # INPROOM-355
     ("GET", "/v1/projects/{project_id}/content/{kind}/{source_id}/{external_id}"): "project_scoped",
     ("GET", "/v1/projects/{project_id}/content/{kind}/{source_id}/{external_id}/revisions/{seq}/raw"): (
         "project_scoped"
@@ -495,6 +496,8 @@ def _request(client, method, path_template, tenant_ids: Tenant, headers):
         kwargs.update(body)
         if method in ("PATCH", "PUT") or path_template.endswith("/approve"):
             kwargs["headers"]["If-Match"] = '"1"'
+    elif (body := readiness_routes.body(method, path_template, tenant_ids.project["id"])) is not None:
+        kwargs.update(body)
     elif (
         body := breakdown_routes.breakdown_body(method, path_template, tenant_ids.jira_source["id"])
     ) is not None:

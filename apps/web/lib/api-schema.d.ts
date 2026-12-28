@@ -2156,6 +2156,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{project_id}/readiness/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The project's readiness runs, newest first (paged) */
+        get: operations["list_runs_v1_projects__project_id__readiness_runs_get"];
+        put?: never;
+        /** Analyse the readiness of a sprint's or the backlog's stories (queued: poll the run) */
+        post: operations["queue_run_v1_projects__project_id__readiness_runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/readiness/runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One readiness run: status, counts and what was not checked */
+        get: operations["get_run_v1_projects__project_id__readiness_runs__run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/readiness/runs/{run_id}/stories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A run's stories by status (review, clarification, ready), then key: filtered and paged */
+        get: operations["run_stories_v1_projects__project_id__readiness_runs__run_id__stories_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects/{project_id}/requirements": {
         parameters: {
             query?: never;
@@ -6919,6 +6971,143 @@ export interface components {
             };
             /** Status */
             status: string;
+        };
+        /** ReadinessFinding */
+        ReadinessFinding: {
+            /** Check */
+            check: string;
+            /** Citations */
+            citations: {
+                [key: string]: unknown;
+            }[];
+            /** Detail */
+            detail: string;
+            /** Kind */
+            kind: string;
+            /**
+             * Leads To
+             * @enum {string}
+             */
+            leads_to: "clarification" | "review";
+            /** N */
+            n: number;
+        };
+        /** ReadinessRun */
+        ReadinessRun: {
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            error: components["schemas"]["ReadinessRunError"] | null;
+            /** Finished At */
+            finished_at: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Model */
+            model: {
+                [key: string]: unknown;
+            };
+            /** Requested By */
+            requested_by: string;
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "sprint" | "backlog";
+            /**
+             * Source Id
+             * Format: uuid
+             */
+            source_id: string;
+            sprint: components["schemas"]["ReadinessSprint"] | null;
+            /** Started At */
+            started_at: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "succeeded" | "partial" | "failed";
+        };
+        /** ReadinessRunError */
+        ReadinessRunError: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+        };
+        /** ReadinessRunPage */
+        ReadinessRunPage: {
+            /** Items */
+            items: components["schemas"]["ReadinessRun"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** ReadinessRunRequest */
+        ReadinessRunRequest: {
+            /**
+             * Backlog
+             * @default false
+             */
+            backlog: boolean;
+            /** Source Id */
+            source_id?: string | null;
+            /** Sprint Id */
+            sprint_id?: string | null;
+        };
+        /** ReadinessSprint */
+        ReadinessSprint: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** State */
+            state: string;
+        };
+        /** ReadinessStory */
+        ReadinessStory: {
+            /** Checks */
+            checks: {
+                [key: string]: unknown;
+            }[];
+            /** Dependencies */
+            dependencies: {
+                [key: string]: unknown;
+            };
+            /** Findings */
+            findings: components["schemas"]["ReadinessFinding"][];
+            /** Issue Id */
+            issue_id: string;
+            /** Key */
+            key: string;
+            /** Revision Sha256 */
+            revision_sha256: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ready" | "clarification" | "review";
+            /** Summary */
+            summary: string;
+        };
+        /** ReadinessStoryPage */
+        ReadinessStoryPage: {
+            /** Hidden */
+            hidden: number;
+            /** Items */
+            items: components["schemas"]["ReadinessStory"][];
+            /** Next Cursor */
+            next_cursor: string | null;
         };
         /** ReasonIn */
         ReasonIn: {
@@ -16850,6 +17039,216 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ResolveResponse"];
                 };
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_runs_v1_projects__project_id__readiness_runs_get: {
+        parameters: {
+            query?: {
+                cursor?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadinessRunPage"];
+                };
+            };
+            /** @description problem+json */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    queue_run_v1_projects__project_id__readiness_runs_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReadinessRunRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadinessRun"];
+                };
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_run_v1_projects__project_id__readiness_runs__run_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadinessRun"];
+                };
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_stories_v1_projects__project_id__readiness_runs__run_id__stories_get: {
+        parameters: {
+            query?: {
+                status?: ("ready" | "clarification" | "review") | null;
+                cursor?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadinessStoryPage"];
+                };
+            };
+            /** @description problem+json */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description problem+json */
             404: {
