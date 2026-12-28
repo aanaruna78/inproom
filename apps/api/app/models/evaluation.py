@@ -162,8 +162,37 @@ def score_match(expect: dict[str, Any], out: Any) -> str | None:
     return None
 
 
+def score_readiness(expect: dict[str, Any], out: Any) -> str | None:
+    """stories.readiness@1 (INPROOM-356): the finding kinds that must be raised (citing what they must), the
+    kinds that must not be (a clean story stays clean), and words no finding may say (invented facts)."""
+    kinds = {f.kind for f in out.findings}
+    for kind in expect.get("findings", []):
+        if kind not in kinds:
+            return f"no {kind} finding"
+    for kind in expect.get("not_findings", []):
+        if kind in kinds:
+            return f"a {kind} finding, though the evidence shows none"
+    if expect.get("clean") and out.findings:
+        return f"{len(out.findings)} finding(s) for a story the evidence fully supports"
+    cited = {n for f in out.findings for n in f.cites}
+    missing = sorted(set(expect.get("cites", [])) - cited)
+    if missing:
+        return f"does not cite {missing}"
+    text = " ".join(f.detail for f in out.findings).lower()
+    for word in expect.get("not_contains", []):
+        if word.lower() in text:
+            return f"a finding says {word!r}, which the evidence does not"
+    return None
+
+
 def _runner(task_name: str, case: dict[str, Any]) -> tuple[Any, Any, Any, Any]:
     """(request, output type, check, scorer) for one golden case of a task."""
+    if task_name == "stories.readiness@1":
+        from app.readiness import model as rm
+
+        ev = rm.Evidence([dict(i) for i in case["evidence"]], [{} for _ in case["evidence"]])
+        request, _ = rm.request(ev)
+        return request, rm.ReadinessOutput, rm.check(ev), score_readiness
     if task_name == tasks.REQUIREMENTS_ANALYZE.name:
         request, _ = tasks.analyze_request(case["evidence"])
         return request, tasks.AnalyzeOutput, tasks.analyze_check(len(case["evidence"])), score_analysis

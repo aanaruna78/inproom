@@ -42,7 +42,9 @@ from app.db_schema import (
     source_objects,
     source_revisions,
 )
+from app.readiness import context as rc
 from app.readiness import graph as dep
+from app.readiness import model as rm
 from app.readiness import rules
 from app.sync import queue
 from app.sync.worker import JobContext, handler
@@ -52,7 +54,16 @@ RUN = "project.requirements.edit"
 MAX_STORIES = 200
 CHUNK = 25
 ACTIVE = ("queued", "running")
-CONTEXT_NOT_RUN = "The check against project documents is not part of this run"
+CONTEXT_NOT_RUN = "The check against project documents did not run"
+MODEL_RETRIES = 3  # job retries on a retryable model error before the rest of the run goes without it
+RULES_ONLY_REASON = {
+    "MODEL_NOT_CONFIGURED": "No model is configured for this check",
+    "MODEL_POLICY_DENIED": "The project's model policy does not allow a model for this check",
+    "MODEL_KEY_UNAVAILABLE": "The project's model key is missing or revoked",
+    "MODEL_UNSUPPORTED_CAPABILITY": "The configured model cannot give typed output",
+    "MODEL_CREDENTIAL_INVALID": "The model provider refused the deployment's credential",
+    "SECRET_INTEGRITY": "The model key could not be read",
+}
 
 
 # ---------------------------------------------------------------- scope and pinning
@@ -168,8 +179,11 @@ def assess(
     graph: dep.Graph,
     scope_sprint: str | None,
     states: dict[str, str],
+    context: "rules.Check | None" = None,
+    context_findings: list[rules.Finding] | None = None,
 ) -> dict[str, Any]:
-    """One story's result: status, checks, findings and dependencies. Pure."""
+    """One story's result: status, checks, findings and dependencies. Pure. `context` is the context check's
+    outcome (INPROOM-356): not checked, with the given reason, when it did not run."""
     checks: list[rules.Check] = []
     findings: list[rules.Finding] = []
     summary = ""
@@ -194,7 +208,8 @@ def assess(
     dep_check, dep_findings, deps = dep.check(graph, pinned["issue_id"], pinned["key"], scope_sprint, states)
     checks.append(dep_check)
     findings += dep_findings
-    checks.append(rules.Check("context", "not_checked", CONTEXT_NOT_RUN))
+    checks.append(context or rules.Check("context", "not_checked", CONTEXT_NOT_RUN))
+    findings += context_findings or []
     return {
         "summary": summary,
         "status": rules.status(findings),
@@ -340,10 +355,13 @@ def _start(conn: Connection, job: dict, run: dict, trace: str) -> dict[str, Any]
             started_at=datetime.now(UTC),
             pinned=pinned,
             fingerprint=fingerprint(pinned),
-            counts=counts,
-            model={"rules_only": "not_run"},
+            counts=counts | {"model_calls": 0, "findings_dropped": 0, "context_not_checked": 0},
+            model={"task": rm.STORIES_READINESS.name, "prompt_version": rm.STORIES_READINESS.prompt_version},
         )
-        run.update(pinned=pinned, counts=counts)
+        fresh = dict(
+            conn.execute(select(readiness_runs).where(readiness_runs.c.id == run["id"])).mappings().one()
+        )
+        run.update(fresh)
     return None
 
 
@@ -357,6 +375,102 @@ def _tally(conn: Connection, run_id: uuid.UUID) -> dict[str, int]:
     rows = conn.execute(select(r.status, func.count()).where(r.run_id == run_id).group_by(r.status)).all()
     got = {status: n for status, n in rows}
     return {s: got.get(s, 0) for s in rules.STATUS_ORDER}
+
+
+def _titles(conn: Connection, run: dict, graph: dep.Graph, deps: dict[str, dict]) -> dict[str, str]:
+    """Issue id -> summary, for the visible issues linked to the chunk's stories (their stored titles)."""
+    by_key = {str(r.get("key")): i for i, r in graph.known.items() if r.get("key") and not r.get("withheld")}
+    ids: set[str] = set()
+    for d in deps.values():
+        ids |= {e["issue_id"] for e in (*d.get("blockers", []), *d.get("blocking", []))}
+        ids |= {by_key[e["key"]] for e in d.get("related", []) if e["key"] in by_key}
+        if d.get("parent_key") in by_key:
+            ids.add(by_key[d["parent_key"]])
+    if not ids:
+        return {}
+    o = source_objects.c
+    rows = conn.execute(
+        select(o.external_id, o.title).where(
+            o.project_id == run["project_id"],
+            o.source_kind == "jira",
+            o.source_id == run["source_id"],
+            o.status == "CURRENT",
+            o.external_id.in_(sorted(ids)),
+        )
+    )
+    return {r.external_id: (r.title or "").split(": ", 1)[-1] for r in rows}
+
+
+def _contexts(
+    ctx: JobContext,
+    run: dict,
+    todo: list[dict],
+    stories: dict[str, rules.Story],
+    deps: dict[str, dict],
+    graph: dep.Graph,
+    titles: dict[str, str],
+) -> tuple[dict[str, rc.Outcome], rc.Stop | None]:
+    """Each story's context outcome, in order, until something stops the model for the run. Stories after a
+    `retry` stop are left for the retried job; after any other stop the caller settles the run."""
+    model = run["model"] or {}
+    off = model.get("rules_only") or model.get("degraded")
+    principal = Principal(
+        user_id=run["requested_by"], tenant_id=run["tenant_id"], roles=frozenset(run["requester_roles"])
+    )
+    out: dict[str, rc.Outcome] = {}
+    if not off:
+        try:
+            rc.preflight()
+        except rc.Stop as stop:
+            return out, stop
+    for p in todo:
+        iid = p["issue_id"]
+        if off:
+            out[iid] = rc.not_checked(off["reason"])
+            out[iid].failed = "degraded" in model
+            continue
+        if iid not in stories:
+            out[iid] = rc.not_checked("The story's stored Jira record is not available")
+            continue
+        try:
+            out[iid] = rc.check(
+                principal,
+                run["project_id"],
+                stories[iid],
+                rc.linked(deps[iid], graph.known, titles),
+                ctx.trace_id,
+            )
+        except rc.Stop as stop:
+            return out, stop
+    return out, None
+
+
+def _stopped(
+    conn: Connection, job: dict, run: dict, stop: rc.Stop, model: dict, counts: dict, trace: str
+) -> dict[str, Any] | None:
+    """Settle what a stop means for the run (see app/readiness/context.py). Returns the job's result when the
+    job ends here; None when the run goes on without the model (its state updated in `run`)."""
+    if stop.mode == "revoked":
+        _set(conn, run, counts=counts, model=model)
+        return fail(conn, job, run, "ACCESS_REVOKED", stop.detail, trace)
+    if stop.mode == "retry" and run["attempts"] < MODEL_RETRIES:
+        _set(conn, run, counts=counts, model=model, attempts=run["attempts"] + 1)
+        error = {"code": stop.code, "message": stop.detail[:300]}
+        status = queue.retry(
+            conn, job, error, after_s=queue.backoff_seconds(run["attempts"]), count_attempt=False
+        )
+        return {"retry": stop.code, "status": status}
+    if stop.mode == "rules_only":
+        model["rules_only"] = {"code": stop.code, "reason": RULES_ONLY_REASON.get(stop.code, stop.detail)}
+    else:
+        model["degraded"] = {
+            "code": stop.code,
+            "reason": f"The model stopped answering ({stop.code}): "
+            "context not checked for the remaining stories",
+        }
+    _set(conn, run, counts=counts, model=model)
+    run["model"] = model
+    return None
 
 
 @handler("readiness")
@@ -391,17 +505,51 @@ def run_readiness(ctx: JobContext) -> dict[str, Any]:
             todo = [p for p in run["pinned"] if p["issue_id"] not in done][:CHUNK]
             if not todo:
                 break
-            for pinned in todo:
-                result = assess(_record(store, conn, pinned), pinned, mapping, graph, scope_sprint, states)
-                written += store_result(conn, run, pinned, result)
+            records = {p["issue_id"]: _record(store, conn, p) for p in todo}
+            stories = {i: rules.story(r, mapping) for i, r in records.items() if r is not None}
+            deps = {
+                p["issue_id"]: dep.check(graph, p["issue_id"], p["key"], scope_sprint, states)[2]
+                for p in todo
+            }
+            titles = _titles(conn, run, graph, deps)
+        outcomes, stop = _contexts(ctx, run, todo, stories, deps, graph, titles)
+        with tenant_session(ctx.tenant) as conn:
+            queue.still_ours(conn, job)
+            current = _lock(conn, run["id"])
+            if current is None or current["status"] not in ACTIVE:
+                queue.finish(conn, job, {"skipped": "already settled"})
+                return {"skipped": "already settled"}
+            counts, model = dict(current["counts"]), dict(current["model"])
+            for p in todo:
+                if p["issue_id"] not in outcomes:
+                    continue
+                o = outcomes[p["issue_id"]]
+                result = assess(
+                    records[p["issue_id"]], p, mapping, graph, scope_sprint, states, o.check, o.findings
+                )
+                if store_result(conn, run, p, result):
+                    written += 1
+                    counts["model_calls"] += o.calls
+                    counts["findings_dropped"] += o.dropped
+                    counts["context_not_checked"] += int(o.failed)
+                    if o.model:
+                        model["models"] = sorted({*model.get("models", []), o.model})
+            if stop is not None:
+                settled = _stopped(conn, job, current, stop, model, counts, trace)
+                if settled is not None:
+                    return settled
+                model = current["model"]
+            _set(conn, current, counts=counts, model=model)
+            run.update(counts=counts, model=model)
     with tenant_session(ctx.tenant) as conn:
         run = _lock(conn, run["id"]) or run
         if run["status"] not in ACTIVE:
             queue.finish(conn, job, {"skipped": "already settled"})
             return {"skipped": "already settled"}
         counts = run["counts"] | _tally(conn, run["id"])
-        _set(conn, run, status="succeeded", counts=counts, finished_at=datetime.now(UTC))
-        _event(conn, run, "readiness.run.succeeded", trace, {"counts": counts})
+        status = "partial" if counts.get("context_not_checked") else "succeeded"
+        _set(conn, run, status=status, counts=counts, finished_at=datetime.now(UTC))
+        _event(conn, run, f"readiness.run.{status}", trace, {"counts": counts, "model": run["model"]})
         queue.finish(conn, job, {"stories": len(run["pinned"]), "written": written})
-    log.info(json.dumps({"event": "readiness.run", "run_id": str(run["id"]), "status": "succeeded"} | counts))
+    log.info(json.dumps({"event": "readiness.run", "run_id": str(run["id"]), "status": status} | counts))
     return {"stories": len(run["pinned"]), "written": written}

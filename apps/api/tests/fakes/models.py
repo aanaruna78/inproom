@@ -324,8 +324,47 @@ def match_responder(body) -> str:
     return json.dumps({"matches": out})
 
 
+def readiness_responder(body) -> str:
+    """INPROOM-356: answers stories.readiness@1. A document saying "never" or "not allowed" that shares a
+    word of five letters or more with a story item conflicts with it; a story item naming "TBD" lacks
+    context; one naming an issue key that is not in the evidence, or "migration", is a possible dependency.
+    Deterministic."""
+    import re
+
+    ev = _user_json(body).get("evidence", [])
+    stories = [e for e in ev if e["source"] == "story"]
+    docs = [e for e in ev if e["source"] == "document"]
+    keys = {e["heading"].split()[0] for e in ev}
+
+    def words(text):
+        return {w for w in re.findall(r"[a-z]{5,}", text.lower())}
+
+    out = []
+    for d in docs:
+        if not re.search(r"\bnever\b|not allowed", d["text"], re.IGNORECASE):
+            continue
+        for st in stories:
+            if words(st["text"]) & words(d["text"]):
+                detail = f"The story says {st['text'][:80]!r}, but {d['heading']} says {d['text'][:80]!r}"
+                out.append({"kind": "conflict", "detail": detail, "cites": [st["id"], d["id"]]})
+                break
+    for st in stories:
+        if "TBD" in st["text"]:
+            gap = "The story leaves a value TBD"
+            out.append({"kind": "missing_context", "detail": gap, "cites": [st["id"]]})
+        named = set(re.findall(r"\b[A-Z][A-Z0-9]+-\d+\b", st["text"])) - keys
+        if named or "migration" in st["text"].lower():
+            what = ", ".join(sorted(named)) or "a migration"
+            out.append(
+                {"kind": "possible_dependency", "detail": f"The story needs {what}", "cites": [st["id"]]}
+            )
+    return json.dumps({"findings": out})
+
+
 def responder(body) -> str:
-    """Every task the E2E stack uses: requirements.analyze@1 and the breakdown tasks."""
+    """Every task the E2E stack uses: requirements.analyze@1, the breakdown tasks and stories.readiness@1."""
+    if _system(body).startswith("You check whether one Jira story"):
+        return readiness_responder(body)
     if _system(body).startswith(("You break approved", "You turn one Jira work item")):
         return breakdown_responder(body)
     if _system(body).startswith("You compare proposed Jira"):

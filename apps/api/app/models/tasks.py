@@ -16,6 +16,7 @@ from app.breakdown.match import BREAKDOWN_MATCH
 from app.content.secrets import scrub
 from app.models.contract import Message, Request
 from app.models.taskdef import Task, prompt_hash  # noqa: F401 (re-exported)
+from app.readiness.model import STORIES_READINESS
 
 
 class AnswerInput(BaseModel):
@@ -206,3 +207,4 @@ def answer_check(items: int):
 
 TASKS |= {t.name: t for t in (BREAKDOWN_OUTLINE, BREAKDOWN_DETAIL)}  # INPROOM-314
 TASKS[BREAKDOWN_MATCH.name] = BREAKDOWN_MATCH  # INPROOM-315
+TASKS[STORIES_READINESS.name] = STORIES_READINESS  # INPROOM-356

@@ -109,7 +109,11 @@ def test_a_sprint_run_gives_every_story_a_status_with_its_reasons(rdy):
     assert (run["status"], run["scope"], run["sprint"]["name"]) == ("queued", "sprint", "RDY Sprint 1")
     assert work(e)["status"] == "SUCCEEDED"
     got = e.client.get(f"{base(e)}/runs/{run['id']}", headers=e.h()).json()
-    assert got["status"] == "succeeded" and got["model"] == {"rules_only": "not_run"}
+    assert got["status"] == "succeeded"
+    assert got["model"]["rules_only"] == {  # INPROOM-356: no model is configured here
+        "code": "MODEL_NOT_CONFIGURED",
+        "reason": "No model is configured for this check",
+    }
     assert got["counts"] == {
         "in_scope": 10,
         "left_out": 0,
@@ -118,6 +122,9 @@ def test_a_sprint_run_gives_every_story_a_status_with_its_reasons(rdy):
         "review": 5,
         "clarification": 3,
         "ready": 2,
+        "model_calls": 0,
+        "findings_dropped": 0,
+        "context_not_checked": 0,
     }
     items, page = every(e, run["id"])
     assert page["hidden"] == 0
