@@ -1,15 +1,23 @@
-"""Shared by the role matrix and the tenant-isolation suite: the readiness routes (INPROOM-355), their
-request bodies, and a world's settled readiness run (of the world's sprint, with one story)."""
+"""Shared by the role matrix and the tenant-isolation suite: the readiness routes (INPROOM-355, INPROOM-357),
+their request bodies, and a world's settled readiness run (of the world's sprint, with one story)."""
 
 import uuid
 
 RUNS = ("POST", "/v1/projects/{project_id}/readiness/runs")
+OVERRIDE = ("PUT", "/v1/projects/{project_id}/readiness/stories/{issue_id}/override")
+WITHDRAW = ("DELETE", "/v1/projects/{project_id}/readiness/stories/{issue_id}/override")
 ROUTES = {
     RUNS: "project.requirements.edit",
     ("GET", "/v1/projects/{project_id}/readiness/runs"): "project.read",
     ("GET", "/v1/projects/{project_id}/readiness/runs/{run_id}"): "project.read",
     ("GET", "/v1/projects/{project_id}/readiness/runs/{run_id}/stories"): "project.read",
+    ("GET", "/v1/projects/{project_id}/readiness/stories/{issue_id}"): "project.read",
+    OVERRIDE: "project.requirements.approve",
+    WITHDRAW: "project.requirements.approve",
 }
+STORY = "20002"  # the world's story, in its sprint and its run
+# The world's story has no stored Jira record (no revision to bind): an authorized override is 409.
+BUSINESS_RULE = {OVERRIDE: "409"}
 ACCEPTED = {RUNS}  # a run queued
 
 
@@ -20,6 +28,8 @@ def is_readiness(path: str) -> bool:
 def body(method: str, path: str, sprint_id: str) -> dict | None:
     if (method, path) == RUNS:
         return {"json": {"sprint_id": sprint_id}}
+    if (method, path) == OVERRIDE:
+        return {"json": {"reason": "Agreed in refinement", "revision_sha256": "0" * 64}}
     return None
 
 

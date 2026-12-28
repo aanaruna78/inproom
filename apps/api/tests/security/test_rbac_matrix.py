@@ -441,6 +441,7 @@ BUSINESS_RULE = {
     ): "409",
 }
 BUSINESS_RULE |= breakdown_routes.BUSINESS_RULE  # INPROOM-315: matching is for MIGRATION projects
+BUSINESS_RULE |= readiness_routes.BUSINESS_RULE  # INPROOM-357: the world's story has no stored record
 
 # actor -> (token roles, project membership role or None, same tenant?)
 ACTORS: dict[str, tuple[tuple[str, ...], str | None, bool]] = {
@@ -770,6 +771,7 @@ def _call(client, method, path, world: World, headers):
         publish_run_id=world.publish,
         sprint_id=world.sprint,
         item_ref="E-matrix",
+        issue_id=readiness_routes.STORY,
     )
     if path.endswith("/export"):  # INPROOM-300: an export needs a bounded range
         url += "?from=2026-01-01T00:00:00Z&to=2026-02-01T00:00:00Z"

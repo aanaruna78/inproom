@@ -10822,6 +10822,80 @@
         "title": "ReadinessFinding",
         "type": "object"
       },
+      "ReadinessHidden": {
+        "properties": {
+          "dependencies": {
+            "title": "Dependencies",
+            "type": "integer"
+          },
+          "findings": {
+            "title": "Findings",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "findings",
+          "dependencies"
+        ],
+        "title": "ReadinessHidden",
+        "type": "object"
+      },
+      "ReadinessOverride": {
+        "properties": {
+          "lapsed": {
+            "title": "Lapsed",
+            "type": "boolean"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "revision_sha256": {
+            "title": "Revision Sha256",
+            "type": "string"
+          },
+          "set_at": {
+            "format": "date-time",
+            "title": "Set At",
+            "type": "string"
+          },
+          "set_by": {
+            "title": "Set By",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "set_by",
+          "set_at",
+          "revision_sha256",
+          "lapsed"
+        ],
+        "title": "ReadinessOverride",
+        "type": "object"
+      },
+      "ReadinessOverrideRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "revision_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Revision Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "revision_sha256"
+        ],
+        "title": "ReadinessOverrideRequest",
+        "type": "object"
+      },
       "ReadinessRun": {
         "properties": {
           "counts": {
@@ -11042,6 +11116,29 @@
         "title": "ReadinessSprint",
         "type": "object"
       },
+      "ReadinessStale": {
+        "properties": {
+          "any": {
+            "title": "Any",
+            "type": "boolean"
+          },
+          "documents": {
+            "title": "Documents",
+            "type": "integer"
+          },
+          "story": {
+            "title": "Story",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "story",
+          "documents",
+          "any"
+        ],
+        "title": "ReadinessStale",
+        "type": "object"
+      },
       "ReadinessStory": {
         "properties": {
           "checks": {
@@ -11052,10 +11149,30 @@
             "title": "Checks",
             "type": "array"
           },
+          "current_revision_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Revision Sha256"
+          },
           "dependencies": {
             "additionalProperties": true,
             "title": "Dependencies",
             "type": "object"
+          },
+          "effective_status": {
+            "enum": [
+              "ready",
+              "clarification",
+              "review"
+            ],
+            "title": "Effective Status",
+            "type": "string"
           },
           "findings": {
             "items": {
@@ -11064,6 +11181,9 @@
             "title": "Findings",
             "type": "array"
           },
+          "hidden": {
+            "$ref": "#/components/schemas/ReadinessHidden"
+          },
           "issue_id": {
             "title": "Issue Id",
             "type": "string"
@@ -11071,6 +11191,16 @@
           "key": {
             "title": "Key",
             "type": "string"
+          },
+          "override": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReadinessOverride"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "revision_sha256": {
             "anyOf": [
@@ -11082,6 +11212,9 @@
               }
             ],
             "title": "Revision Sha256"
+          },
+          "stale": {
+            "$ref": "#/components/schemas/ReadinessStale"
           },
           "status": {
             "enum": [
@@ -11102,12 +11235,136 @@
           "key",
           "summary",
           "status",
+          "effective_status",
           "revision_sha256",
+          "current_revision_sha256",
+          "stale",
+          "override",
           "checks",
           "findings",
-          "dependencies"
+          "dependencies",
+          "hidden"
         ],
         "title": "ReadinessStory",
+        "type": "object"
+      },
+      "ReadinessStoryDetail": {
+        "properties": {
+          "checks": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "current_revision_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Revision Sha256"
+          },
+          "dependencies": {
+            "additionalProperties": true,
+            "title": "Dependencies",
+            "type": "object"
+          },
+          "effective_status": {
+            "enum": [
+              "ready",
+              "clarification",
+              "review"
+            ],
+            "title": "Effective Status",
+            "type": "string"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/ReadinessFinding"
+            },
+            "title": "Findings",
+            "type": "array"
+          },
+          "hidden": {
+            "$ref": "#/components/schemas/ReadinessHidden"
+          },
+          "issue_id": {
+            "title": "Issue Id",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "override": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReadinessOverride"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revision_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision Sha256"
+          },
+          "run": {
+            "$ref": "#/components/schemas/ReadinessStoryRun"
+          },
+          "source_id": {
+            "format": "uuid",
+            "title": "Source Id",
+            "type": "string"
+          },
+          "stale": {
+            "$ref": "#/components/schemas/ReadinessStale"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "clarification",
+              "review"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "issue_id",
+          "key",
+          "summary",
+          "status",
+          "effective_status",
+          "revision_sha256",
+          "current_revision_sha256",
+          "stale",
+          "override",
+          "checks",
+          "findings",
+          "dependencies",
+          "hidden",
+          "source_id",
+          "run"
+        ],
+        "title": "ReadinessStoryDetail",
         "type": "object"
       },
       "ReadinessStoryPage": {
@@ -11141,6 +11398,67 @@
           "hidden"
         ],
         "title": "ReadinessStoryPage",
+        "type": "object"
+      },
+      "ReadinessStoryRun": {
+        "properties": {
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "sprint",
+              "backlog"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "sprint_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sprint Id"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "partial",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "scope",
+          "sprint_id",
+          "status",
+          "finished_at"
+        ],
+        "title": "ReadinessStoryRun",
         "type": "object"
       },
       "ReasonIn": {
@@ -30041,6 +30359,178 @@
           }
         ],
         "summary": "A run's stories by status (review, clarification, ready), then key: filtered and paged",
+        "tags": [
+          "readiness"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/readiness/stories/{issue_id}": {
+      "get": {
+        "operationId": "story_readiness_v1_projects__project_id__readiness_stories__issue_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "issue_id",
+            "required": true,
+            "schema": {
+              "title": "Issue Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadinessStoryDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "problem+json"
+          },
+          "404": {
+            "description": "problem+json"
+          },
+          "422": {
+            "description": "problem+json"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "A story's latest readiness: checks, findings, dependencies, staleness and override",
+        "tags": [
+          "readiness"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/readiness/stories/{issue_id}/override": {
+      "delete": {
+        "operationId": "withdraw_override_v1_projects__project_id__readiness_stories__issue_id__override_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "issue_id",
+            "required": true,
+            "schema": {
+              "title": "Issue Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "problem+json"
+          },
+          "404": {
+            "description": "problem+json"
+          },
+          "422": {
+            "description": "problem+json"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Withdraw a story's override: its computed status applies again",
+        "tags": [
+          "readiness"
+        ]
+      },
+      "put": {
+        "operationId": "set_override_v1_projects__project_id__readiness_stories__issue_id__override_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "issue_id",
+            "required": true,
+            "schema": {
+              "title": "Issue Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadinessOverrideRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadinessStoryDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "problem+json"
+          },
+          "404": {
+            "description": "problem+json"
+          },
+          "409": {
+            "description": "problem+json"
+          },
+          "422": {
+            "description": "problem+json"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Mark a story ready for its current revision, with a reason (product owner or admin)",
         "tags": [
           "readiness"
         ]

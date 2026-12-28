@@ -2208,6 +2208,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{project_id}/readiness/stories/{issue_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A story's latest readiness: checks, findings, dependencies, staleness and override */
+        get: operations["story_readiness_v1_projects__project_id__readiness_stories__issue_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/readiness/stories/{issue_id}/override": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Mark a story ready for its current revision, with a reason (product owner or admin) */
+        put: operations["set_override_v1_projects__project_id__readiness_stories__issue_id__override_put"];
+        post?: never;
+        /** Withdraw a story's override: its computed status applies again */
+        delete: operations["withdraw_override_v1_projects__project_id__readiness_stories__issue_id__override_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects/{project_id}/requirements": {
         parameters: {
             query?: never;
@@ -6992,6 +7027,36 @@ export interface components {
             /** N */
             n: number;
         };
+        /** ReadinessHidden */
+        ReadinessHidden: {
+            /** Dependencies */
+            dependencies: number;
+            /** Findings */
+            findings: number;
+        };
+        /** ReadinessOverride */
+        ReadinessOverride: {
+            /** Lapsed */
+            lapsed: boolean;
+            /** Reason */
+            reason: string;
+            /** Revision Sha256 */
+            revision_sha256: string;
+            /**
+             * Set At
+             * Format: date-time
+             */
+            set_at: string;
+            /** Set By */
+            set_by: string;
+        };
+        /** ReadinessOverrideRequest */
+        ReadinessOverrideRequest: {
+            /** Reason */
+            reason: string;
+            /** Revision Sha256 */
+            revision_sha256: string;
+        };
         /** ReadinessRun */
         ReadinessRun: {
             /** Counts */
@@ -7074,24 +7139,85 @@ export interface components {
             /** State */
             state: string;
         };
+        /** ReadinessStale */
+        ReadinessStale: {
+            /** Any */
+            any: boolean;
+            /** Documents */
+            documents: number;
+            /** Story */
+            story: boolean;
+        };
         /** ReadinessStory */
         ReadinessStory: {
             /** Checks */
             checks: {
                 [key: string]: unknown;
             }[];
+            /** Current Revision Sha256 */
+            current_revision_sha256: string | null;
             /** Dependencies */
             dependencies: {
                 [key: string]: unknown;
             };
+            /**
+             * Effective Status
+             * @enum {string}
+             */
+            effective_status: "ready" | "clarification" | "review";
             /** Findings */
             findings: components["schemas"]["ReadinessFinding"][];
+            hidden: components["schemas"]["ReadinessHidden"];
             /** Issue Id */
             issue_id: string;
             /** Key */
             key: string;
+            override: components["schemas"]["ReadinessOverride"] | null;
             /** Revision Sha256 */
             revision_sha256: string | null;
+            stale: components["schemas"]["ReadinessStale"];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ready" | "clarification" | "review";
+            /** Summary */
+            summary: string;
+        };
+        /** ReadinessStoryDetail */
+        ReadinessStoryDetail: {
+            /** Checks */
+            checks: {
+                [key: string]: unknown;
+            }[];
+            /** Current Revision Sha256 */
+            current_revision_sha256: string | null;
+            /** Dependencies */
+            dependencies: {
+                [key: string]: unknown;
+            };
+            /**
+             * Effective Status
+             * @enum {string}
+             */
+            effective_status: "ready" | "clarification" | "review";
+            /** Findings */
+            findings: components["schemas"]["ReadinessFinding"][];
+            hidden: components["schemas"]["ReadinessHidden"];
+            /** Issue Id */
+            issue_id: string;
+            /** Key */
+            key: string;
+            override: components["schemas"]["ReadinessOverride"] | null;
+            /** Revision Sha256 */
+            revision_sha256: string | null;
+            run: components["schemas"]["ReadinessStoryRun"];
+            /**
+             * Source Id
+             * Format: uuid
+             */
+            source_id: string;
+            stale: components["schemas"]["ReadinessStale"];
             /**
              * Status
              * @enum {string}
@@ -7108,6 +7234,28 @@ export interface components {
             items: components["schemas"]["ReadinessStory"][];
             /** Next Cursor */
             next_cursor: string | null;
+        };
+        /** ReadinessStoryRun */
+        ReadinessStoryRun: {
+            /** Finished At */
+            finished_at: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "sprint" | "backlog";
+            /** Sprint Id */
+            sprint_id: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "succeeded" | "partial" | "failed";
         };
         /** ReasonIn */
         ReasonIn: {
@@ -17238,6 +17386,147 @@ export interface operations {
             };
             /** @description problem+json */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    story_readiness_v1_projects__project_id__readiness_stories__issue_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadinessStoryDetail"];
+                };
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    set_override_v1_projects__project_id__readiness_stories__issue_id__override_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReadinessOverrideRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadinessStoryDetail"];
+                };
+            };
+            /** @description problem+json */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description problem+json */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    withdraw_override_v1_projects__project_id__readiness_stories__issue_id__override_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -20,7 +20,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import Connection, and_, func, or_, select, update
+from sqlalchemy import Connection, and_, func, or_, select, tuple_, update
 from sqlalchemy.dialects.postgresql import array
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
@@ -219,6 +219,37 @@ def assess(
     }
 
 
+def documents(conn: Connection, project_id: uuid.UUID, findings: list[rules.Finding]) -> None:
+    """Each cited document gets the object and revision it was read from (INPROOM-357), so a later read can
+    tell the document changed. A document no longer current gets neither and reads as changed."""
+    cited = {
+        (c["kind"], c["source_id"], c["external_id"])
+        for f in findings
+        for c in f.citations
+        if c.get("type") == "document"
+    }
+    if not cited:
+        return
+    o = source_objects.c
+    current = {
+        (row.source_kind, str(row.source_id), row.external_id): (str(row.id), str(row.current_revision_id))
+        for row in conn.execute(
+            select(o.source_kind, o.source_id, o.external_id, o.id, o.current_revision_id).where(
+                o.project_id == project_id,
+                o.status == "CURRENT",
+                tuple_(o.source_kind, o.source_id, o.external_id).in_(
+                    [(k, uuid.UUID(s), e) for k, s, e in sorted(cited)]
+                ),
+            )
+        )
+    }
+    for f in findings:
+        for c in f.citations:
+            if c.get("type") == "document":
+                at = current.get((c["kind"], c["source_id"], c["external_id"]), (None, None))
+                c["object_id"], c["revision_id"] = at
+
+
 def store_result(
     conn: Connection, run: dict[str, Any], pinned: dict[str, Any], result: dict[str, Any]
 ) -> bool:
@@ -244,6 +275,7 @@ def store_result(
     ).scalar()
     if row is None:
         return False
+    documents(conn, run["project_id"], result["findings"])
     for n, f in enumerate(result["findings"], start=1):
         conn.execute(
             readiness_findings.insert().values(

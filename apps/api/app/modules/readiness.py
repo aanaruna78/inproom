@@ -7,6 +7,11 @@
 - `GET …/readiness/runs`, `GET …/readiness/runs/{run}` and `GET …/readiness/runs/{run}/stories`
   (`project.read`): the runs, newest first; one run's status and counts; its stories by status (review,
   clarification, ready), paged and filterable. A story withheld or gone since the run is only counted.
+- `GET …/readiness/stories/{issue}` (`project.read`, INPROOM-357): the story's newest result in the project,
+  as the reader sees it now (app/readiness/view.py): what became hidden only counted, staleness, the override.
+- `PUT` / `DELETE …/readiness/stories/{issue}/override` (`project.requirements.approve`): mark the story
+  ready for the revision the caller read (`revision_sha256`; another revision is 409 STORY_CHANGED), with a
+  reason; or withdraw it. Both are audited. The override lapses when the story changes.
 Nothing here writes to Jira.
 """
 
@@ -16,8 +21,8 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Body, Header, Query, Request
-from pydantic import BaseModel, ConfigDict
+from fastapi import APIRouter, Body, Header, Query, Request, Response
+from pydantic import BaseModel, ConfigDict, StringConstraints
 from sqlalchemy import Connection, and_, case, desc, func, insert, or_, select, update
 
 from app import audit
@@ -31,12 +36,14 @@ from app.db_schema import (
     jira_sprints,
     project_jira_sources,
     readiness_findings,
+    readiness_overrides,
     readiness_results,
     readiness_runs,
     sync_jobs,
 )
 from app.idempotency import request_fingerprint, run_idempotent
 from app.readiness import run as rr
+from app.readiness import view
 from app.sync import queue
 
 router = APIRouter(tags=["readiness"])
@@ -45,6 +52,7 @@ BASE = "/v1/projects/{project_id}/readiness"
 Status = Literal["ready", "clarification", "review"]
 RANK = {"review": 0, "clarification": 1, "ready": 2}
 DEAD_JOB = ("FAILED", "DEAD")
+OVERRIDE = "project.requirements.approve"
 
 
 class ReadinessRunRequest(BaseModel):
@@ -94,15 +102,58 @@ class ReadinessFinding(BaseModel):
     citations: list[dict[str, Any]]
 
 
+class ReadinessOverride(BaseModel):
+    reason: str
+    set_by: str
+    set_at: datetime
+    revision_sha256: str
+    lapsed: bool  # the story changed since: the computed status applies again
+
+
+class ReadinessStale(BaseModel):
+    story: bool  # the story's record changed since the run read it
+    documents: int  # cited documents changed or gone since
+    any: bool
+
+
+class ReadinessHidden(BaseModel):
+    findings: int  # citing an issue or document the reader can no longer see
+    dependencies: int  # on issues withheld or gone since the run
+
+
 class ReadinessStory(BaseModel):
     issue_id: str
     key: str
     summary: str
-    status: Status
-    revision_sha256: str | None
+    status: Status  # computed by the run
+    effective_status: Status  # `ready` while an override is in force and has not lapsed
+    revision_sha256: str | None  # the record revision the run read
+    current_revision_sha256: str | None
+    stale: ReadinessStale
+    override: ReadinessOverride | None
     checks: list[dict[str, Any]]
     findings: list[ReadinessFinding]
     dependencies: dict[str, Any]
+    hidden: ReadinessHidden
+
+
+class ReadinessStoryRun(BaseModel):
+    id: uuid.UUID
+    scope: Literal["sprint", "backlog"]
+    sprint_id: uuid.UUID | None
+    status: Literal["queued", "running", "succeeded", "partial", "failed"]
+    finished_at: datetime | None
+
+
+class ReadinessStoryDetail(ReadinessStory):
+    source_id: uuid.UUID
+    run: ReadinessStoryRun
+
+
+class ReadinessOverrideRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+    revision_sha256: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 
 
 class ReadinessStoryPage(BaseModel):
@@ -255,6 +306,108 @@ def _load_run(conn: Connection, project_id: uuid.UUID, run_id: uuid.UUID) -> dic
     if row is None:  # unknown, another project's, or its source was removed
         raise ApiError(404, "RUN_NOT_FOUND", "Not found", "No such readiness run in this project")
     return _effective(conn, dict(row))
+
+
+def _stories(
+    conn: Connection, project_id: uuid.UUID, source_id: uuid.UUID, rows: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """The stored results as a reader sees them now (app/readiness/view.py)."""
+    if not rows:
+        return []
+    fn = readiness_findings.c
+    found: dict[uuid.UUID, list[dict]] = {x["id"]: [] for x in rows}
+    for x in conn.execute(
+        select(readiness_findings).where(fn.result_id.in_(list(found))).order_by(fn.result_id, fn.n)
+    ).mappings():
+        found[x["result_id"]].append(
+            {k: x[k] for k in ("n", "check", "kind", "leads_to", "detail", "citations")}
+        )
+    ids, keys = view.facts(conn, source_id)
+    docs = view.documents(conn, project_id, [f for fs in found.values() for f in fs])
+    asked = [{"issue_id": x["issue_id"], "key": x["key"]} for x in rows]
+    shas = view.current(conn, project_id, source_id, asked)
+    held = view.overrides(conn, source_id, [x["issue_id"] for x in rows])
+    out = []
+    for x in rows:
+        findings, hidden_findings = view.shown(found[x["id"]], keys, docs)
+        deps, hidden_deps = view.dependencies(x["dependencies"], ids, keys)
+        sha = shas.get(x["issue_id"])
+        o = held.get(x["issue_id"])
+        status, lapsed = view.effective(x["status"], o, sha)
+        out.append(
+            {
+                "issue_id": x["issue_id"],
+                "key": x["key"],
+                "summary": x["summary"],
+                "status": x["status"],
+                "effective_status": status,
+                "revision_sha256": x["revision_sha256"],
+                "current_revision_sha256": sha,
+                "stale": view.stale(x, sha, found[x["id"]], docs),
+                "override": (
+                    {k: o[k] for k in ("reason", "set_by", "set_at", "revision_sha256")} | {"lapsed": lapsed}
+                    if o
+                    else None
+                ),
+                "checks": x["checks"],
+                "findings": findings,
+                "dependencies": deps,
+                "hidden": {"findings": hidden_findings, "dependencies": hidden_deps},
+            }
+        )
+    return out
+
+
+def _latest(conn: Connection, project_id: uuid.UUID, issue_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """(the newest stored result for the story in this project, its run). 404 when there is none, or the
+    story is withheld or gone from its source now."""
+    r, n, ps = readiness_results.c, readiness_runs.c, project_jira_sources.c
+    row = (
+        conn.execute(
+            select(readiness_results, n.scope, n.sprint_id, n.status.label("run_status"), n.finished_at)
+            .join(readiness_runs, n.id == r.run_id)
+            .join(project_jira_sources, ps.id == r.source_id)
+            .where(r.project_id == project_id, ps.project_id == project_id, r.issue_id == issue_id)
+            .order_by(desc(r.created_at), desc(r.id))
+            .limit(1)
+        )
+        .mappings()
+        .first()
+    )
+    if row is not None:
+        ids, _ = view.facts(conn, row["source_id"])
+        if issue_id in ids:
+            row = dict(row)
+            run = {
+                "id": row["run_id"],
+                "scope": row.pop("scope"),
+                "sprint_id": row.pop("sprint_id"),
+                "status": row.pop("run_status"),
+                "finished_at": row.pop("finished_at"),
+            }
+            return row, run
+    raise ApiError(404, "STORY_NOT_FOUND", "Not found", "No readiness result for that story in this project")
+
+
+def _detail(conn: Connection, project_id: uuid.UUID, issue_id: str) -> ReadinessStoryDetail:
+    row, run = _latest(conn, project_id, issue_id)
+    (story,) = _stories(conn, project_id, row["source_id"], [row])
+    return ReadinessStoryDetail(**story, source_id=row["source_id"], run=ReadinessStoryRun(**run))
+
+
+def _override_audit(
+    conn: Connection, principal: Principal, request: Request, action: str, row: dict, payload: dict
+) -> None:
+    audit.record(
+        conn,
+        principal,
+        action,
+        "readiness_story",
+        f"{row['source_id']}:{row['issue_id']}",
+        trace_id=request.headers.get("x-request-id"),
+        payload={"key": row["key"], **payload},
+        project_id=row["project_id"],
+    )
 
 
 # ---------------------------------------------------------------- routes
@@ -429,36 +582,102 @@ def run_stories(
         rows = [dict(x) for x in conn.execute(query.order_by(rank, r.key).limit(limit + 1)).mappings()]
         more = len(rows) > limit
         rows = rows[:limit]
-        found: dict[uuid.UUID, list[ReadinessFinding]] = {x["id"]: [] for x in rows}
-        if rows:
-            fn = readiness_findings.c
-            for x in conn.execute(
-                select(readiness_findings).where(fn.result_id.in_(list(found))).order_by(fn.result_id, fn.n)
-            ).mappings():
-                found[x["result_id"]].append(
-                    ReadinessFinding(
-                        n=x["n"],
-                        check=x["check"],
-                        kind=x["kind"],
-                        leads_to=x["leads_to"],
-                        detail=x["detail"],
-                        citations=x["citations"],
-                    )
-                )
         return ReadinessStoryPage(
-            items=[
-                ReadinessStory(
-                    issue_id=x["issue_id"],
-                    key=x["key"],
-                    summary=x["summary"],
-                    status=x["status"],
-                    revision_sha256=x["revision_sha256"],
-                    checks=x["checks"],
-                    findings=found[x["id"]],
-                    dependencies=x["dependencies"],
-                )
-                for x in rows
-            ],
+            items=[ReadinessStory(**x) for x in _stories(conn, project_id, run["source_id"], rows)],
             next_cursor=_encode(rows[-1]["rank"], rows[-1]["key"]) if more else None,
             hidden=hidden,
         )
+
+
+@router.get(
+    BASE + "/stories/{issue_id}",
+    response_model=ReadinessStoryDetail,
+    summary="A story's latest readiness: checks, findings, dependencies, staleness and override",
+    responses={s: PROBLEM for s in (403, 404, 422)},
+)
+def story_readiness(
+    request: Request, principal: CurrentPrincipal, project_id: uuid.UUID, issue_id: str
+) -> ReadinessStoryDetail:
+    with tenant_session(principal.tenant_id, consistent=True) as conn:
+        authorize(conn, principal, request, "project.read", project_id)
+        return _detail(conn, project_id, issue_id)
+
+
+@router.put(
+    BASE + "/stories/{issue_id}/override",
+    response_model=ReadinessStoryDetail,
+    summary="Mark a story ready for its current revision, with a reason (product owner or admin)",
+    responses={s: PROBLEM for s in (403, 404, 409, 422)},
+)
+def set_override(
+    request: Request,
+    principal: CurrentPrincipal,
+    project_id: uuid.UUID,
+    issue_id: str,
+    payload: Annotated[ReadinessOverrideRequest, Body()],
+) -> ReadinessStoryDetail:
+    with tenant_session(principal.tenant_id) as conn:
+        authorize(conn, principal, request, OVERRIDE, project_id, lock="no_key")
+        row, _ = _latest(conn, project_id, issue_id)
+        asked = [{"issue_id": issue_id, "key": row["key"]}]
+        sha = view.current(conn, project_id, row["source_id"], asked)[issue_id]
+        if sha is None:
+            raise conflict("STORY_NOT_STORED", "The story's Jira record is not stored: sync the source")
+        if payload.revision_sha256 != sha:
+            raise conflict("STORY_CHANGED", "The story changed since you read it: review it again")
+        held = view.overrides(conn, row["source_id"], [issue_id]).get(issue_id)
+        if held and held["revision_sha256"] == sha and held["reason"] == payload.reason:
+            return _detail(conn, project_id, issue_id)  # the same override again
+        v = readiness_overrides.c
+        if held:
+            conn.execute(
+                update(readiness_overrides)
+                .where(v.id == held["id"])
+                .values(withdrawn_by=principal.user_id, withdrawn_at=func.now())
+            )
+        conn.execute(
+            insert(readiness_overrides).values(
+                tenant_id=principal.tenant_id,
+                project_id=project_id,
+                source_id=row["source_id"],
+                issue_id=issue_id,
+                revision_sha256=sha,
+                reason=payload.reason,
+                set_by=principal.user_id,
+            )
+        )
+        _override_audit(
+            conn,
+            principal,
+            request,
+            "readiness.override.set",
+            row,
+            {"revision_sha256": sha, "reason": payload.reason, "computed_status": row["status"]},
+        )
+        return _detail(conn, project_id, issue_id)
+
+
+@router.delete(
+    BASE + "/stories/{issue_id}/override",
+    status_code=204,
+    summary="Withdraw a story's override: its computed status applies again",
+    responses={s: PROBLEM for s in (403, 404, 422)},
+)
+def withdraw_override(
+    request: Request, principal: CurrentPrincipal, project_id: uuid.UUID, issue_id: str
+) -> Response:
+    with tenant_session(principal.tenant_id) as conn:
+        authorize(conn, principal, request, OVERRIDE, project_id, lock="no_key")
+        row, _ = _latest(conn, project_id, issue_id)
+        v = readiness_overrides.c
+        gone = conn.execute(
+            update(readiness_overrides)
+            .where(v.source_id == row["source_id"], v.issue_id == issue_id, v.withdrawn_at.is_(None))
+            .values(withdrawn_by=principal.user_id, withdrawn_at=func.now())
+            .returning(v.revision_sha256)
+        ).first()
+        if gone is not None:  # nothing to withdraw is the same end state
+            _override_audit(
+                conn, principal, request, "readiness.override.withdrawn", row, {"revision_sha256": gone[0]}
+            )
+    return Response(status_code=204)

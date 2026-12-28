@@ -467,6 +467,7 @@ def _request(client, method, path_template, tenant_ids: Tenant, headers):
         finding_id=tenant_ids.project["id"],
         node_id=tenant_ids.project["id"],  # any id: the project check comes first
         run_id=tenant_ids.project["id"],
+        issue_id="20002",  # the victim's story: the project check comes first
         suggestion_id=tenant_ids.project["id"],
         review_id=tenant_ids.project["id"],
         publish_run_id=tenant_ids.project["id"],
