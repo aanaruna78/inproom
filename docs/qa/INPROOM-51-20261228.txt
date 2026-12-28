@@ -1,0 +1,128 @@
+INPROOM-51 QA — 28 December 2026 (Asia/Kolkata)
+
+Disposition: FAIL. QA completed; INPROOM-51 returned to In Progress.
+New Medium INPROOM-354 Blocks51 and Relates351. No failed story closed.
+Implementation subtasks351–353 remain Done, with final QA notes.
+
+Baseline/setup
+- Read docs/AGENTS.md, story51, its hand-off and all three subtask descriptions.
+- Exact maincf1591e2c0e061b91bdd246d357e3f6dbcbeb136, isolated checkout
+  build/qa-51-20261228/worktree. Includes351/6dffb4a,352/e96c787,353/cf1591e.
+- Independently verified CI50822262663 successful for this SHA:
+  https://github.com/aanaruna78/inproom/actions/runs/50822262663
+- Local infra was stopped; started existing inproom-dev PostgreSQL/object
+  store/Keycloak containers, preserving their data. Created dedicated empty DB
+  inproom_qa_51_20261228 and migrated through0056_sprints.
+- Fresh API/worker/fake Jira and production web from tested checkout. App calls
+  target the local fake providers only; no live Jira issue writes/paid models.
+- Read docs/operations/sprints.md; used the fake SPR scenario for browser QA.
+
+Executed results
+-42 passed in22.51s: sprint extraction/unit, sprint sync, board summary/paging,
+  prior Jira issue/mapping/reconcile regressions.
+-78 passed,5084 unrelated deselected in92.41s: full actor expansion for all three
+  sprint routes in functional role and tenant-isolation suites.
+-3 passed,11 deselected in4.30s: migration up/down/up, schema consistency and
+  forced tenant RLS/policies (including the new tables).
+-Browser sprints.spec.ts:1 passed,14.8s (39.5s including startup). Active default,
+  sprint goal, categories/raw status, per-assignee/team allocation, unassigned,
+  unestimated,56 issues paged50+6, carry-over, hidden counts, future/closed/other
+  board choices, cached board during failed sprint read and developer no Refresh.
+  Axe serious/critical checks pass at exercised states;6 screenshots saved.
+-Ruff lint/format, web typecheck/production build, OpenAPI/RBAC docs and generated
+  API type checks passed. Existing Node/CSS/Starlette/Alembic warnings logged.
+-Independent probe:2 failed,3 passed in11.35s, one root defect described below.
+  The first probe used a helper that assumed every worker result had a result
+  object; the failure surfaced as KeyError. The final probe captures worker
+  status/facts/freshness directly and asserts success, demonstrating the actual
+  application failure. Initial log retained separately, not an API500 claim.
+-Total:126 passing API/role/schema/independent cases plus1 browser journey;
+  2 independently failing cases of one product defect. No setup errors in final
+  probe. New probe is Ruff lint/format clean (import order corrected).
+
+INPROOM-354 — Agile refusal aborts full issue sync before tolerant sprint read
+Repro A: select a working source, refuse GET /rest/agile/1.0/board with403, then
+run its first scheduled full sync. Core project/issue read remains available.
+
+Actual A: worker mode=full,status=FAILED,error=SOURCE_NOT_ACCESSIBLE.
+facts_count=0, data_as_of=null, facts_ready=false, health=failing.
+sprint_read={read_at:null,error:null}. The issue search had already run, but its
+records/facts were never committed and the sprint error was not recorded.
+
+Repro B: sync successfully first; change ABC-3 from To Do to Done with a newer
+updated timestamp; inject the same board-only403; queue a manual full sync.
+
+Actual B: worker again FAILED/SOURCE_NOT_ACCESSIBLE;6 old fact rows remain and
+ABC-3_category is still todo rather than done. Last successful sprint_read's
+timestamp and null error remain; source health becomes failing. No new sprint
+failure explanation is served. No automatic source pause or data loss claimed.
+
+Expected by AC2/7 and351 objective: issue sync/facts succeed independently of
+optional Agile access; preserve prior sprints, record a sprint read failure,
+and show its actionable explanation. First full sync should build facts even
+without a sprint list. Later full sync should import the changed status.
+
+Cause: sync/handlers.py jira calls jira_schema.discover on full runs BEFORE
+sprint_sync.read and before the records/facts transaction. modules/jira_schema.py
+discover reads provider.boards/provider.sprints without isolating these optional
+Agile failures. ProviderError escapes to worker.run_job, which fails the source
+sync; the tolerant sprint reader never runs. Existing refusal tests inject
+faults into incremental runs after initial discovery and miss this full path.
+
+One bug with two cases, not separate duplicates. Search found no open matching
+sprint/board-access bug before creating354. Fix the full/discovery path without
+swallowing core project/issue discovery failures. Retest first and later full
+sync refusals, existing incremental refusal/timeout/recovery and browser notice.
+
+Other independent checks passed
+-Actual rollover: close12, activate13, move ABC-2 to13 with previous sprint ids,
+  update its current status. Default changes to13, carried-over names11/12,
+  and closed12 remains selectable with the current Done status. No Jira writes.
+-Conservation:207 visible issues over5 pages; no duplicate ids; total issue/
+  points/unestimated counts equal status/person/team totals and category filter
+  counts; hidden withheld/outside counts remain correct. No Jira writes.
+-Not-yet-synced member: sprint membership sees an issue outside the incremental
+  issue-search window; board counts1 not_synced without showing it. Full sync
+  imports it, clears not_synced, raises visible total from2 to3. No Jira writes.
+
+Acceptance assessment
+AC1: normal summary/allocation/status/points/team and freshness tests pass.
+AC2: cached/outage read passes; Agile full-path failure explanation fails354.
+AC3: static and actual rollover/closed current status checks pass.
+AC4: Unassigned/not estimated pass; totals conserve independent fixture data.
+AC5: multi-page sprint discovery/membership and API/UI issue paging pass.
+AC6: existing functional role/tenant/project/security-withheld regressions pass.
+AC7: incremental refusal/recovery passes; first/later full403 isolation fails354.
+AC8: docs/contracts/telemetry reviewed, results and blocker recorded in Jira.
+
+Evidence/reproduction
+-apps/api/tests/qa_inproom51.py contains executable independent probe. Run from
+  exact-checkout apps/api with local test DB/object store configured:
+  python -m pytest -q -s tests/qa_inproom51.py --tb=short
+-Failing cases:
+  test_first_sprint_read_failure_recovers_without_losing_issue_facts[first_full_sync]
+  test_first_sprint_read_failure_recovers_without_losing_issue_facts[later_full_sync]
+-build/qa-51-20261228/{migrate,tests,roles,schema,checks,browser,independent,
+  independent-first}.txt. Final independent log prints QA_SPRINT_READ_FAILURE
+  JSON (exact worker outcome, facts and board freshness), also extracted into
+  diagnostics.json.6 screenshots in screenshots/.
+-run.py loads local.env without printing credentials, sets dedicated QA DB/local
+  object store, clears real model routes. From root:
+  apps/api/.venv/bin/python build/qa-51-20261228/run.py <task>
+  Tasks: migrate,tests,roles,schema,checks,browser,independent.
+  Browser needs dependencies and local Keycloak19080 forwarded18080.
+
+Changes/limits
+-Added this report, new executable QA probe and ignored build evidence. No app
+  source edits/commit/push/deployment. Existing root files remain untouched.
+-Temporary API/web/worker/fake servers/Keycloak forward and dependency symlink
+  cleaned up; isolated checkout and dedicated QA DB retained. Local infra
+  containers remain running for review; no existing volume was reset.
+-Focused story QA, not full daily suite/all browser specs, real Jira sandbox,
+  paid model evaluation or exhaustive manual keyboard/accessibility audit.
+-Functional permissions/withholding regressions only; no intrusive assessment.
+-Binary Jira files not uploaded; prior transfer endpoint was unavailable and
+  user allowed unavailable transfers skipped. Repro/results posted as Jira
+  comments; full local bundle holds report/probe/logs/diagnostics/screenshots.
+-Next: fix354, re-test both failing full-sync paths and surrounding regressions,
+  then close354 and51 if they pass. Subtasks preserve Done with QA findings.
