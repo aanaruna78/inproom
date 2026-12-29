@@ -8,6 +8,7 @@ story it already stored.
 """
 
 import json
+import uuid
 
 import pytest
 
@@ -99,6 +100,23 @@ def test_a_conflict_with_a_document_needs_review_and_cites_both(docs, fake):
     assert ready["outcome"] == "not_checked" and ready["reason"].startswith("No relevant project documents")
     assert evidence_of(fake, "RDY-1") == []  # never sent to the model
     assert s["RDY-1"]["status"] == "ready"
+
+
+@pytest.mark.xfail(strict=True, reason="INPROOM-359: fixed in its own commit")
+def test_a_story_is_not_checked_against_a_document_it_only_meets_in_the_documents_id(rdy, fake, monkeypatch):
+    """INPROOM-359: refunds.md's id splits into the word `b`, and "Cycle B" (RDY-5) must not match it."""
+    from tests.test_upload_id_search_integration import SPLITS, pin
+
+    e = rdy
+    pin(monkeypatch, SPLITS, uuid.UUID("5f0c9a7e-3d21-4c88-9e6b-0a1f2d3c4b5a"))
+    for name, data in (("refunds.md", REFUNDS), ("ledger.md", LEDGER)):
+        assert upload(e, name, data).status_code == 201
+    drain(e)
+    run, s = run_sprint(e)
+    assert run["counts"]["model_calls"] == 2  # RDY-13 and RDY-7 only
+    assert evidence_of(fake, "RDY-5") == []
+    cycle = next(c for c in s["RDY-5"]["checks"] if c["check"] == "context")
+    assert cycle["outcome"] == "not_checked"
 
 
 def test_findings_citing_nothing_valid_are_dropped_and_counted(docs, fake):
