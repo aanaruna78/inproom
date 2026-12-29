@@ -1,0 +1,86 @@
+INPROOM-359 QA retest — 29 December 2026 (Asia/Kolkata)
+
+Disposition: PASS. Close INPROOM-359; parent INPROOM-52 remains Done.
+
+Baseline/review
+- Read docs/AGENTS.md again, ticket description, fix/evidence comment 10663,
+  migration 0058, schema change, regression probes and retrieval runbook.
+- Exact origin/main and isolated worktree HEAD:
+  6f12dfee40b3e405b172698b665022fb15790ae6.
+- Worktree: build/qa-359-20261229/worktree. Root checkout and existing QA files
+  preserved. No application edits, commits, pushes or deployments performed.
+- Independently verified successful push CI 52492572272 for that exact commit:
+  https://github.com/aanaruna78/inproom/actions/runs/52492572272
+- Dedicated empty database inproom_qa_359_20261229 migrated through
+  0058_upload_ids_not_searched. Local real PostgreSQL/object store; fake sources
+  and fake model. No real-model requests or real Jira writes.
+
+Root-cause correction to the initial QA record
+The original extra model call was a product retrieval bug, rather than merely
+test instability. The developer captured RDY-5 (Cycle B) matching refunds.md on
+the letter b split from its random upload UUID. The fixed schema/migration omit
+only upload external IDs from the lexical index; other source IDs remain indexed.
+This review confirms the generated expression is changed by a real migration,
+not only by the code schema. Assertions were not loosened; strict xfail markers
+on the two regression probes were removed by the fix.
+
+Executed results
+1. Regression selection: 115 passed, no failures/skips/xfails, 128.14 seconds.
+   Files:
+   test_readiness_unit.py, test_readiness_model_unit.py,
+   test_readiness_view_unit.py, test_readiness_integration.py,
+   test_readiness_model_integration.py, test_readiness_detail_integration.py,
+   test_sprint_sync_integration.py, test_sprint_board_integration.py,
+   test_upload_id_search_integration.py, test_knowledge_search_integration.py,
+   test_knowledge_retrieve_integration.py,
+   test_knowledge_retrieve_evidence_integration.py,
+   test_knowledge_index_integration.py, test_knowledge_chunks_integration.py,
+   test_knowledge_chunks_code_integration.py, test_code_search_integration.py.
+   The pinned upload-ID API regression checks b, b51d, a3954e112d70 and the full
+   UUID no longer retrieve notes.md, while content and Confluence page 102 do.
+   The pinned readiness regression checks exactly two model calls, no request
+   for RDY-5 and a not_checked context outcome. The original conflict/citation
+   test and the rest of the readiness selection also passed.
+2. Schema/migration selection: 3 passed, 11 unrelated deselected, 3.66 seconds.
+   Full upgrade/downgrade/upgrade, schema consistency, forced RLS/policies.
+3. New independent populated-migration probe: 1 passed, 1.56 seconds.
+   Seeded upload/Jira/Confluence/git chunks under 0057 with the same pinned ID.
+   Verified UUID and its three problematic fragments match all four sources
+   before migration. Upgrade to 0058 removes only the upload ID matches on
+   EXISTING rows; other source IDs, content, title and context remain searchable.
+   GIN index remains valid/ready. All non-search row data remains identical.
+   Downgrade restores the original behavior; re-upgrade removes it again.
+   Also compared the actual generated vectors against the code schema expression
+   on these rows, addressing the known schema-comparison blind spot for this
+   tested behavior. This is not a general replacement for expression comparison.
+4. Ruff check and format --check passed for the changed schema, migration,
+   both regression-test files and the new independent probe.
+
+Warnings/limits
+- Existing Starlette deprecation warning; Alembic/SQLAlchemy warnings for vector
+  reflection and computed-column default comparison. No assertion failures.
+- Full daily suite, browser rerun, real source integrations and real-model quality
+  evaluation were not run. No UI implementation change in this fix. Prior story
+  browser evidence remains in INPROOM-52's original QA record.
+- No paid model requests, offensive/intrusive assessment or production migration.
+- Production/other environments must apply migration 0058; schema-code update
+  alone does not rebuild existing search vectors. QA applied it only locally.
+
+Evidence/reproduction
+- New independent probe: apps/api/tests/qa_inproom359.py (explicit QA filename,
+  not automatically collected by the default test_*.py discovery pattern).
+- build/qa-359-20261229/{migrate,regression,schema,independent}.txt.
+- Independent snapshots printed as QA359_MIGRATION in independent.txt and
+  extracted to diagnostics.json. Local ZIP includes report/probe/logs/snapshots,
+  changed source, pinned regression tests and retrieval docs. No binary Jira
+  attachment claimed; evidence summary and local location posted to Jira.
+- From root, with the existing local dependencies/infra:
+  apps/api/.venv/bin/python build/qa-359-20261229/run.py TASK
+  Executed TASK values: migrate, regression, schema, independent.
+- Temporary scratch databases removed by fixture teardown; fake servers closed
+  by tests. Dedicated QA database, isolated checkout and artifacts retained for
+  review. No persistent API/web/worker process started for this retest.
+
+Recommended next step: close INPROOM-359 with this evidence and add a correction
+to parent INPROOM-52: the prior intermittent signal now has a confirmed retrieval
+cause and a passing deterministic regression. No further QA blocker found.
