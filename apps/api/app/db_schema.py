@@ -955,12 +955,14 @@ knowledge_chunks = Table(
     Column("tokens", Integer, nullable=False),
     Column("sha256", Text, nullable=False),
     Column("title", Text, nullable=False, server_default=""),  # the item's title when projected (INPROOM-211)
-    # INPROOM-211: the lexical index (stemmed + verbatim; external id and context weighted A, text B)
+    # INPROOM-211: the lexical index (stemmed + verbatim; external id and context weighted A, text B).
+    # INPROOM-359: an upload's id is its random UUID, which Postgres splits into stray words: left out.
     Column(
         "search_tsv",
         TSVECTOR,
         Computed(
-            "setweight(to_tsvector('simple'::regconfig, title || ' ' || external_id || ' ' || context), 'A')"
+            "setweight(to_tsvector('simple'::regconfig, title || ' ' || "
+            "CASE WHEN source_kind = 'upload' THEN '' ELSE external_id END || ' ' || context), 'A')"
             " || "
             "setweight(to_tsvector('english'::regconfig, title || ' ' || context), 'A') || "
             "setweight(to_tsvector('english'::regconfig, text), 'B') || "

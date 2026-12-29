@@ -33,7 +33,6 @@ def titles(e, query):
     return [h["title"] for h in retrieve(e, query)["items"]]
 
 
-@pytest.mark.xfail(strict=True, reason="INPROOM-359: fixed in its own commit")
 def test_an_uploads_id_is_not_a_search_word_but_a_page_id_is(selected, monkeypatch):
     e = selected
     pin(monkeypatch, SPLITS)

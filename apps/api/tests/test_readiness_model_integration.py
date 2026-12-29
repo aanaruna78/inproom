@@ -102,7 +102,6 @@ def test_a_conflict_with_a_document_needs_review_and_cites_both(docs, fake):
     assert s["RDY-1"]["status"] == "ready"
 
 
-@pytest.mark.xfail(strict=True, reason="INPROOM-359: fixed in its own commit")
 def test_a_story_is_not_checked_against_a_document_it_only_meets_in_the_documents_id(rdy, fake, monkeypatch):
     """INPROOM-359: refunds.md's id splits into the word `b`, and "Cycle B" (RDY-5) must not match it."""
     from tests.test_upload_id_search_integration import SPLITS, pin

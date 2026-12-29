@@ -65,6 +65,7 @@ Only **visible current** content is ever returned, in every mode: the same visib
 
 1. **Keyword candidates** (the top 50, `INPROOM_RETRIEVAL_CANDIDATES`) come from Postgres full-text search on `knowledge_chunks.search_tsv` (migration 0024, GIN index).
    - The title, external id and heading path count more (weight A) than the text (weight B).
+   - An upload's external id is its random document UUID, so it is not indexed (migration 0058, INPROOM-359). Postgres would split some UUIDs into stray words such as `b` or `b51d`, and those matched unrelated queries. Jira, Confluence and git ids stay searchable.
    - Each word matches **stemmed** ("restart" finds "Restarting") or **verbatim** (`PAY-17`, `get_user`, `E1042`).
    - The score is `ts_rank_cd`.
 2. **Semantic candidates** (the top 50) are the nearest chunks under the **active embedding model** (cosine).
