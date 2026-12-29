@@ -1,0 +1,109 @@
+INPROOM-52 (subtask358 hand-off) QA — 28 December 2026 (Asia/Kolkata)
+
+Disposition: functional QA PASS ON RECHECK, with a recorded nonblocking test-
+stability caveat. Close story52; subtasks355–358 remain Done. Low INPROOM-359
+Relates52/356, not Blocks. The initial failure is preserved, not counted as a pass.
+
+Baseline/setup
+- Read docs/AGENTS.md again,358 and its evidence comment, parent52 description/
+  hand-off and four subtasks; read docs/operations/readiness.md.
+- Exact main3b0bf126ebbc32576a8d10441d6dd511bc8b57d4, isolated checkout
+  build/qa-52-20261228/worktree, includes355/e7f466b,356/81ea67e,357/958a9db,
+  358/3b0bf12.
+- CI52321223745 independently verified successful at this exact SHA:
+  https://github.com/aanaruna78/inproom/actions/runs/52321223745
+- Dedicated empty DB inproom_qa_52_20261228 migrated through0057_readiness;
+  fresh API/worker/fake Jira/model and production web build; local Keycloak,
+  PostgreSQL and object store. No real Jira writes or paid/real model calls.
+
+Executed results and initial caveat
+-Initial81-case readiness/sprint selection:80 passed,1 failed in73.49s.
+  test_readiness_model_integration.py::
+  test_a_conflict_with_a_document_needs_review_and_cites_both expected2 model
+  context calls but observed3. It stopped at that assertion; the third request
+  was not captured, so no root cause or affected third story is claimed.
+-The failing test passed alone (3.90s), and the same full81-case selection passed
+  on rerun with failure-time request capture enabled (84.71s). No app changes
+  between executions. Failed initial log retained as tests.txt; rerun confirm.txt.
+-Independent diagnostic fixture passed;12 additional fresh tenant/project repeats
+  all passed in45.96s, each sending only RDY-13/refunds.md and RDY-7/ledger.md.
+  Other stories' context checks said No relevant project documents. Full per-
+  sample evidence in repeat.txt. No deterministic functional fault reproduced.
+-Low follow-up359 records this intermittent signal, its uncertainty and the
+  failed/passed logs. It is treated as nonblocking after the unchanged-head full
+  recheck, isolated recheck,12 fresh repeats and browser acceptance all passed.
+  This is a QA disposition, not a claim the intermittent cause is fixed.
+-182 passed,5162 unrelated deselected in213.11s: full actor expansion for all
+  readiness routes in functional role/tenant-isolation suites.
+-3 passed,11 deselected in4.41s: migration up/down/up, schema consistency and
+  forced tenant RLS/policies on the new tables.
+-Actual production cap (not monkeypatched):210 eligible backlog stories ->200
+  unique results over37-item API pages, left_out10, totals sum200, newest stories
+  retained and no Jira writes.1 passed in14.66s.
+-Browser readiness.spec.ts:1 passed,12.8s (38.1s including startup). Active scope,
+  Analyse/progress/groups, document conflict and both citations, cycle, developer
+  no override, product-owner override and lapse/stale after Jira edit, names
+  instead of user ids. Axe serious/critical checks in6 states;6 screenshots.
+-Lint/format, web typecheck/production build, OpenAPI/RBAC docs and generated API
+  types passed. New independent probe/capture helper Ruff clean after formatting.
+-No full daily suite pass claimed. Do not sum repeated executions as unique tests.
+
+Acceptance coverage
+AC1: sprint and backlog rules/results, scopes, citations and not-checked reasons
+  pass the final81-case recheck; actual200 cap verified separately.
+AC2: insufficient documents, conflicts and cycles pass; fake-model golden/citation
+  logic tested, not real-model quality.359 retains the one call-count mismatch.
+AC3: product owner/admin override, audited reason, stale-hash refusal, lapse and
+  withdrawal pass; ordinary developer denial audited in regression tests.
+AC4: functional tenant/project/source/role/withholding regressions pass. Existing
+  tests hide cited findings/dependencies after a policy change and return404 for
+  withheld stories. No offensive/intrusive assessment performed.
+AC5: no-model/policy ->rules only; model outage/retries ->partial; budget ->partial;
+  resumable runs/no duplicate results and requester revocation pass on recheck.
+AC6: API run/result paging and scope filters pass, plus actual200 result paging.
+  Browser exercises default status groups; additional large-group UI paging was
+  not independently added. Override history is retained but no separate public
+  override-history list route is delivered; set/withdraw/single-current read are
+  the specified routes tested here.
+AC7: runbook/contracts/telemetry reviewed; per-story findings and override read
+  behavior verified; results and follow-up recorded in Jira.
+
+Known limits accepted from hand-off
+-stories.readiness@1 has NOT been evaluated on a real model. Fake provider and
+  golden harness cannot certify real-model readiness judgment. A real route or
+  prompt change still needs a passing make eval-models report/evaluation gate.
+-At most200 stories per run, newest updated first; remaining count is shown.
+  This actual bound was exercised (210 ->200 +10 left out).
+-Graph edges use Blocks; parent and other links are evidence/display context.
+  Model-suggested dependencies are findings, never written edges/Jira changes.
+-Only synced Jira Stories, not unpublished breakdown nodes, are analysed.
+
+Evidence/reproduction
+-Report docs/qa/INPROOM-52-20261228.txt, new apps/api/tests/qa_inproom52.py.
+-build/qa-52-20261228/{migrate,tests,failure,independent,confirm,repeat,cap,roles,
+  schema,checks,browser}.txt and screenshots/. diagnostics.json holds12 fresh
+  context-call snapshots and cap-diagnostics.json the actual200-cap result.
+-Failure capture helper qa52_capture.py is in the evidence directory and the
+  isolated tests directory. It adds request evidence only if the original model
+  test fails; no application logic/assertion changed.
+-run.py loads root .env without printing credentials, selects dedicated QA DB/
+  local object store and clears real model routes. From root:
+  apps/api/.venv/bin/python build/qa-52-20261228/run.py <task>
+  Tasks executed: migrate,tests,roles,schema,checks,browser,failure,independent,
+  confirm,cap,repeat. confirm repeats the same81 tests with diagnostic plugin;
+  repeat checks12 fresh fixtures, stops on the first mismatch. Browser needs
+  installed dependencies and local Keycloak19080 forwarded18080.
+-No binary Jira upload claimed; prior transfer endpoint unavailable and user
+  allowed unavailable transfers skipped. Full local ZIP retains report/probes/
+  logs/diagnostics/test source/6 screenshots. Jira notes include failure caveat.
+
+Changes/cleanup/limits
+-Added report, new independent QA probe and ignored build evidence/capture helper.
+  Existing root QA files preserved. No app edits, commit/push or deployment.
+-Temporary API/web/worker/fake servers/Keycloak forward stopped, dependency
+  symlink removed. Local infra/isolated checkout/dedicated DB retained for review.
+-Full daily suite/all browser specs, real Jira sandbox, real-model evaluation,
+  exhaustive keyboard/no-JavaScript/manual accessibility audit not executed.
+-Next: close52 on focused functional recheck; retain359 for investigation of the
+  isolated intermittent model-call assertion. Do not relax the count assertion
+  without capturing the extra request and explaining the intended contract.

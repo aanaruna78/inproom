@@ -1,0 +1,91 @@
+INPROOM-354 / INPROOM-51 QA retest — 28 December 2026 (Asia/Kolkata)
+
+Disposition: PASS for focused defect/story QA. Close354 and51.
+The full daily repository suite was not run in this retest; no full-suite pass
+is claimed. No additional defect found in the exercised scope.
+
+Baseline/setup
+- Read docs/AGENTS.md again and bug354 fix note10646; reviewed fix and original
+  story hand-off. Main033c707ec68e64c22cdb92bb1acc71529e737a61 in isolated
+  build/qa-51-retest-20261228/worktree, including a2d2427's committed QA probe.
+- CI52275038049 independently verified successful at this exact SHA:
+  https://github.com/aanaruna78/inproom/actions/runs/52275038049
+- No migration. Reused dedicated inproom_qa_51_20261228 DB, verified alembic
+  version0056_sprints. Fresh projects/tenants in fixture tests.
+- Started fresh API/worker/fake providers and production web from fixed checkout;
+  Keycloak/object store/PostgreSQL local. All Jira calls target local fakes.
+
+Executed results
+-Original independent tests/qa_inproom51.py:5 passed in10.28s, no xfail marker.
+  Both first_full_sync and later_full_sync now succeed while Agile is refused.
+-Broader functional regression selection:76 passed in40.44s. Sprint unit/sync/
+  board, Jira issues/schema/reconcile/source selection, worker/recovery and
+  source-health suites, including the new one-board-read/schema-preservation
+  and source-selection-with-refused-boards cases.
+-Functional sprint route roles/tenant isolation:78 passed,5084 unrelated
+  deselected in82.55s; full actor expansion for all3 sprint routes.
+-New independent core-failure tests:4 passed in4.76s (below).
+-Total163 passing API/permission cases; no failed/skipped/xfail case in selected
+  positive and negative test groups (unrelated route cases deselected explicitly).
+-Browser sprints.spec.ts:1 passed,12.7s (36.9s including startup); sprint choices,
+  status/allocation/hidden counts,56 issues50+6, filters, carry-over, cached data
+  during failed read, actionable failure notice and developer read controls. Axe serious/
+  critical checks passed at exercised states;6 screenshots recorded.
+-Ruff lint/format, web types/production build, OpenAPI/RBAC docs and generated
+  API types pass. New independent probe Ruff clean (format applied afterward).
+-Existing Node/CSS/Starlette warnings are in logs, not newly blocking issues.
+
+Original failure verification
+First full sync, only Agile board endpoint403:
+-Worker statusSUCCEEDED, full=true, facts_count6, facts_ready=true, healthfresh.
+-sprints.sprint_read=NOT_FOUND_OR_NO_ACCESS; source.sprint_read.error includes
+  code/message/title/explanation/action and a current read_at.
+-Board list empty before any successful sprint read; issue records/facts commit.
+-Schema unchanged; later successful sync recovers the board and clears error.
+
+Later full sync after changing ABC-3 from To Do to Done, Agile403:
+-Worker statusSUCCEEDED, full=true, changed1; facts_count6 and ABC-3_categorydone.
+-Previous boards/sprints retained; actionable sprint_read.error now recorded;
+  data_as_of and read_at advance, source remainsfresh for its issue data.
+-Schema unchanged, full facts ready. No Jira write.
+
+Surrounding fix/regression checks
+-New delivered test confirms exactly one board-list read per full run; refused
+  Agile does not increment schema snapshot version or replace kept boards.
+-Selecting a source while its board read is refused succeeds, with empty Agile
+  discovery; next full successful read records its boards/sprints.
+-Original independent actual rollover,207-issue5-page count/points/unestimated
+  conservation and not_synced-member/full-sync recovery still pass.
+-Added independent503 fault cases for core issue search, project, permissions
+  and statuses endpoints. Each intercepted endpoint was retried3 times, worker
+  returnedQUEUED/PROVIDER_UNAVAILABLE and no issue facts committed. These errors
+  are not swallowed as an optional sprint failure. Expected error/retry outcomes
+  count as passing tests, not falsely successful sync jobs.
+-No migration/schema route change; prior migration round-trip result remains in
+  first QA report and was not re-run unchanged for this focused fix.
+
+Evidence/reproduction
+-build/qa-51-retest-20261228/{independent,tests,roles,checks,browser,core}.txt.
+-diagnostics.json extracts exact two successful worker/board results from the
+  formerly failing probes; core-diagnostics.json holds four core-error results.
+-New executable probe apps/api/tests/qa_inproom51_retest.py; original committed
+  tests/qa_inproom51.py was executed from the exact isolated checkout.
+-run.py loads root .env without printing secrets, uses dedicated DB/local object
+  store and clears real model routes. From root:
+  apps/api/.venv/bin/python build/qa-51-retest-20261228/run.py <task>
+  Tasks executed: independent,tests,roles,checks,browser,core.
+  Browser needs local dependencies and Keycloak19080 forwarded18080.
+-Local ZIP holds report/probes/test source/logs/diagnostics/6 screenshots. No
+  binary Jira upload claimed; prior transfer endpoint unavailable and user
+  allowed unavailable transfers skipped. Detailed results posted in Jira.
+
+Changes/limits/cleanup
+-Added this report, new independent core-failure probe and ignored build evidence.
+  No application source edits, commit/push/deployment or existing-root-file edits.
+-Temporary API/web/worker/fake servers/Keycloak forward stopped, dependency
+  symlink removed. Local infra, QA DB and isolated checkout retained for review.
+-Full daily suite/all browser specs, real Jira sandbox, paid model evaluation
+  and exhaustive manual keyboard/accessibility certification not performed.
+-Functional role/tenant regression only, no intrusive assessment. Implementation
+  subtasks351–353 remain Done, with final QA notes. No outstanding defect in the
+  tested scope; close354, then51. Full daily coverage remains separate.
